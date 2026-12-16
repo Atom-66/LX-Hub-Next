@@ -1,4 +1,4 @@
 # LX-Hub hidraw permissions — generated file, do not edit.
 # Scoped strictly to the supported vendor/product ids from devices/*.toml.
-KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="407f|4099|409f|c08b|c08d|c095|c098|c099|c332|c539|c53a|c547", OWNER="root", GROUP="input", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="0a87|0aaa|0ab5|0ab7|0ac4|0af7|4074|4079|407b|407f|4082|4085|4086|4087|4093|4099|409f|b034|b037|c088|c08a|c08b|c08d|c08f|c090|c091|c092|c094|c095|c098|c099|c09b|c332|c52b|c539|c53a|c547|c548", OWNER="root", GROUP="input", MODE="0660", TAG+="uaccess"
 KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="input", MODE="0660"

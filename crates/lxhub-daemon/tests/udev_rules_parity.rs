@@ -1,0 +1,61 @@
+//! Asserts the checked-in `udev/70-lx-hub.rules` matches the daemon renderer
+//! byte-for-byte, so future descriptor additions cannot silently drift out of
+//! sync with the packaged udev rule.
+
+use std::path::Path;
+
+use lxhub_daemon::{DeviceAcl, render_rules};
+use lxhub_devices::DeviceRegistry;
+
+/// Loads the same registry the `gen_udev` example uses (devices/ + devices/audio/),
+/// deterministically ignoring the `LXHUB_DEVICES_DIR` override.
+fn registry() -> DeviceRegistry {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../devices");
+    let mut registry = DeviceRegistry::load_dir(&root).expect("devices/ dir loads");
+    registry
+        .extend_from_dir(root.join("audio"))
+        .expect("devices/audio/ dir loads");
+    registry
+}
+
+#[test]
+fn checked_in_udev_rules_match_renderer_byte_for_byte() {
+    let registry = registry();
+    let expected = render_rules(&DeviceAcl::default(), registry.devices());
+    let on_disk = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../udev/70-lx-hub.rules"),
+    )
+    .expect("read checked-in udev rules");
+
+    assert_eq!(
+        expected,
+        on_disk,
+        "udev/70-lx-hub.rules is out of date; regenerate with:\n\
+         cargo run -p lxhub-daemon --example gen_udev"
+    );
+}
+
+/// Extracts the `ATTRS{idProduct}=="..."` alternation and splits it into PIDs.
+fn rendered_pids(text: &str) -> Vec<&str> {
+    text.split("ATTRS{idProduct}==\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("rendered rules expose an idProduct alternation")
+        .split('|')
+        .collect()
+}
+
+#[test]
+fn rendered_rules_cover_the_six_audio_pids() {
+    let registry = registry();
+    let text = render_rules(&DeviceAcl::default(), registry.devices());
+    let pids = rendered_pids(&text);
+
+    for pid in ["0a87", "0aaa", "0ab5", "0ab7", "0ac4", "0af7"] {
+        assert!(
+            pids.contains(&pid),
+            "rendered hidraw rule is missing audio PID {pid}"
+        );
+    }
+    assert!(text.contains("KERNEL==\"uinput\", SUBSYSTEM==\"misc\", GROUP=\"input\", MODE=\"0660\""));
+}
