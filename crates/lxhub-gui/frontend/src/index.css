@@ -1,0 +1,66 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-void font-sans text-ink antialiased;
+    margin: 0;
+    overflow: hidden;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #1e2636 transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background: #1e2636;
+    border-radius: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  button {
+    cursor: pointer;
+  }
+}
+
+@layer components {
+  /* Expansive dark radial spotlight for the right-hand stage. */
+  .stage-spotlight {
+    background:
+      radial-gradient(900px 640px at 62% 38%, rgba(34, 211, 238, 0.12), transparent 70%),
+      radial-gradient(1200px 820px at 50% 120%, rgba(14, 21, 37, 0.95), transparent 62%),
+      #07090e;
+  }
+
+  .card {
+    @apply rounded-2xl border border-line bg-card/80 shadow-card;
+  }
+
+  .pill {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-line bg-panel/80 px-3 py-1 text-xs font-medium text-inkMuted;
+  }
+
+  .icon-tile {
+    @apply grid h-9 w-9 place-items-center rounded-xl border border-line bg-panel/80 text-accent;
+  }
+}

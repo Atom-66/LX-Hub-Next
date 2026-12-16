@@ -55,6 +55,48 @@ fn g502x_wired_has_no_rgb() {
 }
 
 #[test]
+fn every_model_exposes_visual_photo_and_spots() {
+    let reg = DeviceRegistry::load_dir(devices_dir()).unwrap();
+    for device in reg.devices() {
+        let visual = device
+            .visual
+            .as_ref()
+            .unwrap_or_else(|| panic!("{} should define [visual]", device.id));
+        let url = visual
+            .photo_url
+            .as_deref()
+            .unwrap_or_else(|| panic!("{} should define photo_url", device.id));
+        assert!(url.starts_with("https://"), "{} photo_url must be https", device.id);
+        assert!(!visual.spots.is_empty(), "{} should define spots", device.id);
+
+        let defined: Vec<u8> = visual.spots.iter().map(|s| s.button).collect();
+        for expected in 1..=9u8 {
+            assert!(
+                defined.contains(&expected),
+                "{} missing spot for button {expected}",
+                device.id
+            );
+        }
+
+        for spot in &visual.spots {
+            assert!(
+                (0.0..=100.0).contains(&spot.x),
+                "{} spot {} x out of range",
+                device.id,
+                spot.button
+            );
+            assert!(
+                (0.0..=100.0).contains(&spot.y),
+                "{} spot {} y out of range",
+                device.id,
+                spot.button
+            );
+            assert!(matches!(spot.side.as_str(), "left" | "right"));
+        }
+    }
+}
+
+#[test]
 fn missing_directory_errors() {
     let err = DeviceRegistry::load_dir(devices_dir().join("does-not-exist")).unwrap_err();
     assert!(matches!(err, lxhub_devices::DeviceError::DirNotFound(_)));

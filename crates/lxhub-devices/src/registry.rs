@@ -153,6 +153,7 @@ mod tests {
             profile_format: 4,
             sector_size: 255,
             max_macros: 0,
+            visual: None,
         }
     }
 

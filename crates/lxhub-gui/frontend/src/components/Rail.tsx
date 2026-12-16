@@ -1,0 +1,69 @@
+import {
+  Activity,
+  Gauge,
+  Info,
+  Layers,
+  Lightbulb,
+  Mouse,
+  Settings,
+  type LucideIcon,
+} from "lucide-react";
+
+import type { Tab } from "../types";
+import { cn } from "./ui";
+
+interface RailItem {
+  tab: Tab;
+  label: string;
+  icon: LucideIcon;
+  requiresRgb?: boolean;
+}
+
+const ITEMS: RailItem[] = [
+  { tab: "sensitivity", label: "Sensitivity", icon: Gauge },
+  { tab: "assignments", label: "Buttons", icon: Mouse },
+  { tab: "profiles", label: "Profiles", icon: Layers },
+  { tab: "lighting", label: "Lighting", icon: Lightbulb, requiresRgb: true },
+  { tab: "diagnostics", label: "Diagnostics", icon: Activity },
+  { tab: "settings", label: "Devices", icon: Settings },
+  { tab: "about", label: "About", icon: Info },
+];
+
+export function Rail({
+  active,
+  onSelect,
+  hasRgb,
+}: {
+  active: Tab;
+  onSelect: (tab: Tab) => void;
+  hasRgb: boolean;
+}) {
+  return (
+    <nav className="flex w-[72px] shrink-0 flex-col items-center gap-1.5 border-r border-line bg-panel/70 py-4">
+      <div className="mb-4 grid h-10 w-10 place-items-center rounded-2xl border border-accent/30 bg-accent/10 font-mono text-[11px] font-bold tracking-tight text-accent shadow-glow">
+        LX
+      </div>
+      {ITEMS.filter((item) => !item.requiresRgb || hasRgb).map((item) => {
+        const Icon = item.icon;
+        const selected = active === item.tab;
+        return (
+          <button
+            key={item.tab}
+            type="button"
+            onClick={() => onSelect(item.tab)}
+            className={cn(
+              "group flex w-[56px] flex-col items-center gap-1 rounded-xl px-1 py-2 text-[10px] font-medium tracking-wide transition-colors",
+              selected
+                ? "bg-accent/10 text-accent"
+                : "text-inkFaint hover:bg-card hover:text-inkMuted",
+            )}
+            title={item.label}
+          >
+            <Icon size={19} strokeWidth={selected ? 2.4 : 1.8} />
+            <span className="leading-none">{item.label}</span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+}

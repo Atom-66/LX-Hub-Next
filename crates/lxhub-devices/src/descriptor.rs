@@ -24,6 +24,53 @@ impl ConnectionKind {
     }
 }
 
+/// Which side of the mouse a callout badge is anchored on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SpotSide {
+    Left,
+    Right,
+}
+
+impl SpotSide {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            SpotSide::Left => "left",
+            SpotSide::Right => "right",
+        }
+    }
+}
+
+/// A per-model button hotspot expressed as a percentage of the product photo.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ButtonSpotDef {
+    pub button: u8,
+    pub label: String,
+    /// Horizontal position, 0..100% from the left edge of the photo.
+    pub x: f32,
+    /// Vertical position, 0..100% from the top edge of the photo.
+    pub y: f32,
+    pub side: SpotSide,
+    /// Physical outline of the button traced as `[x%, y%]` vertices (0..=100).
+    /// Empty falls back to the circular badge only.
+    #[serde(default)]
+    pub polygon: Vec<[f32; 2]>,
+    /// Optional explicit `[x%, y%]` position for the circular badge. Side thumb
+    /// buttons use a negative `x` so the leader line anchors in the gutter.
+    #[serde(default)]
+    pub badge: Option<[f32; 2]>,
+}
+
+/// Optional visual presentation metadata for a mouse model.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Visual {
+    /// Public product photo URL rendered on the mouse stage.
+    pub photo_url: Option<String>,
+    /// Per-model hotspot coordinates; empty falls back to the generic layout.
+    #[serde(default)]
+    pub spots: Vec<ButtonSpotDef>,
+}
+
 const DEFAULT_PROFILE_FORMAT: u8 = 4;
 const DEFAULT_SECTOR_SIZE: u16 = 255;
 
@@ -56,6 +103,8 @@ pub struct MouseDescriptor {
     pub sector_size: u16,
     #[serde(default)]
     pub max_macros: u16,
+    #[serde(default)]
+    pub visual: Option<Visual>,
 }
 
 fn default_profile_format() -> u8 {
@@ -119,6 +168,40 @@ impl MouseDescriptor {
             )?;
         }
 
+        if let Some(visual) = &self.visual {
+            if let Some(url) = &visual.photo_url {
+                self.require(
+                    !url.trim().is_empty(),
+                    "visual.photo_url must not be empty when set",
+                )?;
+            }
+            for spot in &visual.spots {
+                self.require(spot.button > 0, "visual spot button must be greater than 0")?;
+                self.require(!spot.label.is_empty(), "visual spot label must not be empty")?;
+                self.require(
+                    (0.0..=100.0).contains(&spot.x),
+                    "visual spot x must be within 0..100",
+                )?;
+                self.require(
+                    (0.0..=100.0).contains(&spot.y),
+                    "visual spot y must be within 0..100",
+                )?;
+                if !spot.polygon.is_empty() {
+                    self.require(
+                        spot.polygon.len() >= 3,
+                        "visual spot polygon must have at least 3 points",
+                    )?;
+                    for vertex in &spot.polygon {
+                        self.require(
+                            (0.0..=100.0).contains(&vertex[0])
+                                && (0.0..=100.0).contains(&vertex[1]),
+                            "visual spot polygon vertices must be within 0..100",
+                        )?;
+                    }
+                }
+            }
+        }
+
         Ok(())
     }
 
@@ -179,6 +262,7 @@ mod tests {
             profile_format: 4,
             sector_size: 255,
             max_macros: 0,
+            visual: None,
         }
     }
 
@@ -223,6 +307,96 @@ mod tests {
     fn unsupported_polling_rate_fails() {
         let mut d = valid();
         d.polling_rates = vec![1000, 333];
+        assert!(d.validate().is_err());
+    }
+
+    #[test]
+    fn visual_spots_validate_when_in_range() {
+        let mut d = valid();
+        d.visual = Some(Visual {
+            photo_url: Some("https://example.test/mouse.png".into()),
+            spots: vec![ButtonSpotDef {
+                button: 1,
+                label: "G1".into(),
+                x: 30.0,
+                y: 15.0,
+                side: SpotSide::Right,
+                polygon: Vec::new(),
+                badge: None,
+            }],
+        });
+        assert!(d.validate().is_ok());
+    }
+
+    #[test]
+    fn visual_spot_out_of_range_fails() {
+        let mut d = valid();
+        d.visual = Some(Visual {
+            photo_url: None,
+            spots: vec![ButtonSpotDef {
+                button: 1,
+                label: "G1".into(),
+                x: 140.0,
+                y: 50.0,
+                side: SpotSide::Left,
+                polygon: Vec::new(),
+                badge: None,
+            }],
+        });
+        assert!(d.validate().is_err());
+    }
+
+    #[test]
+    fn visual_spot_polygon_and_badge_validate() {
+        let mut d = valid();
+        d.visual = Some(Visual {
+            photo_url: None,
+            spots: vec![ButtonSpotDef {
+                button: 5,
+                label: "G6".into(),
+                x: 18.0,
+                y: 53.0,
+                side: SpotSide::Left,
+                polygon: vec![[14.0, 47.0], [19.0, 49.0], [22.0, 58.0], [17.0, 57.0]],
+                badge: Some([-12.0, 46.0]),
+            }],
+        });
+        assert!(d.validate().is_ok());
+    }
+
+    #[test]
+    fn visual_spot_polygon_too_few_points_fails() {
+        let mut d = valid();
+        d.visual = Some(Visual {
+            photo_url: None,
+            spots: vec![ButtonSpotDef {
+                button: 1,
+                label: "G1".into(),
+                x: 30.0,
+                y: 15.0,
+                side: SpotSide::Right,
+                polygon: vec![[10.0, 10.0], [20.0, 20.0]],
+                badge: None,
+            }],
+        });
+        assert!(d.validate().is_err());
+    }
+
+    #[test]
+    fn visual_spot_polygon_vertex_out_of_range_fails() {
+        let mut d = valid();
+        d.visual = Some(Visual {
+            photo_url: None,
+            spots: vec![ButtonSpotDef {
+                button: 1,
+                label: "G1".into(),
+                x: 30.0,
+                y: 15.0,
+                side: SpotSide::Right,
+                polygon: vec![[10.0, 10.0], [20.0, 20.0], [130.0, 30.0]],
+                badge: None,
+            }],
+        });
         assert!(d.validate().is_err());
     }
 

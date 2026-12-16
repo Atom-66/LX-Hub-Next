@@ -4,3 +4,6 @@ Cargo.lock
 *.tmp
 .DS_Store
 PROMPTS.md
+node_modules/
+**/dist/
+crates/lxhub-gui/gen/schemas

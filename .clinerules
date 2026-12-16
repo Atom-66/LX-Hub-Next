@@ -1,7 +1,7 @@
 # LX-Hub Next — Engineering & DeepSeek Workflow Rules
 
 ## Clean-room & Licensing
-- All Rust and Slint source code in this workspace is written from scratch. Never copy/paste source code from external repositories.
+- All Rust and frontend (Tauri v2 / TypeScript / CSS) source code in this workspace is written from scratch. Never copy/paste source code from external repositories.
 - You MAY use public HID++ 2.0 / 4.2 protocol specifications, hardware notes, USB VID/PID tables, button slot mappings, and onboard memory byte-layout documentation (e.g., Logitech `cpg-docs`, `libratbag`, `Solaar`, `cvuchener/hidpp`, `OpenRGB`, and hardware probes) as technical references for wire-format interoperability.
 - Brand owner & maintainer: ATOM (Atom-66), https://atomicmc.pl, App ID `pl.atomicmc.lxhub`.
 
@@ -11,8 +11,8 @@
 - Keep files focused (<300 lines each) so context stays small and prompt cache hits stay high.
 - Run `cargo check -p <crate>` and `cargo test -p <crate>` after every logical change before moving on.
 
-## Performance & UI Quality (Slint)
-- Zero polling loops on the UI thread; all HID++ I/O runs on a dedicated worker thread communicating via channels.
-- Dark modern desktop aesthetic (`#0b0d12` void, `#11151e` surface, `#22d3ee` accent, crisp typography, smooth hover/active states, responsive 800x600..3840x2160 layout, HiDPI-native).
-- Never fake hardware capabilities: hide RGB/battery controls when `DeviceCapabilities` reports they are absent.
-- Every UI change must compile cleanly with `cargo check -p lxhub-gui` and support live preview in VS Code Slint extension.
+## Performance & UI Quality (Tauri v2)
+- Zero polling loops on the UI thread; all HID++ I/O runs on a dedicated Rust worker thread exposed via Tauri v2 `#[tauri::command]` + events.
+- Premium dark hardware-studio aesthetic inspired by Logitech G HUB / Linear (`#07090e` void, `#0e121b` panel, `#141925` cards, `#22d3ee` cyan accent, subtle 1px borders `#1e2636`, crisp Inter/JetBrains Mono typography, Lucide SVG icons — NEVER Unicode emoji/glyph placeholders).
+- 3-pane desktop layout: slim 72px icon rail + ~340px settings panel + expansive dark radial-spotlight mouse stage on the right; responsive 800x600..3840x2160.
+- Never fake hardware capabilities: hide Lighting tab/controls when `rgb_zones == 0`, hide Battery when `!has_battery`, hide G-Shift when `!has_gshift`.

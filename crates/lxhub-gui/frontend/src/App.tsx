@@ -1,0 +1,53 @@
+import { Rail } from "./components/Rail";
+import { Toast } from "./components/Toast";
+import { TopBar } from "./components/TopBar";
+import { AboutPage } from "./pages/AboutPage";
+import { AssignmentsPage } from "./pages/AssignmentsPage";
+import { DiagnosticsPage } from "./pages/DiagnosticsPage";
+import { LightingPage } from "./pages/LightingPage";
+import { ProfilesPage } from "./pages/ProfilesPage";
+import { SensitivityPage } from "./pages/SensitivityPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import { useApp } from "./store";
+
+function CurrentPage() {
+  const { state } = useApp();
+  switch (state.tab) {
+    case "assignments":
+      return <AssignmentsPage />;
+    case "profiles":
+      return <ProfilesPage />;
+    case "lighting":
+      return state.device?.hasRgb ? <LightingPage /> : <SensitivityPage />;
+    case "diagnostics":
+      return <DiagnosticsPage />;
+    case "settings":
+      return <SettingsPage />;
+    case "about":
+      return <AboutPage />;
+    case "sensitivity":
+    default:
+      return <SensitivityPage />;
+  }
+}
+
+export function App() {
+  const { state, dispatch } = useApp();
+
+  return (
+    <div className="flex h-screen w-screen overflow-hidden bg-void text-ink">
+      <Rail
+        active={state.tab}
+        hasRgb={Boolean(state.device?.hasRgb)}
+        onSelect={(tab) => dispatch({ type: "tab", payload: tab })}
+      />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <TopBar />
+        <main className="min-h-0 flex-1 overflow-hidden">
+          <CurrentPage />
+        </main>
+      </div>
+      <Toast />
+    </div>
+  );
+}

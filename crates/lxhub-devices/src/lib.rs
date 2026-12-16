@@ -4,6 +4,6 @@ mod descriptor;
 mod error;
 mod registry;
 
-pub use descriptor::{ConnectionKind, MouseDescriptor};
+pub use descriptor::{ButtonSpotDef, ConnectionKind, MouseDescriptor, SpotSide, Visual};
 pub use error::DeviceError;
 pub use registry::{DeviceRegistry, Lookup};

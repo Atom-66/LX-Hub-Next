@@ -72,6 +72,12 @@ impl Session {
                 profile
             });
 
+        let (photo_url, spots) = descriptor
+            .as_ref()
+            .and_then(|d| d.visual.as_ref())
+            .map(|visual| (visual.photo_url.clone(), visual.spots.clone()))
+            .unwrap_or((None, Vec::new()));
+
         let mut snapshot = DeviceSnapshot {
             path: path.to_string(),
             device_name,
@@ -89,6 +95,8 @@ impl Session {
             led_zones,
             dpi_stages: Vec::new(),
             buttons: Vec::new(),
+            photo_url,
+            spots,
         };
         if let Some(profile) = &active_profile {
             snapshot.active_stage = profile.active_dpi;

@@ -1,0 +1,100 @@
+import {
+  BatteryMedium,
+  Bluetooth,
+  Gauge,
+  Layers,
+  RefreshCw,
+  Timer,
+  Usb,
+} from "lucide-react";
+
+import { api } from "../api";
+import { useApp } from "../store";
+import { cn, Pill } from "./ui";
+
+export function TopBar() {
+  const { state, dispatch, call } = useApp();
+  const { device, devices, busy } = state;
+
+  const displayModel = device
+    ? device.modelName.trim() || device.modelId.trim() || device.deviceName
+    : "No device";
+
+  return (
+    <header className="flex h-[68px] shrink-0 items-center gap-4 border-b border-line bg-panel/60 px-5">
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <h1 className="truncate text-sm font-semibold text-ink">
+            {device?.connected ? device.deviceName : "Waiting for a mouse"}
+          </h1>
+          {device?.connection ? (
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-inkFaint">
+              {device.connection.toLowerCase().includes("wireless") ? (
+                <Bluetooth size={12} />
+              ) : (
+                <Usb size={12} />
+              )}
+              {device.connection}
+            </span>
+          ) : null}
+        </div>
+        <p className="truncate font-mono text-[11px] text-inkFaint">
+          {device?.connected ? displayModel : "Connect a Logitech HID++ device to begin"}
+        </p>
+      </div>
+
+      {devices.length > 0 ? (
+        <div className="flex max-w-[40%] items-center gap-1.5 overflow-x-auto">
+          {devices.map((entry) => {
+            const selected = device?.path === entry.path;
+            return (
+              <button
+                key={entry.path}
+                type="button"
+                onClick={() => void call(api.selectDevice(entry.path))}
+                className={cn(
+                  "shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors",
+                  selected
+                    ? "border-accent/60 bg-accent/10 text-accent"
+                    : "border-line bg-card/70 text-inkMuted hover:border-lineStrong hover:text-ink",
+                  !entry.accessible && "opacity-50",
+                )}
+                title={entry.label}
+              >
+                {entry.short || entry.path}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+
+      <div className="flex items-center gap-2">
+        {device?.connected ? (
+          <>
+            <Pill icon={<Layers size={12} />}>{device.activeProfileName}</Pill>
+            <Pill icon={<Gauge size={12} />} tone="accent">
+              {device.currentDpi} DPI
+            </Pill>
+            <Pill icon={<Timer size={12} />}>{device.currentRate} Hz</Pill>
+            {device.hasBattery && device.batteryText ? (
+              <Pill icon={<BatteryMedium size={12} />} tone="success">
+                {device.batteryText}
+              </Pill>
+            ) : null}
+          </>
+        ) : null}
+        <button
+          type="button"
+          onClick={() => {
+            dispatch({ type: "tab", payload: "settings" });
+            void call(api.refreshDevices());
+          }}
+          className="icon-tile"
+          title="Rescan devices"
+        >
+          <RefreshCw size={16} className={cn(busy && "animate-spin")} />
+        </button>
+      </div>
+    </header>
+  );
+}

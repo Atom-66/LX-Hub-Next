@@ -1,0 +1,212 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useReducer,
+  type Dispatch,
+  type ReactNode,
+} from "react";
+import type { UnlistenFn } from "@tauri-apps/api/event";
+
+import { api } from "./api";
+import type {
+  BootstrapView,
+  DeviceView,
+  Layer,
+  ProfileView,
+  Rgb,
+  SnapshotView,
+  Tab,
+  UiEvent,
+} from "./types";
+
+export interface AppState {
+  bootstrap: BootstrapView | null;
+  device: SnapshotView | null;
+  devices: DeviceView[];
+  profiles: ProfileView[];
+  activeProfile: number;
+  diagnostics: { text: string; lines: number };
+  busy: boolean;
+  toast: { message: string; error: boolean; id: number } | null;
+  tab: Tab;
+  selectedButton: number;
+  layer: Layer;
+  ledZone: number;
+  effect: number;
+  color: Rgb;
+  brightness: number;
+  breathingPeriod: number;
+  backupPath: string;
+}
+
+export type Action =
+  | { type: "bootstrap"; payload: BootstrapView }
+  | { type: "event"; payload: UiEvent }
+  | { type: "tab"; payload: Tab }
+  | { type: "selectButton"; payload: number }
+  | { type: "layer"; payload: Layer }
+  | { type: "ledZone"; payload: number }
+  | { type: "effect"; payload: number }
+  | { type: "color"; payload: Rgb }
+  | { type: "brightness"; payload: number }
+  | { type: "breathingPeriod"; payload: number }
+  | { type: "backupPath"; payload: string }
+  | { type: "dismissToast" };
+
+const initialState: AppState = {
+  bootstrap: null,
+  device: null,
+  devices: [],
+  profiles: [],
+  activeProfile: 0,
+  diagnostics: { text: "", lines: 0 },
+  busy: false,
+  toast: null,
+  tab: "sensitivity",
+  selectedButton: 1,
+  layer: "primary",
+  ledZone: 0,
+  effect: 1,
+  color: { r: 34, g: 211, b: 238 },
+  brightness: 100,
+  breathingPeriod: 4000,
+  backupPath: "lxhub-backup.json",
+};
+
+function applySnapshot(state: AppState, snapshot: SnapshotView): AppState {
+  const next: AppState = { ...state, device: snapshot, busy: false };
+  // Hide unsupported surfaces rather than showing dead controls.
+  if (!snapshot.hasRgb && next.tab === "lighting") {
+    next.tab = "sensitivity";
+  }
+  if (!snapshot.hasGshift && next.layer === "gshift") {
+    next.layer = "primary";
+  }
+  if (next.ledZone >= snapshot.ledZones) {
+    next.ledZone = 0;
+  }
+  if (next.selectedButton < 1 || next.selectedButton > snapshot.buttonCount) {
+    next.selectedButton = 1;
+  }
+  return next;
+}
+
+function applyEvent(state: AppState, event: UiEvent): AppState {
+  switch (event.type) {
+    case "busy":
+      return { ...state, busy: event.busy };
+    case "devices":
+      return { ...state, devices: event.devices };
+    case "snapshot":
+      return applySnapshot(state, event);
+    case "profiles":
+      return { ...state, profiles: event.profiles, activeProfile: event.active };
+    case "diagnostics":
+      return { ...state, diagnostics: { text: event.text, lines: event.lines } };
+    case "toast":
+      return {
+        ...state,
+        toast: { message: event.message, error: event.error, id: Date.now() },
+      };
+  }
+}
+
+function reducer(state: AppState, action: Action): AppState {
+  switch (action.type) {
+    case "bootstrap":
+      return { ...state, bootstrap: action.payload };
+    case "event":
+      return applyEvent(state, action.payload);
+    case "tab":
+      return { ...state, tab: action.payload };
+    case "selectButton":
+      return { ...state, selectedButton: action.payload };
+    case "layer":
+      return { ...state, layer: action.payload };
+    case "ledZone":
+      return { ...state, ledZone: action.payload };
+    case "effect":
+      return { ...state, effect: action.payload };
+    case "color":
+      return { ...state, color: action.payload };
+    case "brightness":
+      return { ...state, brightness: action.payload };
+    case "breathingPeriod":
+      return { ...state, breathingPeriod: action.payload };
+    case "backupPath":
+      return { ...state, backupPath: action.payload };
+    case "dismissToast":
+      return { ...state, toast: null };
+  }
+}
+
+interface AppContextValue {
+  state: AppState;
+  dispatch: Dispatch<Action>;
+  /** Runs a backend call, surfacing any transport error as an error toast. */
+  call: (promise: Promise<unknown>) => Promise<void>;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export function AppProvider({ children }: { children: ReactNode }) {
+  const [state, dispatch] = useReducer(reducer, initialState);
+
+  const call = useCallback(async (promise: Promise<unknown>) => {
+    try {
+      await promise;
+    } catch (err) {
+      const message =
+        typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
+      dispatch({ type: "event", payload: { type: "toast", message, error: true } });
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let unlisten: UnlistenFn | undefined;
+
+    api
+      .onEvent((event) => dispatch({ type: "event", payload: event }))
+      .then((fn) => {
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => {});
+
+    api
+      .bootstrap()
+      .then((payload) => {
+        if (active) dispatch({ type: "bootstrap", payload });
+      })
+      .catch(() => {});
+
+    void call(api.refreshDevices());
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [call]);
+
+  const value = useMemo<AppContextValue>(
+    () => ({ state, dispatch, call }),
+    [state, call],
+  );
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}
+
+export function useApp(): AppContextValue {
+  const context = useContext(AppContext);
+  if (!context) {
+    throw new Error("useApp must be used inside <AppProvider>");
+  }
+  return context;
+}

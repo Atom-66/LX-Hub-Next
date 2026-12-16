@@ -4,6 +4,7 @@
 //! thread can build and publish them without ever touching the UI thread.
 
 use lxhub_core::{ButtonAssignment, DeviceCapabilities, DpiLevel, PollingRate, Profile};
+use lxhub_devices::ButtonSpotDef;
 
 /// Requests sent from the UI thread to the HID++ worker thread.
 #[derive(Debug, Clone)]
@@ -88,6 +89,10 @@ pub struct DeviceSnapshot {
     pub led_zones: u8,
     pub dpi_stages: Vec<DpiLevel>,
     pub buttons: Vec<ButtonAssignment>,
+    /// Product photo URL declared by the model's `[visual]` block, if any.
+    pub photo_url: Option<String>,
+    /// Per-model hotspot coordinates; empty falls back to the generic layout.
+    pub spots: Vec<ButtonSpotDef>,
 }
 
 impl Default for DeviceSnapshot {
@@ -109,6 +114,8 @@ impl Default for DeviceSnapshot {
             led_zones: 0,
             dpi_stages: Vec::new(),
             buttons: Vec::new(),
+            photo_url: None,
+            spots: Vec::new(),
         }
     }
 }

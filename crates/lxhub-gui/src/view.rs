@@ -1,0 +1,504 @@
+//! Frontend-facing view types and the `Event -> UiEvent` mapping.
+//!
+//! These plain `Serialize` DTOs are what cross the Tauri boundary to the WebView.
+//! Nothing here performs I/O or holds device handles; it is a pure projection of
+//! the owned worker [`Event`]s into camelCase JSON the React app understands.
+
+use serde::Serialize;
+
+use lxhub_core::Profile;
+use lxhub_devices::ButtonSpotDef;
+
+use crate::actions::{action_label, assignable_actions, button_spots};
+use crate::messages::{DeviceEntry, DeviceSnapshot, Event};
+
+/// Long-form note shown under the G-Shift layer switch.
+pub const GSHIFT_NOTE: &str =
+    "G-Shift alternate bindings are not exposed by the domain model yet; the primary layer is fully editable.";
+
+/// One discovered device node shown in the top-bar switcher.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceView {
+    pub label: String,
+    pub short: String,
+    pub path: String,
+    pub accessible: bool,
+    pub supported: bool,
+}
+
+/// One onboard DPI stage on the sensitivity ruler.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DpiStageView {
+    pub index: usize,
+    pub dpi: u16,
+    pub active: bool,
+}
+
+/// One selectable polling-rate pill.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RateView {
+    pub hz: u16,
+    pub selected: bool,
+}
+
+/// One physical button in the assignments list.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ButtonView {
+    pub button: u8,
+    pub label: String,
+    pub action: String,
+}
+
+/// One button hotspot on the mouse stage, positioned as a percentage of the
+/// rendered product photo (or the vector fallback) rather than absolute pixels.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpotView {
+    pub button: u8,
+    pub x: f32,
+    pub y: f32,
+    pub side: String,
+    pub label: String,
+    /// Physical button outline as `[x%, y%]` vertices; empty means badge-only.
+    pub polygon: Vec<[f32; 2]>,
+    /// Explicit `[x%, y%]` badge position (negative `x` anchors side thumbs in the gutter).
+    pub badge: Option<[f32; 2]>,
+}
+
+/// One assignable action option offered by the picker.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionOptionView {
+    pub token: String,
+    pub label: String,
+}
+
+/// One onboard profile card.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileView {
+    pub index: u8,
+    pub name: String,
+    pub summary: String,
+    pub dpi: u16,
+    pub active_dpi: u8,
+    pub dpi_levels: Vec<u16>,
+    pub rate: String,
+    pub active: bool,
+}
+
+/// A complete snapshot driving every capability-gated control.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotView {
+    pub connected: bool,
+    pub path: String,
+    pub device_name: String,
+    pub model_id: String,
+    pub model_name: String,
+    pub connection: String,
+    pub firmware: String,
+    pub has_battery: bool,
+    pub battery_text: String,
+    pub has_rgb: bool,
+    pub has_gshift: bool,
+    pub button_count: u8,
+    pub dpi_min: u16,
+    pub dpi_max: u16,
+    pub dpi_step: u16,
+    pub current_dpi: u16,
+    pub current_rate: u16,
+    pub active_stage: u8,
+    pub active_profile_slot: u8,
+    pub active_profile_name: String,
+    pub led_zones: u8,
+    pub dpi_stages: Vec<DpiStageView>,
+    pub rates: Vec<RateView>,
+    pub buttons: Vec<ButtonView>,
+    pub spots: Vec<SpotView>,
+    pub photo_url: Option<String>,
+    pub actions: Vec<ActionOptionView>,
+}
+
+/// Static brand / capability metadata fetched once on startup.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BootstrapView {
+    pub app_name: String,
+    pub app_version: String,
+    pub app_id: String,
+    pub maintainer: String,
+    pub site_url: String,
+    pub repo_url: String,
+    pub license: String,
+    pub gshift_note: String,
+    pub actions: Vec<ActionOptionView>,
+}
+
+impl BootstrapView {
+    /// Builds the one-time bootstrap payload from core constants and the picker table.
+    pub fn new() -> Self {
+        Self {
+            app_name: lxhub_core::APP_NAME.into(),
+            app_version: env!("CARGO_PKG_VERSION").into(),
+            app_id: lxhub_core::APP_ID.into(),
+            maintainer: lxhub_core::MAINTAINER.into(),
+            site_url: lxhub_core::SITE_URL.into(),
+            repo_url: lxhub_core::REPO_URL.into(),
+            license: "GPL-3.0-or-later".into(),
+            gshift_note: GSHIFT_NOTE.into(),
+            actions: assignable_actions().iter().map(action_option).collect(),
+        }
+    }
+}
+
+impl Default for BootstrapView {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The event envelope pushed to the WebView over the `lxhub://event` channel.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum UiEvent {
+    Busy { busy: bool },
+    Devices { devices: Vec<DeviceView> },
+    Snapshot(SnapshotView),
+    Profiles { profiles: Vec<ProfileView>, active: u8 },
+    Diagnostics { text: String, lines: usize },
+    Toast { message: String, error: bool },
+}
+
+/// Projects one worker [`Event`] into its serializable frontend counterpart.
+pub fn from_event(event: Event) -> UiEvent {
+    match event {
+        Event::Busy(busy) => UiEvent::Busy { busy },
+        Event::Devices(entries) => UiEvent::Devices {
+            devices: entries.into_iter().map(device_view).collect(),
+        },
+        Event::Profiles { profiles, active } => UiEvent::Profiles {
+            profiles: profiles.iter().map(|profile| profile_view(profile, active)).collect(),
+            active,
+        },
+        Event::Diagnostics(text) => {
+            let lines = text.lines().count();
+            UiEvent::Diagnostics { text, lines }
+        }
+        Event::Toast { message, error } => UiEvent::Toast { message, error },
+        Event::Snapshot(snapshot) => UiEvent::Snapshot(snapshot_view(&snapshot)),
+    }
+}
+
+fn device_view(entry: DeviceEntry) -> DeviceView {
+    DeviceView {
+        label: entry.label,
+        short: entry.short,
+        path: entry.path,
+        accessible: entry.accessible,
+        supported: entry.supported,
+    }
+}
+
+fn action_option(option: &crate::actions::ActionOption) -> ActionOptionView {
+    ActionOptionView { token: option.token.into(), label: option.label.into() }
+}
+
+fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
+    let caps = &snapshot.capabilities;
+    let profile_name = if snapshot.active_profile_name.trim().is_empty() {
+        format!("Profile {}", snapshot.active_profile_slot + 1)
+    } else {
+        snapshot.active_profile_name.clone()
+    };
+
+    let dpi_stages = snapshot
+        .dpi_stages
+        .iter()
+        .enumerate()
+        .map(|(index, level)| DpiStageView {
+            index,
+            dpi: level.x,
+            active: index == usize::from(snapshot.active_stage),
+        })
+        .collect();
+
+    let rates = caps
+        .polling_rates
+        .iter()
+        .map(|rate| RateView { hz: rate.as_hz(), selected: *rate == snapshot.current_rate })
+        .collect();
+
+    let spots = visual_spots(&snapshot.spots, caps.button_count, caps.has_gshift);
+
+    let buttons = (1..=caps.button_count)
+        .map(|button| {
+            let action = snapshot
+                .buttons
+                .iter()
+                .find(|assignment| assignment.button == button)
+                .map(|assignment| action_label(&assignment.action))
+                .unwrap_or_else(|| "Unassigned".to_string());
+            let label = spots
+                .iter()
+                .find(|spot| spot.button == button)
+                .map(|spot| spot.label.clone())
+                .unwrap_or_else(|| format!("Button {button}"));
+            ButtonView { button, label, action }
+        })
+        .collect();
+
+    let actions = assignable_actions()
+        .iter()
+        .filter(|option| option.token != "gshift" || caps.has_gshift)
+        .map(action_option)
+        .collect();
+
+    SnapshotView {
+        connected: true,
+        path: snapshot.path.clone(),
+        device_name: snapshot.device_name.clone(),
+        model_id: snapshot.model_id.clone(),
+        model_name: snapshot.model_name.clone(),
+        connection: snapshot.connection.clone(),
+        firmware: snapshot.firmware.clone(),
+        has_battery: caps.supports_battery(),
+        battery_text: snapshot.battery_text.clone(),
+        has_rgb: caps.supports_rgb(),
+        has_gshift: caps.has_gshift,
+        button_count: caps.button_count,
+        dpi_min: caps.dpi.min,
+        dpi_max: caps.dpi.max,
+        dpi_step: caps.dpi.step.max(1),
+        current_dpi: snapshot.current_dpi,
+        current_rate: snapshot.current_rate.as_hz(),
+        active_stage: snapshot.active_stage,
+        active_profile_slot: snapshot.active_profile_slot,
+        active_profile_name: profile_name,
+        led_zones: snapshot.led_zones,
+        dpi_stages,
+        rates,
+        buttons,
+        spots,
+        photo_url: snapshot.photo_url.clone(),
+        actions,
+    }
+}
+
+/// Projects declared `[visual]` spots, falling back to the generic layout when
+/// a model has none.
+fn visual_spots(spots: &[ButtonSpotDef], button_count: u8, has_gshift: bool) -> Vec<SpotView> {
+    if spots.is_empty() {
+        return generic_spots(button_count, has_gshift);
+    }
+    spots
+        .iter()
+        .map(|spot| SpotView {
+            button: spot.button,
+            x: spot.x,
+            y: spot.y,
+            side: spot.side.as_str().to_string(),
+            label: spot.label.clone(),
+            polygon: spot.polygon.clone(),
+            badge: spot.badge,
+        })
+        .collect()
+}
+
+/// Re-centres the generic viewbox hotspots into photo-percentage coordinates.
+fn generic_spots(button_count: u8, has_gshift: bool) -> Vec<SpotView> {
+    button_spots(button_count, has_gshift)
+        .into_iter()
+        .map(|spot| {
+            let x = (spot.x + spot.w / 2.0) / 300.0 * 100.0;
+            let y = (spot.y + spot.h / 2.0) / 420.0 * 100.0;
+            let side = if x < 50.0 { "left" } else { "right" };
+            SpotView {
+                button: spot.button,
+                x,
+                y,
+                side: side.to_string(),
+                label: spot.label,
+                polygon: Vec::new(),
+                badge: None,
+            }
+        })
+        .collect()
+}
+
+fn profile_view(profile: &Profile, active: u8) -> ProfileView {
+    let active_dpi = profile.active_dpi_level().map(|level| level.x).unwrap_or(0);
+    let name = if profile.name.trim().is_empty() {
+        format!("Profile {}", profile.index + 1)
+    } else {
+        profile.name.clone()
+    };
+    let summary = format!(
+        "{active_dpi} DPI · {} stage(s) · {} binding(s)",
+        profile.dpi_levels.len(),
+        profile.buttons.len()
+    );
+    ProfileView {
+        index: profile.index,
+        name,
+        summary,
+        dpi: active_dpi,
+        active_dpi: profile.active_dpi,
+        dpi_levels: profile.dpi_levels.iter().map(|level| level.x).collect(),
+        rate: format!("{} Hz", profile.polling_rate.as_hz()),
+        active: profile.index == active,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lxhub_core::{ButtonAction, ButtonAssignment, DeviceCapabilities, DpiLevel, PollingRate};
+
+    fn test_snapshot() -> DeviceSnapshot {
+        let capabilities = DeviceCapabilities {
+            rgb_zones: 2,
+            has_battery: true,
+            button_count: 6,
+            has_gshift: true,
+            ..DeviceCapabilities::default()
+        };
+        DeviceSnapshot {
+            path: "/dev/hidraw3".into(),
+            device_name: "G502".into(),
+            model_id: "g502".into(),
+            model_name: "G502 HERO".into(),
+            connection: "wired".into(),
+            firmware: "1.0".into(),
+            capabilities,
+            current_dpi: 1600,
+            current_rate: PollingRate::Hz1000,
+            active_stage: 1,
+            active_profile_slot: 0,
+            active_profile_name: "Default".into(),
+            battery_text: "80%".into(),
+            led_zones: 2,
+            dpi_stages: vec![DpiLevel::uniform(400), DpiLevel::uniform(1600)],
+            buttons: vec![ButtonAssignment::new(6, ButtonAction::GShift)],
+            photo_url: None,
+            spots: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn snapshot_view_projects_capabilities_and_layout() {
+        let view = snapshot_view(&test_snapshot());
+        assert!(view.connected);
+        assert!(view.has_rgb);
+        assert!(view.has_battery);
+        assert!(view.has_gshift);
+        assert_eq!(view.dpi_stages.len(), 2);
+        assert!(view.dpi_stages[1].active);
+        assert_eq!(view.buttons.len(), 6);
+        assert_eq!(view.spots.len(), 6);
+        // "gshift" is offered only because has_gshift is true.
+        assert!(view.actions.iter().any(|option| option.token == "gshift"));
+    }
+
+    #[test]
+    fn snapshot_view_projects_visual_photo_and_spots() {
+        let mut snapshot = test_snapshot();
+        snapshot.photo_url = Some("https://example.test/mouse.png".into());
+        snapshot.spots = vec![ButtonSpotDef {
+            button: 1,
+            label: "G1".into(),
+            x: 31.0,
+            y: 15.0,
+            side: lxhub_devices::SpotSide::Left,
+            polygon: vec![[17.0, 5.0], [48.0, 4.0], [49.0, 34.0], [16.0, 36.0]],
+            badge: Some([31.0, 15.0]),
+        }];
+        let view = snapshot_view(&snapshot);
+        assert_eq!(view.photo_url.as_deref(), Some("https://example.test/mouse.png"));
+        assert_eq!(view.spots.len(), 1);
+        assert_eq!(view.spots[0].button, 1);
+        assert_eq!(view.spots[0].side, "left");
+        assert_eq!(view.spots[0].label, "G1");
+        assert_eq!(view.spots[0].polygon.len(), 4);
+        assert_eq!(view.spots[0].polygon[0], [17.0, 5.0]);
+        assert_eq!(view.spots[0].badge, Some([31.0, 15.0]));
+        // Declared spot labels flow into the button list; others keep the generic label.
+        assert_eq!(view.buttons[0].label, "G1");
+        assert_eq!(view.buttons[1].label, "Button 2");
+
+        let json = serde_json::to_value(from_event(Event::Snapshot(snapshot))).unwrap();
+        assert_eq!(json["photoUrl"], "https://example.test/mouse.png");
+        assert_eq!(json["spots"][0]["side"], "left");
+        assert_eq!(json["spots"][0]["polygon"][0][0], 17.0);
+        assert_eq!(json["spots"][0]["badge"][0], 31.0);
+    }
+
+    #[test]
+    fn generic_spots_carry_empty_polygon_and_no_badge() {
+        let view = snapshot_view(&test_snapshot());
+        assert!(view.spots.iter().all(|spot| spot.polygon.is_empty()));
+        assert!(view.spots.iter().all(|spot| spot.badge.is_none()));
+        let json = serde_json::to_value(from_event(Event::Snapshot(test_snapshot()))).unwrap();
+        assert_eq!(json["spots"][0]["polygon"], serde_json::json!([]));
+        assert!(json["spots"][0]["badge"].is_null());
+    }
+
+    #[test]
+    fn snapshot_view_hides_gshift_when_unsupported() {
+        let mut snapshot = test_snapshot();
+        snapshot.capabilities.has_gshift = false;
+        snapshot.capabilities.button_count = 5;
+        let view = snapshot_view(&snapshot);
+        assert!(!view.has_gshift);
+        assert!(!view.actions.iter().any(|option| option.token == "gshift"));
+    }
+
+    #[test]
+    fn events_serialize_with_camel_case_type_tag() {
+        let busy = serde_json::to_value(from_event(Event::Busy(true))).unwrap();
+        assert_eq!(busy["type"], "busy");
+        assert_eq!(busy["busy"], true);
+
+        let toast = serde_json::to_value(from_event(Event::Toast {
+            message: "Saved".into(),
+            error: false,
+        }))
+        .unwrap();
+        assert_eq!(toast["type"], "toast");
+        assert_eq!(toast["message"], "Saved");
+
+        let snapshot = serde_json::to_value(from_event(Event::Snapshot(test_snapshot()))).unwrap();
+        assert_eq!(snapshot["type"], "snapshot");
+        assert_eq!(snapshot["hasRgb"], true);
+        assert_eq!(snapshot["currentDpi"], 1600);
+    }
+
+    #[test]
+    fn bootstrap_exposes_brand_and_actions() {
+        let bootstrap = BootstrapView::new();
+        assert_eq!(bootstrap.app_id, "pl.atomicmc.lxhub");
+        assert_eq!(bootstrap.license, "GPL-3.0-or-later");
+        assert!(bootstrap.actions.iter().any(|option| option.token == "mouse.left"));
+    }
+
+    #[test]
+    fn profile_view_builds_summary() {
+        let profile = Profile {
+            index: 1,
+            name: "FPS".into(),
+            dpi_levels: vec![DpiLevel::uniform(400), DpiLevel::uniform(1600)],
+            active_dpi: 1,
+            polling_rate: PollingRate::Hz500,
+            ..Profile::default()
+        };
+        let view = profile_view(&profile, 1);
+        assert!(view.active);
+        assert_eq!(view.dpi, 1600);
+        assert_eq!(view.rate, "500 Hz");
+        assert_eq!(view.dpi_levels, vec![400, 1600]);
+    }
+}
