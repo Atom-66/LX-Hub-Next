@@ -1,0 +1,70 @@
+import type { SnapshotView, Tab } from "./types";
+
+/** Returns the device category, defaulting to a mouse when no device is open. */
+export function categoryOf(device: SnapshotView | null): string {
+  return device?.category || "mouse";
+}
+
+/** Whether the active category is a headset or microphone. */
+export function isAudioCategory(device: SnapshotView | null): boolean {
+  const category = categoryOf(device);
+  return category === "headset" || category === "microphone";
+}
+
+/** Whether the active category is a mouse. */
+export function isMouseCategory(device: SnapshotView | null): boolean {
+  return categoryOf(device) === "mouse";
+}
+
+/** Ordered list of pages the active device actually supports. */
+export function visibleTabs(device: SnapshotView | null): Tab[] {
+  const category = categoryOf(device);
+  const tabs: Tab[] = [];
+
+  if (category === "mouse") {
+    tabs.push("sensitivity", "assignments", "profiles");
+    if (device?.connected && device.hasRgb) {
+      tabs.push("lighting");
+    }
+  } else if (category === "headset" || category === "microphone") {
+    const audio = device?.audio;
+    if (audio?.hasEq) tabs.push("equalizer");
+    if (audio?.hasSidetone || audio?.hasMicGain || audio?.hasMicMute) {
+      tabs.push("microphone");
+    }
+  }
+
+  tabs.push("diagnostics", "settings", "about");
+  return tabs;
+}
+
+/** Default landing page for a device category. */
+export function defaultTab(device: SnapshotView | null): Tab {
+  const category = categoryOf(device);
+  if (category === "headset" || category === "microphone") {
+    const audio = device?.audio;
+    if (audio?.hasEq) return "equalizer";
+    if (audio?.hasSidetone || audio?.hasMicGain || audio?.hasMicMute) {
+      return "microphone";
+    }
+    return "settings";
+  }
+  if (category === "mouse") return "sensitivity";
+  return "settings";
+}
+
+/** Human-readable category label for pills and headers. */
+export function categoryLabel(device: SnapshotView | null): string {
+  switch (categoryOf(device)) {
+    case "mouse":
+      return "Mouse";
+    case "headset":
+      return "Headset";
+    case "microphone":
+      return "Microphone";
+    case "keyboard":
+      return "Keyboard";
+    default:
+      return "Device";
+  }
+}

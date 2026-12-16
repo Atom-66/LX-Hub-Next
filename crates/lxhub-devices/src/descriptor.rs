@@ -1,6 +1,6 @@
 //! The declarative TOML device descriptor and its validation logic.
 
-use lxhub_core::{DeviceCapabilities, DpiRange, PollingRate};
+use lxhub_core::{AudioCapabilities, DeviceCapabilities, DeviceCategory, DpiRange, PollingRate};
 use serde::{Deserialize, Serialize};
 
 use crate::DeviceError;
@@ -74,12 +74,21 @@ pub struct Visual {
 const DEFAULT_PROFILE_FORMAT: u8 = 4;
 const DEFAULT_SECTOR_SIZE: u16 = 255;
 
-/// A mouse model described declaratively in `devices/*.toml`.
+/// A device model (mouse, headset, microphone, keyboard) described declaratively
+/// in `devices/*.toml` or `devices/audio/*.toml`.
+///
+/// Mouse-only fields (`button_count`, `onboard_profiles`, `dpi`,
+/// `polling_rates`) are optional so audio descriptors can omit them; they take
+/// neutral defaults and are only validated for the [`DeviceCategory::Mouse`]
+/// category.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MouseDescriptor {
+pub struct DeviceDescriptor {
     pub id: String,
     pub name: String,
     pub vendor_id: u16,
+    /// Product category; defaults to [`DeviceCategory::Mouse`] for old descriptors.
+    #[serde(default)]
+    pub category: DeviceCategory,
     #[serde(default)]
     pub usb_pids: Vec<u16>,
     #[serde(default)]
@@ -87,12 +96,15 @@ pub struct MouseDescriptor {
     #[serde(default)]
     pub receiver_pids: Vec<u16>,
     /// Number of physical, user-assignable buttons; onboard profile slots may be higher.
+    #[serde(default)]
     pub button_count: u8,
+    #[serde(default = "default_onboard_profiles")]
     pub onboard_profiles: u8,
     #[serde(default)]
     pub has_gshift: bool,
     #[serde(default)]
     pub has_smartshift: bool,
+    #[serde(default)]
     pub dpi: DpiRange,
     #[serde(default)]
     pub polling_rates: Vec<u16>,
@@ -108,7 +120,14 @@ pub struct MouseDescriptor {
     pub max_macros: u16,
     #[serde(default)]
     pub visual: Option<Visual>,
+    /// Audio-only controls for headsets and microphones.
+    #[serde(default)]
+    pub audio: Option<AudioCapabilities>,
 }
+
+/// Backwards-compatible alias for call sites written before multi-category
+/// support; a `MouseDescriptor` is just a [`DeviceDescriptor`].
+pub type MouseDescriptor = DeviceDescriptor;
 
 fn default_profile_format() -> u8 {
     DEFAULT_PROFILE_FORMAT
@@ -118,7 +137,11 @@ fn default_sector_size() -> u16 {
     DEFAULT_SECTOR_SIZE
 }
 
-impl MouseDescriptor {
+fn default_onboard_profiles() -> u8 {
+    1
+}
+
+impl DeviceDescriptor {
     /// Returns how (or whether) this device matches a `(vendor, product)` pair.
     pub fn matches(&self, vid: u16, pid: u16) -> Option<ConnectionKind> {
         if vid != self.vendor_id {
@@ -137,12 +160,14 @@ impl MouseDescriptor {
     }
 
     /// Validates the descriptor's invariants.
+    ///
+    /// Mouse-only invariants (`button_count`, `onboard_profiles`, DPI range,
+    /// polling rates) are enforced only for [`DeviceCategory::Mouse`]. Audio
+    /// descriptors validate their [`AudioCapabilities`] instead.
     pub fn validate(&self) -> Result<(), DeviceError> {
         self.require(!self.id.is_empty(), "id must not be empty")?;
         self.require(!self.name.is_empty(), "name must not be empty")?;
         self.require(self.vendor_id != 0, "vendor_id must not be 0")?;
-        self.require(self.button_count > 0, "button_count must be greater than 0")?;
-        self.require(self.onboard_profiles > 0, "onboard_profiles must be greater than 0")?;
         self.require(
             !self.usb_pids.is_empty()
                 || !self.wireless_pids.is_empty()
@@ -159,16 +184,14 @@ impl MouseDescriptor {
             self.require(*pid != 0, "PIDs must not be 0")?;
         }
 
-        self.require(self.dpi.min > 0, "dpi.min must be greater than 0")?;
-        self.require(self.dpi.max >= self.dpi.min, "dpi.max must be >= dpi.min")?;
-        self.require(self.dpi.step > 0, "dpi.step must be greater than 0")?;
-
-        self.require(!self.polling_rates.is_empty(), "polling_rates must not be empty")?;
-        for hz in &self.polling_rates {
-            self.require(
-                PollingRate::from_hz(*hz).is_some(),
-                &format!("unsupported polling rate {hz} Hz"),
-            )?;
+        if self.category == DeviceCategory::Mouse {
+            self.validate_mouse_fields()?;
+        } else if self.category.is_audio() {
+            let audio = self.audio.as_ref().ok_or_else(|| DeviceError::Invalid {
+                id: self.id.clone(),
+                message: "audio descriptors must define an [audio] section".to_string(),
+            })?;
+            self.validate_audio_fields(audio)?;
         }
 
         if let Some(visual) = &self.visual {
@@ -180,7 +203,10 @@ impl MouseDescriptor {
             }
             for spot in &visual.spots {
                 self.require(spot.button > 0, "visual spot button must be greater than 0")?;
-                self.require(!spot.label.is_empty(), "visual spot label must not be empty")?;
+                self.require(
+                    !spot.label.is_empty(),
+                    "visual spot label must not be empty",
+                )?;
                 self.require(
                     (0.0..=100.0).contains(&spot.x),
                     "visual spot x must be within 0..100",
@@ -220,6 +246,7 @@ impl MouseDescriptor {
         }
 
         Ok(DeviceCapabilities {
+            category: self.category,
             dpi: self.dpi,
             polling_rates,
             rgb_zones: self.rgb_zones,
@@ -229,7 +256,43 @@ impl MouseDescriptor {
             has_gshift: self.has_gshift,
             has_smartshift: self.has_smartshift,
             max_macros: self.max_macros,
+            audio: self.audio,
         })
+    }
+
+    /// Validates mouse-only invariants (button count, profile slots, DPI, rate).
+    fn validate_mouse_fields(&self) -> Result<(), DeviceError> {
+        self.require(self.button_count > 0, "button_count must be greater than 0")?;
+        self.require(
+            self.onboard_profiles > 0,
+            "onboard_profiles must be greater than 0",
+        )?;
+        self.require(self.dpi.min > 0, "dpi.min must be greater than 0")?;
+        self.require(self.dpi.max >= self.dpi.min, "dpi.max must be >= dpi.min")?;
+        self.require(self.dpi.step > 0, "dpi.step must be greater than 0")?;
+        self.require(
+            !self.polling_rates.is_empty(),
+            "polling_rates must not be empty",
+        )?;
+        for hz in &self.polling_rates {
+            self.require(
+                PollingRate::from_hz(*hz).is_some(),
+                &format!("unsupported polling rate {hz} Hz"),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Validates audio-only invariants (equalizer band count bounds).
+    fn validate_audio_fields(&self, audio: &AudioCapabilities) -> Result<(), DeviceError> {
+        self.require(audio.eq_bands <= 10, "audio.eq_bands must be at most 10")?;
+        if audio.has_eq {
+            self.require(
+                matches!(audio.eq_bands, 5 | 10),
+                "audio.eq_bands must be 5 or 10 when has_eq is true",
+            )?;
+        }
+        Ok(())
     }
 
     fn require(&self, cond: bool, message: &str) -> Result<(), DeviceError> {
@@ -253,6 +316,7 @@ mod tests {
             id: "test-mouse".to_string(),
             name: "Test Mouse".to_string(),
             vendor_id: 0x046d,
+            category: DeviceCategory::Mouse,
             usb_pids: vec![0x1234],
             wireless_pids: vec![],
             receiver_pids: vec![],
@@ -268,6 +332,40 @@ mod tests {
             sector_size: 255,
             max_macros: 0,
             visual: None,
+            audio: None,
+        }
+    }
+
+    fn audio_descriptor() -> DeviceDescriptor {
+        DeviceDescriptor {
+            id: "test-headset".to_string(),
+            name: "Test Headset".to_string(),
+            vendor_id: 0x046d,
+            category: DeviceCategory::Headset,
+            usb_pids: vec![0x0aaa],
+            wireless_pids: vec![],
+            receiver_pids: vec![],
+            button_count: 0,
+            onboard_profiles: 1,
+            has_gshift: false,
+            has_smartshift: false,
+            dpi: DpiRange::default(),
+            polling_rates: vec![],
+            rgb_zones: 0,
+            has_battery: true,
+            profile_format: 4,
+            sector_size: 255,
+            max_macros: 0,
+            visual: None,
+            audio: Some(AudioCapabilities {
+                has_eq: true,
+                eq_bands: 10,
+                has_sidetone: true,
+                has_mic_gain: true,
+                has_mic_mute: true,
+                has_auto_sleep: true,
+                has_surround: false,
+            }),
         }
     }
 
@@ -433,5 +531,59 @@ mod tests {
         assert_eq!(caps.button_count, 11);
         assert!(caps.has_gshift);
         assert!(!caps.has_smartshift);
+        assert_eq!(caps.category, DeviceCategory::Mouse);
+        assert!(caps.audio.is_none());
+    }
+
+    #[test]
+    fn audio_descriptor_validates_without_mouse_fields() {
+        let d = audio_descriptor();
+        assert!(d.validate().is_ok());
+        let caps = d.capabilities().unwrap();
+        assert_eq!(caps.category, DeviceCategory::Headset);
+        assert!(caps.supports_audio());
+        assert!(caps.has_battery);
+        assert_eq!(caps.button_count, 0);
+        assert!(caps.polling_rates.is_empty());
+        let audio = caps.audio().expect("audio capabilities should resolve");
+        assert!(audio.supports_eq());
+        assert_eq!(audio.eq_band_count(), 10);
+    }
+
+    #[test]
+    fn headset_without_audio_section_fails() {
+        let mut d = audio_descriptor();
+        d.audio = None;
+        assert!(d.validate().is_err());
+    }
+
+    #[test]
+    fn audio_eq_band_count_must_be_supported() {
+        let mut d = audio_descriptor();
+        d.audio.as_mut().unwrap().eq_bands = 7;
+        assert!(d.validate().is_err());
+
+        let mut d = audio_descriptor();
+        d.audio.as_mut().unwrap().has_eq = false;
+        d.audio.as_mut().unwrap().eq_bands = 0;
+        assert!(d.validate().is_ok());
+    }
+
+    #[test]
+    fn category_defaults_to_mouse_on_deserialization() {
+        let toml = r#"
+id = "legacy"
+name = "Legacy Mouse"
+vendor_id = 0x046d
+usb_pids = [0x1234]
+button_count = 6
+onboard_profiles = 1
+dpi = { min = 200, max = 8000, step = 50 }
+polling_rates = [125, 1000]
+"#;
+        let parsed: DeviceDescriptor = toml::from_str(toml).unwrap();
+        assert_eq!(parsed.category, DeviceCategory::Mouse);
+        assert!(parsed.audio.is_none());
+        assert!(parsed.visual.is_none());
     }
 }

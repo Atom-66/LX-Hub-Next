@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 
 import { api } from "../api";
+import { categoryLabel, isMouseCategory } from "../navigation";
 import { useApp } from "../store";
 import { cn, Pill } from "./ui";
 
@@ -19,14 +20,20 @@ export function TopBar() {
   const displayModel = device
     ? device.modelName.trim() || device.modelId.trim() || device.deviceName
     : "No device";
+  const mouse = isMouseCategory(device);
 
   return (
     <header className="flex h-[68px] shrink-0 items-center gap-4 border-b border-line bg-panel/60 px-5">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <h1 className="truncate text-sm font-semibold text-ink">
-            {device?.connected ? device.deviceName : "Waiting for a mouse"}
+            {device?.connected ? device.deviceName : "Waiting for a device"}
           </h1>
+          {device?.connected ? (
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-inkFaint">
+              {categoryLabel(device)}
+            </span>
+          ) : null}
           {device?.connection ? (
             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-inkFaint">
               {device.connection.toLowerCase().includes("wireless") ? (
@@ -39,7 +46,7 @@ export function TopBar() {
           ) : null}
         </div>
         <p className="truncate font-mono text-[11px] text-inkFaint">
-          {device?.connected ? displayModel : "Connect a Logitech HID++ device to begin"}
+          {device?.connected ? displayModel : "Connect a supported Logitech device to begin"}
         </p>
       </div>
 
@@ -71,11 +78,15 @@ export function TopBar() {
       <div className="flex items-center gap-2">
         {device?.connected ? (
           <>
-            <Pill icon={<Layers size={12} />}>{device.activeProfileName}</Pill>
-            <Pill icon={<Gauge size={12} />} tone="accent">
-              {device.currentDpi} DPI
-            </Pill>
-            <Pill icon={<Timer size={12} />}>{device.currentRate} Hz</Pill>
+            {mouse ? (
+              <>
+                <Pill icon={<Layers size={12} />}>{device.activeProfileName}</Pill>
+                <Pill icon={<Gauge size={12} />} tone="accent">
+                  {device.currentDpi} DPI
+                </Pill>
+                <Pill icon={<Timer size={12} />}>{device.currentRate} Hz</Pill>
+              </>
+            ) : null}
             {device.hasBattery && device.batteryText ? (
               <Pill icon={<BatteryMedium size={12} />} tone="success">
                 {device.batteryText}

@@ -31,7 +31,11 @@ struct Worker {
 
 impl Worker {
     fn new(emitter: Emitter) -> Self {
-        Self { emitter, registry: DeviceRegistry::load_default().ok(), session: None }
+        Self {
+            emitter,
+            registry: DeviceRegistry::load_default().ok(),
+            session: None,
+        }
     }
 
     fn emit(&self, event: Event) {
@@ -39,7 +43,10 @@ impl Worker {
     }
 
     fn toast(&self, message: impl Into<String>, error: bool) {
-        self.emit(Event::Toast { message: message.into(), error });
+        self.emit(Event::Toast {
+            message: message.into(),
+            error,
+        });
     }
 
     fn run(mut self, rx: Receiver<Command>) {
@@ -62,40 +69,68 @@ impl Worker {
             Command::SetActiveStage(index) => {
                 self.with_session(None, |session| session.set_active_stage(index))
             }
-            Command::EditStageDpi { stage, dpi } => {
-                self.with_session(Some("DPI stage saved"), |session| {
+            Command::EditStageDpi { stage, dpi } => self
+                .with_session(Some("DPI stage saved"), |session| {
                     session.edit_stage_dpi(stage, dpi)
-                })
-            }
+                }),
             Command::SetRate(rate) => self.with_session(None, |session| session.set_rate(rate)),
-            Command::AssignAction { button, layer, token } => {
-                self.with_session(Some("Button binding saved"), |session| {
-                    session.assign_action(button, layer, &token)
-                })
-            }
-            Command::AssignKeybind { button, layer, binding } => {
-                self.with_session(Some("Button shortcut saved"), |session| {
-                    session.assign_keybind(button, layer, binding)
-                })
-            }
-            Command::ActivateProfile(slot) => {
-                self.with_session(Some("Profile activated"), |session| session.activate_profile(slot))
-            }
-            Command::ApplyLighting { zone, kind, rgb, period_ms } => {
-                self.with_session(Some("Lighting applied"), |session| {
-                    session.apply_lighting(zone, kind, rgb, period_ms)
-                })
-            }
-            Command::SetSmartShift { mode, threshold } => {
-                self.with_session(Some("SmartShift updated"), |session| {
+            Command::AssignAction {
+                button,
+                layer,
+                token,
+            } => self.with_session(Some("Button binding saved"), |session| {
+                session.assign_action(button, layer, &token)
+            }),
+            Command::AssignKeybind {
+                button,
+                layer,
+                binding,
+            } => self.with_session(Some("Button shortcut saved"), |session| {
+                session.assign_keybind(button, layer, binding)
+            }),
+            Command::ActivateProfile(slot) => self
+                .with_session(Some("Profile activated"), |session| {
+                    session.activate_profile(slot)
+                }),
+            Command::ApplyLighting {
+                zone,
+                kind,
+                rgb,
+                period_ms,
+            } => self.with_session(Some("Lighting applied"), |session| {
+                session.apply_lighting(zone, kind, rgb, period_ms)
+            }),
+            Command::SetSmartShift { mode, threshold } => self
+                .with_session(Some("SmartShift updated"), |session| {
                     session.set_smart_shift(mode, threshold)
-                })
-            }
-            Command::SetWheelMode { hi_res, inverted } => {
-                self.with_session(Some("Wheel mode updated"), |session| {
+                }),
+            Command::SetWheelMode { hi_res, inverted } => self
+                .with_session(Some("Wheel mode updated"), |session| {
                     session.set_wheel_mode(hi_res, inverted)
-                })
+                }),
+            Command::SetEqBand { band, gain_db } => {
+                self.with_session(None, |session| session.set_eq_band(band, gain_db))
             }
+            Command::ApplyEqPreset(name) => self
+                .with_session(Some("Equalizer preset applied"), |session| {
+                    session.apply_eq_preset(&name)
+                }),
+            Command::SetSidetone(level) => self.with_session(Some("Sidetone updated"), |session| {
+                session.set_sidetone(level)
+            }),
+            Command::SetMicGain(percent) => self
+                .with_session(Some("Microphone gain updated"), |session| {
+                    session.set_mic_gain(percent)
+                }),
+            Command::SetMicMute(muted) => self
+                .with_session(Some("Microphone state updated"), |session| {
+                    session.set_mic_mute(muted)
+                }),
+            Command::SetAutoSleep(minutes) => self
+                .with_session(Some("Auto-sleep updated"), |session| {
+                    session.set_auto_sleep(minutes)
+                }),
+            Command::RefreshAudio => self.refresh_audio(),
             Command::RefreshProfiles => self.refresh_profiles(),
             Command::Backup(path) => self.backup(&path),
             Command::Restore(path) => self.restore(&path),
@@ -158,13 +193,21 @@ impl Worker {
     fn refresh_devices(&mut self) {
         let mut entries = Vec::new();
         for info in discover_devices() {
-            if info.vendor_id != LOGITECH_VID || !info.is_hidpp {
+            if info.vendor_id != LOGITECH_VID {
                 continue;
             }
             let path = info.path.display().to_string();
             let matched = self.registry.as_ref().and_then(|registry| {
-                registry.lookup(info.vendor_id, info.product_id).into_iter().next()
+                registry
+                    .lookup(info.vendor_id, info.product_id)
+                    .into_iter()
+                    .next()
             });
+            // Keep Logitech HID++ nodes plus registry-matched audio devices
+            // that expose no HID++ interface (e.g. the Blue Yeti).
+            if !info.is_hidpp && matched.is_none() {
+                continue;
+            }
             let (label, short, supported) = match matched {
                 Some(lookup) => (
                     format!(
@@ -207,8 +250,26 @@ impl Worker {
         if let Some(path) = auto {
             self.open_device(&path);
         } else if empty && self.session.is_none() {
-            self.toast("No Logitech HID++ device found", true);
+            self.toast("No supported Logitech device found", true);
         }
+    }
+
+    /// Re-probes audio state (battery/mixer) for the active device.
+    fn refresh_audio(&mut self) {
+        if self.session.is_none() {
+            self.toast("No device connected", true);
+            return;
+        }
+        self.emit(Event::Busy(true));
+        let result = {
+            let session = self.session.as_mut().expect("checked above");
+            session.refresh_audio().map(|()| session.snapshot.clone())
+        };
+        match result {
+            Ok(snapshot) => self.emit(Event::Snapshot(snapshot)),
+            Err(err) => self.toast(err, true),
+        }
+        self.emit(Event::Busy(false));
     }
 
     fn open_device(&mut self, path: &str) {
@@ -285,10 +346,12 @@ impl Worker {
             .map(|&(id, name)| FeatureLine {
                 id,
                 name,
-                present: self
-                    .session
-                    .as_ref()
-                    .is_some_and(|session| session.device.has_feature(id)),
+                present: self.session.as_ref().is_some_and(|session| {
+                    session
+                        .device
+                        .as_ref()
+                        .is_some_and(|device| device.has_feature(id))
+                }),
             })
             .collect();
         let input = ReportInput {
@@ -304,7 +367,11 @@ impl Worker {
                 .map(|session| session.sectors.clone())
                 .unwrap_or_default(),
             onboard_format: self.session.as_ref().map(|session| {
-                (session.profile_format, session.sector_size, session.profile_count)
+                (
+                    session.profile_format,
+                    session.sector_size,
+                    session.profile_count,
+                )
             }),
         };
         let report = build_report(&input);

@@ -131,3 +131,59 @@ fn missing_directory_errors() {
     let err = DeviceRegistry::load_dir(devices_dir().join("does-not-exist")).unwrap_err();
     assert!(matches!(err, lxhub_devices::DeviceError::DirNotFound(_)));
 }
+
+#[test]
+fn audio_descriptors_load_and_resolve_capabilities() {
+    let reg = DeviceRegistry::load_dir(devices_dir().join("audio"))
+        .expect("devices/audio dir should load");
+    assert!(reg.len() >= 6, "expected six audio descriptors");
+
+    for device in reg.devices() {
+        assert!(device.category.is_audio(), "{} should be an audio device", device.id);
+        let caps = device.capabilities().expect("capabilities should resolve");
+        assert!(caps.supports_audio(), "{} should report audio support", device.id);
+        let audio = caps.audio().expect("audio capabilities should be present");
+        assert!(
+            !audio.has_eq || matches!(audio.eq_bands, 5 | 10),
+            "{} eq_bands must be 5 or 10",
+            device.id
+        );
+        // Audio descriptors omit mouse-only fields and must still validate.
+        assert_eq!(caps.button_count, 0);
+    }
+}
+
+#[test]
+fn known_audio_pids_resolve_to_audio_devices() {
+    let reg = DeviceRegistry::load_dir(devices_dir().join("audio")).unwrap();
+
+    let pro_x = reg.lookup(0x046d, 0x0aaa);
+    assert_eq!(pro_x.len(), 1);
+    assert_eq!(pro_x[0].device.id, "g-pro-x-headset");
+    assert_eq!(pro_x[0].device.category, lxhub_core::DeviceCategory::Headset);
+    assert!(!pro_x[0].device.has_battery);
+
+    let yeti = reg.lookup(0x046d, 0x0ab7);
+    assert_eq!(yeti.len(), 1);
+    assert_eq!(yeti[0].device.id, "blue-yeti");
+    assert_eq!(yeti[0].device.category, lxhub_core::DeviceCategory::Microphone);
+    let audio = yeti[0].device.capabilities().unwrap().audio().cloned().unwrap();
+    assert!(!audio.has_eq);
+    assert!(audio.has_mic_gain);
+    assert!(audio.has_mic_mute);
+}
+
+#[test]
+fn combined_mouse_and_audio_registries_have_unique_pids() {
+    let mut reg = DeviceRegistry::load_dir(devices_dir()).unwrap();
+    reg.extend_from_dir(devices_dir().join("audio")).unwrap();
+
+    let mut seen: std::collections::HashMap<u16, String> = std::collections::HashMap::new();
+    for device in reg.devices() {
+        for pid in device.usb_pids.iter().chain(device.wireless_pids.iter()) {
+            if let Some(other) = seen.insert(*pid, device.id.clone()) {
+                panic!("PID {pid:#06x} shared by {other} and {}", device.id);
+            }
+        }
+    }
+}

@@ -1,0 +1,15 @@
+id = "g535-lightspeed"
+name = "Logitech G535 LIGHTSPEED"
+vendor_id = 0x046d
+category = "headset"
+usb_pids = [0x0ac4]
+has_battery = true
+
+[audio]
+has_eq = true
+eq_bands = 10
+has_sidetone = true
+has_mic_gain = true
+has_mic_mute = true
+has_auto_sleep = true
+has_surround = false

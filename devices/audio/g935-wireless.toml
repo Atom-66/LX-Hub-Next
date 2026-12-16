@@ -1,0 +1,16 @@
+id = "g935-wireless"
+name = "Logitech G935 Wireless"
+vendor_id = 0x046d
+category = "headset"
+usb_pids = [0x0a87]
+has_battery = true
+
+[audio]
+has_eq = true
+eq_bands = 10
+has_sidetone = true
+has_mic_gain = true
+has_mic_mute = true
+# The G935 family exposes no inactivity-time feature over HID++.
+has_auto_sleep = false
+has_surround = false

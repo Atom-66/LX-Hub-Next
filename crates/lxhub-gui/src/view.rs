@@ -6,7 +6,7 @@
 
 use serde::Serialize;
 
-use lxhub_core::{ButtonAssignment, Profile};
+use lxhub_core::{ButtonAssignment, Profile, eq_band_labels};
 use lxhub_devices::ButtonSpotDef;
 
 use crate::actions::{action_label, assignable_actions, button_spots};
@@ -89,6 +89,29 @@ pub struct ProfileView {
     pub active: bool,
 }
 
+/// Audio controls projected from the device descriptor and live audio state.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioView {
+    /// Whether an equalizer curve is available.
+    pub has_eq: bool,
+    /// Number of equalizer bands (0 when `has_eq` is false).
+    pub eq_bands: u8,
+    /// Current per-band gains in dB, always length-matched to `eq_bands`.
+    pub eq_gains: Vec<i8>,
+    /// Human-readable centre-frequency labels for each band.
+    pub eq_labels: Vec<String>,
+    pub has_sidetone: bool,
+    pub has_mic_gain: bool,
+    pub has_mic_mute: bool,
+    pub has_auto_sleep: bool,
+    pub has_surround: bool,
+    pub sidetone: u8,
+    pub mic_gain: u8,
+    pub mic_muted: bool,
+    pub auto_sleep_minutes: u8,
+}
+
 /// A complete snapshot driving every capability-gated control.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -100,6 +123,8 @@ pub struct SnapshotView {
     pub model_name: String,
     pub connection: String,
     pub firmware: String,
+    /// Product category (`mouse`, `headset`, `microphone`, `keyboard`).
+    pub category: String,
     pub has_battery: bool,
     pub battery_text: String,
     pub has_rgb: bool,
@@ -127,6 +152,7 @@ pub struct SnapshotView {
     pub spots: Vec<SpotView>,
     pub photo_url: Option<String>,
     pub actions: Vec<ActionOptionView>,
+    pub audio: AudioView,
 }
 
 /// Static brand / capability metadata fetched once on startup.
@@ -181,12 +207,25 @@ pub struct AutostartView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum UiEvent {
-    Busy { busy: bool },
-    Devices { devices: Vec<DeviceView> },
+    Busy {
+        busy: bool,
+    },
+    Devices {
+        devices: Vec<DeviceView>,
+    },
     Snapshot(SnapshotView),
-    Profiles { profiles: Vec<ProfileView>, active: u8 },
-    Diagnostics { text: String, lines: usize },
-    Toast { message: String, error: bool },
+    Profiles {
+        profiles: Vec<ProfileView>,
+        active: u8,
+    },
+    Diagnostics {
+        text: String,
+        lines: usize,
+    },
+    Toast {
+        message: String,
+        error: bool,
+    },
 }
 
 /// Projects one worker [`Event`] into its serializable frontend counterpart.
@@ -197,7 +236,10 @@ pub fn from_event(event: Event) -> UiEvent {
             devices: entries.into_iter().map(device_view).collect(),
         },
         Event::Profiles { profiles, active } => UiEvent::Profiles {
-            profiles: profiles.iter().map(|profile| profile_view(profile, active)).collect(),
+            profiles: profiles
+                .iter()
+                .map(|profile| profile_view(profile, active))
+                .collect(),
             active,
         },
         Event::Diagnostics(text) => {
@@ -245,7 +287,11 @@ fn button_views(
                 .find(|spot| spot.button == button)
                 .map(|spot| spot.label.clone())
                 .unwrap_or_else(|| format!("Button {button}"));
-            ButtonView { button, label, action }
+            ButtonView {
+                button,
+                label,
+                action,
+            }
         })
         .collect()
 }
@@ -272,7 +318,10 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
     let rates = caps
         .polling_rates
         .iter()
-        .map(|rate| RateView { hz: rate.as_hz(), selected: *rate == snapshot.current_rate })
+        .map(|rate| RateView {
+            hz: rate.as_hz(),
+            selected: *rate == snapshot.current_rate,
+        })
         .collect();
 
     let spots = visual_spots(&snapshot.spots, caps.button_count, caps.has_gshift);
@@ -286,6 +335,8 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
         .map(action_option)
         .collect();
 
+    let audio = audio_view(snapshot);
+
     SnapshotView {
         connected: true,
         path: snapshot.path.clone(),
@@ -294,6 +345,7 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
         model_name: snapshot.model_name.clone(),
         connection: snapshot.connection.clone(),
         firmware: snapshot.firmware.clone(),
+        category: caps.category.as_str().to_string(),
         has_battery: caps.supports_battery(),
         battery_text: snapshot.battery_text.clone(),
         has_rgb: caps.supports_rgb(),
@@ -321,7 +373,43 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
         spots,
         photo_url: snapshot.photo_url.clone(),
         actions,
+        audio,
     }
+}
+
+/// Projects audio capabilities and live audio state into length-matched bands.
+fn audio_view(snapshot: &DeviceSnapshot) -> AudioView {
+    let caps = snapshot.capabilities.audio().copied().unwrap_or_default();
+    let bands = if caps.supports_eq() { caps.eq_bands } else { 0 };
+    let mut eq_gains = snapshot.eq_gains.clone();
+    eq_gains.resize(usize::from(bands), 0);
+    let eq_labels = eq_labels(bands);
+    AudioView {
+        has_eq: caps.supports_eq(),
+        eq_bands: bands,
+        eq_gains,
+        eq_labels,
+        has_sidetone: caps.has_sidetone,
+        has_mic_gain: caps.has_mic_gain,
+        has_mic_mute: caps.has_mic_mute,
+        has_auto_sleep: caps.has_auto_sleep,
+        has_surround: caps.has_surround,
+        sidetone: snapshot.sidetone,
+        mic_gain: snapshot.mic_gain,
+        mic_muted: snapshot.mic_muted,
+        auto_sleep_minutes: snapshot.auto_sleep_minutes,
+    }
+}
+
+/// Formats band frequency labels (`"80 Hz"`, `"1 kHz"`, ...) for the UI.
+fn eq_labels(bands: u8) -> Vec<String> {
+    eq_band_labels(bands)
+        .into_iter()
+        .map(|label| match label.strip_suffix('k') {
+            Some(kilo) => format!("{kilo} kHz"),
+            None => format!("{label} Hz"),
+        })
+        .collect()
 }
 
 /// Projects declared `[visual]` spots, falling back to the generic layout when
@@ -430,6 +518,7 @@ mod tests {
             has_hi_res_wheel: false,
             wheel_hi_res: false,
             wheel_inverted: false,
+            ..DeviceSnapshot::default()
         }
     }
 
@@ -451,7 +540,11 @@ mod tests {
         // "gshift" is offered only because has_gshift is true.
         assert!(view.actions.iter().any(|option| option.token == "gshift"));
         // Every offered action carries a category for picker grouping.
-        assert!(view.actions.iter().all(|option| !option.category.is_empty()));
+        assert!(
+            view.actions
+                .iter()
+                .all(|option| !option.category.is_empty())
+        );
     }
 
     #[test]
@@ -468,7 +561,10 @@ mod tests {
             badge: Some([31.0, 15.0]),
         }];
         let view = snapshot_view(&snapshot);
-        assert_eq!(view.photo_url.as_deref(), Some("https://example.test/mouse.png"));
+        assert_eq!(
+            view.photo_url.as_deref(),
+            Some("https://example.test/mouse.png")
+        );
         assert_eq!(view.spots.len(), 1);
         assert_eq!(view.spots[0].button, 1);
         assert_eq!(view.spots[0].side, "left");
@@ -551,7 +647,12 @@ mod tests {
         assert_eq!(snapshot["hasRgb"], true);
         assert_eq!(snapshot["currentDpi"], 1600);
         assert_eq!(snapshot["gshiftButtons"][5]["action"], "Next Profile");
-        assert!(!snapshot["actions"][0]["category"].as_str().unwrap().is_empty());
+        assert!(
+            !snapshot["actions"][0]["category"]
+                .as_str()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -559,7 +660,12 @@ mod tests {
         let bootstrap = BootstrapView::new();
         assert_eq!(bootstrap.app_id, "pl.atomicmc.lxhub");
         assert_eq!(bootstrap.license, "GPL-3.0-or-later");
-        assert!(bootstrap.actions.iter().any(|option| option.token == "mouse.left"));
+        assert!(
+            bootstrap
+                .actions
+                .iter()
+                .any(|option| option.token == "mouse.left")
+        );
     }
 
     #[test]
@@ -577,5 +683,58 @@ mod tests {
         assert_eq!(view.dpi, 1600);
         assert_eq!(view.rate, "500 Hz");
         assert_eq!(view.dpi_levels, vec![400, 1600]);
+    }
+
+    #[test]
+    fn snapshot_view_defaults_to_mouse_category_without_audio() {
+        let view = snapshot_view(&test_snapshot());
+        assert_eq!(view.category, "mouse");
+        assert!(!view.audio.has_eq);
+        assert_eq!(view.audio.eq_bands, 0);
+        assert!(view.audio.eq_gains.is_empty());
+        assert!(view.audio.eq_labels.is_empty());
+    }
+
+    #[test]
+    fn snapshot_view_projects_headset_audio_controls() {
+        let mut snapshot = test_snapshot();
+        snapshot.capabilities.category = lxhub_core::DeviceCategory::Headset;
+        snapshot.capabilities.audio = Some(lxhub_core::AudioCapabilities {
+            has_eq: true,
+            eq_bands: 5,
+            has_sidetone: true,
+            has_mic_gain: true,
+            has_mic_mute: true,
+            has_auto_sleep: true,
+            has_surround: false,
+        });
+        snapshot.capabilities.has_battery = true;
+        snapshot.eq_gains = vec![3, -2];
+        snapshot.sidetone = 40;
+        snapshot.mic_gain = 70;
+        snapshot.mic_muted = true;
+        snapshot.auto_sleep_minutes = 15;
+        let view = snapshot_view(&snapshot);
+        assert_eq!(view.category, "headset");
+        assert!(view.audio.has_eq);
+        assert_eq!(view.audio.eq_bands, 5);
+        assert_eq!(view.audio.eq_gains, vec![3, -2, 0, 0, 0]);
+        assert_eq!(
+            view.audio.eq_labels,
+            vec!["80 Hz", "250 Hz", "1 kHz", "4 kHz", "8 kHz"]
+        );
+        assert!(view.audio.has_sidetone);
+        assert!(view.audio.has_mic_mute);
+        assert!(view.audio.has_auto_sleep);
+        assert!(!view.audio.has_surround);
+        assert_eq!(view.audio.sidetone, 40);
+        assert_eq!(view.audio.mic_gain, 70);
+        assert!(view.audio.mic_muted);
+        assert_eq!(view.audio.auto_sleep_minutes, 15);
+
+        let json = serde_json::to_value(from_event(Event::Snapshot(snapshot))).unwrap();
+        assert_eq!(json["category"], "headset");
+        assert_eq!(json["audio"]["eqGains"][0], 3);
+        assert_eq!(json["audio"]["micMuted"], true);
     }
 }

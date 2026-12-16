@@ -4,9 +4,9 @@
 //! thread through the managed [`WorkerChannel`]; none of them perform device
 //! I/O on the UI thread or block waiting for a reply.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
 
 use tauri::State;
 
@@ -28,7 +28,9 @@ impl WorkerChannel {
     }
 
     fn send(&self, command: Command) -> Result<(), String> {
-        self.tx.send(command).map_err(|_| "HID++ worker is not running".to_string())
+        self.tx
+            .send(command)
+            .map_err(|_| "HID++ worker is not running".to_string())
     }
 }
 
@@ -63,7 +65,9 @@ pub fn set_autostart(
 ) -> Result<AutostartView, String> {
     let tray_available = flags.tray_available.load(Ordering::Relaxed);
     if !autostart::supported() || !tray_available {
-        return Err("Start at login needs a system tray and is only available on Linux".to_string());
+        return Err(
+            "Start at login needs a system tray and is only available on Linux".to_string(),
+        );
     }
     let home = autostart::config_home()
         .ok_or_else(|| "Cannot locate the XDG config directory (HOME is unset)".to_string())?;
@@ -124,8 +128,8 @@ pub async fn edit_stage_dpi(
 /// Apply a live polling rate, rejecting unsupported hertz values.
 #[tauri::command]
 pub async fn set_rate(hz: u16, state: State<'_, WorkerChannel>) -> Result<(), String> {
-    let rate = PollingRate::from_hz(hz)
-        .ok_or_else(|| format!("Unsupported polling rate: {hz} Hz"))?;
+    let rate =
+        PollingRate::from_hz(hz).ok_or_else(|| format!("Unsupported polling rate: {hz} Hz"))?;
     state.send(Command::SetRate(rate))
 }
 
@@ -137,7 +141,11 @@ pub async fn assign_action(
     token: String,
     state: State<'_, WorkerChannel>,
 ) -> Result<(), String> {
-    state.send(Command::AssignAction { button, layer, token })
+    state.send(Command::AssignAction {
+        button,
+        layer,
+        token,
+    })
 }
 
 /// Rebind one physical button to a keyboard shortcut.
@@ -150,7 +158,11 @@ pub async fn assign_keybind(
     state: State<'_, WorkerChannel>,
 ) -> Result<(), String> {
     let binding = KeyboardBinding::new(modifiers, key);
-    state.send(Command::AssignKeybind { button, layer, binding })
+    state.send(Command::AssignKeybind {
+        button,
+        layer,
+        binding,
+    })
 }
 
 /// Make an onboard profile slot active.
@@ -223,4 +235,50 @@ pub async fn set_wheel_mode(
 #[tauri::command]
 pub async fn refresh_diagnostics(state: State<'_, WorkerChannel>) -> Result<(), String> {
     state.send(Command::BuildDiagnostics)
+}
+
+/// Set one equalizer band (0-based index, gain in dB; clamped by the core model).
+#[tauri::command]
+pub async fn set_eq_band(
+    band: u8,
+    gain_db: i8,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::SetEqBand { band, gain_db })
+}
+
+/// Apply a built-in equalizer preset by name (flat, fps, bass, voice).
+#[tauri::command]
+pub async fn apply_eq_preset(name: String, state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::ApplyEqPreset(name))
+}
+
+/// Set the headset sidetone (mic monitoring) level, 0..=100.
+#[tauri::command]
+pub async fn set_sidetone(level: u8, state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::SetSidetone(level.min(100)))
+}
+
+/// Set the microphone gain as a percentage, 0..=100.
+#[tauri::command]
+pub async fn set_mic_gain(percent: u8, state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::SetMicGain(percent.min(100)))
+}
+
+/// Mute or unmute the microphone.
+#[tauri::command]
+pub async fn set_mic_mute(muted: bool, state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::SetMicMute(muted))
+}
+
+/// Set the headset inactivity auto-sleep timer in minutes (0 = never).
+#[tauri::command]
+pub async fn set_auto_sleep(minutes: u8, state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::SetAutoSleep(minutes.min(90)))
+}
+
+/// Re-probe audio state (battery / mixer) for the active device.
+#[tauri::command]
+pub async fn refresh_audio(state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::RefreshAudio)
 }

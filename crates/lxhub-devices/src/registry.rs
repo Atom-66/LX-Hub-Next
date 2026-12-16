@@ -24,7 +24,9 @@ impl DeviceRegistry {
     }
 
     pub fn with_capacity(capacity: usize) -> Self {
-        Self { devices: Vec::with_capacity(capacity) }
+        Self {
+            devices: Vec::with_capacity(capacity),
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -93,41 +95,74 @@ impl DeviceRegistry {
 
     /// Loads every `*.toml` file in `dir`.
     pub fn load_dir(dir: impl AsRef<Path>) -> Result<Self, DeviceError> {
-        let dir = dir.as_ref();
-        if !dir.is_dir() {
-            return Err(DeviceError::DirNotFound(dir.display().to_string()));
-        }
-
-        let mut paths: Vec<PathBuf> = fs::read_dir(dir)
-            .map_err(|e| DeviceError::Io { path: dir.display().to_string(), source: e })?
-            .filter_map(|entry| entry.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|ext| ext.to_str() == Some("toml")))
-            .collect();
-        paths.sort();
-
-        if paths.is_empty() {
-            return Err(DeviceError::EmptyDir(dir.display().to_string()));
-        }
-
+        let paths = collect_toml(dir.as_ref())?;
         let mut registry = DeviceRegistry::with_capacity(paths.len());
-        for path in paths {
-            let raw = fs::read_to_string(&path)
-                .map_err(|e| DeviceError::Io { path: path.display().to_string(), source: e })?;
-            let device: MouseDescriptor = toml::from_str(&raw)
-                .map_err(|e| DeviceError::Toml { path: path.display().to_string(), source: e })?;
-            registry.insert(device)?;
-        }
+        registry.insert_paths(&paths)?;
         Ok(registry)
     }
 
-    /// Loads the default descriptor directory. Honors `LXHUB_DEVICES_DIR`;
-    /// otherwise falls back to the workspace `devices/` directory.
+    /// Loads and inserts every `*.toml` file in `dir` into this registry.
+    ///
+    /// PIDs and ids are checked for uniqueness against descriptors already
+    /// present, so audio descriptors cannot collide with mouse descriptors.
+    pub fn extend_from_dir(&mut self, dir: impl AsRef<Path>) -> Result<(), DeviceError> {
+        let paths = collect_toml(dir.as_ref())?;
+        self.insert_paths(&paths)
+    }
+
+    fn insert_paths(&mut self, paths: &[PathBuf]) -> Result<(), DeviceError> {
+        for path in paths {
+            let raw = fs::read_to_string(path).map_err(|e| DeviceError::Io {
+                path: path.display().to_string(),
+                source: e,
+            })?;
+            let device: MouseDescriptor = toml::from_str(&raw).map_err(|e| DeviceError::Toml {
+                path: path.display().to_string(),
+                source: e,
+            })?;
+            self.insert(device)?;
+        }
+        Ok(())
+    }
+
+    /// Loads the default descriptor directories. Honors `LXHUB_DEVICES_DIR`
+    /// (a single directory); otherwise loads the workspace `devices/` directory
+    /// and, when present, the `devices/audio/` subdirectory.
     pub fn load_default() -> Result<Self, DeviceError> {
         if let Ok(dir) = std::env::var("LXHUB_DEVICES_DIR") {
             return Self::load_dir(dir);
         }
-        Self::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../devices"))
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../devices");
+        let mut registry = Self::load_dir(&root)?;
+        let audio = root.join("audio");
+        if audio.is_dir() {
+            registry.extend_from_dir(&audio)?;
+        }
+        Ok(registry)
     }
+}
+
+/// Collects the sorted `*.toml` paths in `dir`, erroring on missing/empty dirs.
+fn collect_toml(dir: &Path) -> Result<Vec<PathBuf>, DeviceError> {
+    if !dir.is_dir() {
+        return Err(DeviceError::DirNotFound(dir.display().to_string()));
+    }
+    let mut paths: Vec<PathBuf> = fs::read_dir(dir)
+        .map_err(|e| DeviceError::Io {
+            path: dir.display().to_string(),
+            source: e,
+        })?
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.extension()
+                .is_some_and(|ext| ext.to_str() == Some("toml"))
+        })
+        .collect();
+    paths.sort();
+    if paths.is_empty() {
+        return Err(DeviceError::EmptyDir(dir.display().to_string()));
+    }
+    Ok(paths)
 }
 
 #[cfg(test)]
@@ -140,6 +175,7 @@ mod tests {
             id: id.to_string(),
             name: format!("Mouse {id}"),
             vendor_id: 0x046d,
+            category: lxhub_core::DeviceCategory::Mouse,
             usb_pids: usb.to_vec(),
             wireless_pids: vec![],
             receiver_pids: receiver.to_vec(),
@@ -155,6 +191,7 @@ mod tests {
             sector_size: 255,
             max_macros: 0,
             visual: None,
+            audio: None,
         }
     }
 

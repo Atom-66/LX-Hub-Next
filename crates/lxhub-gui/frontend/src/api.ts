@@ -54,6 +54,28 @@ export const api = {
   setWheelMode: (hiRes: boolean, inverted: boolean) =>
     invoke<void>("set_wheel_mode", { hiRes, inverted }),
 
+  /** Sets one equalizer band (0-based index, gain in dB). */
+  setEqBand: (band: number, gainDb: number) =>
+    invoke<void>("set_eq_band", { band, gainDb }),
+
+  /** Applies a built-in equalizer preset (flat, fps, bass, voice). */
+  applyEqPreset: (name: string) => invoke<void>("apply_eq_preset", { name }),
+
+  /** Sets the headset sidetone (mic monitoring) level, 0..=100. */
+  setSidetone: (level: number) => invoke<void>("set_sidetone", { level }),
+
+  /** Sets the microphone gain as a percentage, 0..=100. */
+  setMicGain: (percent: number) => invoke<void>("set_mic_gain", { percent }),
+
+  /** Mutes or unmutes the microphone. */
+  setMicMute: (muted: boolean) => invoke<void>("set_mic_mute", { muted }),
+
+  /** Sets the headset inactivity auto-sleep timer in minutes (0 = never). */
+  setAutoSleep: (minutes: number) => invoke<void>("set_auto_sleep", { minutes }),
+
+  /** Re-probes audio state (battery / mixer) for the active device. */
+  refreshAudio: () => invoke<void>("refresh_audio"),
+
   refreshDiagnostics: () => invoke<void>("refresh_diagnostics"),
 
   getAutostart: () => invoke<AutostartView>("get_autostart"),

@@ -1,0 +1,73 @@
+//! Audio mutating operations on a live session (equalizer, sidetone, mixer).
+//! Split from `session_ops` to keep each module focused; all methods block and
+//! run on the worker thread only.
+
+use crate::session::Session;
+
+impl Session {
+    pub fn set_sidetone(&mut self, level: u8) -> Result<(), String> {
+        let audio = self
+            .audio
+            .as_mut()
+            .ok_or("this device has no audio controls")?;
+        audio.set_sidetone(self.device.as_mut(), level)?;
+        audio.apply_snapshot(&mut self.snapshot);
+        Ok(())
+    }
+
+    pub fn set_auto_sleep(&mut self, minutes: u8) -> Result<(), String> {
+        let audio = self
+            .audio
+            .as_mut()
+            .ok_or("this device has no audio controls")?;
+        audio.set_auto_sleep(self.device.as_mut(), minutes)?;
+        audio.apply_snapshot(&mut self.snapshot);
+        Ok(())
+    }
+
+    pub fn set_eq_band(&mut self, band: u8, gain_db: i8) -> Result<(), String> {
+        let audio = self.audio.as_mut().ok_or("this device has no equalizer")?;
+        audio.set_eq_band(band, gain_db)?;
+        audio.apply_snapshot(&mut self.snapshot);
+        Ok(())
+    }
+
+    pub fn apply_eq_preset(&mut self, name: &str) -> Result<(), String> {
+        let audio = self.audio.as_mut().ok_or("this device has no equalizer")?;
+        audio.apply_preset(name)?;
+        audio.apply_snapshot(&mut self.snapshot);
+        Ok(())
+    }
+
+    pub fn set_mic_gain(&mut self, percent: u8) -> Result<(), String> {
+        let audio = self
+            .audio
+            .as_mut()
+            .ok_or("this device has no microphone control")?;
+        audio.set_mic_gain(percent)?;
+        audio.apply_snapshot(&mut self.snapshot);
+        Ok(())
+    }
+
+    pub fn set_mic_mute(&mut self, muted: bool) -> Result<(), String> {
+        let audio = self
+            .audio
+            .as_mut()
+            .ok_or("this device has no microphone control")?;
+        audio.set_mic_mute(muted)?;
+        audio.apply_snapshot(&mut self.snapshot);
+        Ok(())
+    }
+
+    pub fn refresh_audio(&mut self) -> Result<(), String> {
+        let audio = self
+            .audio
+            .as_mut()
+            .ok_or("this device has no audio controls")?;
+        if let Some(device) = self.device.as_mut() {
+            audio.probe_battery(device);
+        }
+        audio.apply_snapshot(&mut self.snapshot);
+        Ok(())
+    }
+}

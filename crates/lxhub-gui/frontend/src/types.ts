@@ -58,6 +58,26 @@ export interface ProfileView {
   active: boolean;
 }
 
+export interface AudioView {
+  hasEq: boolean;
+  eqBands: number;
+  /** Per-band gains in dB, always length-matched to `eqBands`. */
+  eqGains: number[];
+  /** Centre-frequency labels ("80 Hz", "1 kHz", ...) for each band. */
+  eqLabels: string[];
+  hasSidetone: boolean;
+  hasMicGain: boolean;
+  hasMicMute: boolean;
+  hasAutoSleep: boolean;
+  hasSurround: boolean;
+  sidetone: number;
+  micGain: number;
+  micMuted: boolean;
+  autoSleepMinutes: number;
+}
+
+export type DeviceCategoryKind = "mouse" | "headset" | "microphone" | "keyboard";
+
 export interface SnapshotView {
   connected: boolean;
   path: string;
@@ -66,6 +86,8 @@ export interface SnapshotView {
   modelName: string;
   connection: string;
   firmware: string;
+  /** Product category driving category-aware navigation. */
+  category: DeviceCategoryKind | string;
   hasBattery: boolean;
   batteryText: string;
   hasRgb: boolean;
@@ -98,6 +120,7 @@ export interface SnapshotView {
   spots: SpotView[];
   photoUrl: string | null;
   actions: ActionOptionView[];
+  audio: AudioView;
 }
 
 export interface BootstrapView {
@@ -130,9 +153,13 @@ export type Tab =
   | "assignments"
   | "profiles"
   | "lighting"
+  | "equalizer"
+  | "microphone"
   | "diagnostics"
   | "settings"
   | "about";
+
+export type EqPreset = "flat" | "fps" | "bass" | "voice";
 
 export type Layer = "primary" | "gshift";
 

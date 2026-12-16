@@ -34,7 +34,7 @@ pub fn write_backup(session: &mut Session, path: &str) -> Result<String, String>
     let sector_size = session.sector_size;
     let mut entries = Vec::new();
     for sector in session.sectors.clone() {
-        let raw = OnboardProfiles::read_sector(session.device.client_mut(), sector, sector_size)
+        let raw = OnboardProfiles::read_sector(session.hidpp()?.client_mut(), sector, sector_size)
             .map_err(|err| format!("failed to read sector 0x{sector:04x}: {err}"))?;
         if let Ok(profile) = profiles::decode_profile(format, &raw) {
             entries.push(BackupProfile { sector_id: sector, profile });
@@ -76,7 +76,7 @@ pub fn restore_backup(session: &mut Session, path: &str) -> Result<String, Strin
         let encoded =
             profiles::encode_profile(session.profile_format, &entry.profile, session.sector_size)
                 .map_err(|err| format!("failed to encode profile {}: {err}", entry.profile.index))?;
-        OnboardProfiles::write_sector(session.device.client_mut(), entry.sector_id, &encoded)
+        OnboardProfiles::write_sector(session.hidpp()?.client_mut(), entry.sector_id, &encoded)
             .map_err(|err| format!("failed to write sector 0x{:04x}: {err}", entry.sector_id))?;
         written += 1;
     }

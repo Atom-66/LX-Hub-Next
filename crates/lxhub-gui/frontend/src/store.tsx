@@ -11,6 +11,7 @@ import {
 import type { UnlistenFn } from "@tauri-apps/api/event";
 
 import { api } from "./api";
+import { defaultTab, isMouseCategory, visibleTabs } from "./navigation";
 import type {
   BootstrapView,
   DeviceView,
@@ -82,11 +83,19 @@ function applySnapshot(state: AppState, snapshot: SnapshotView): AppState {
   if (!snapshot.hasRgb && next.tab === "lighting") {
     next.tab = "sensitivity";
   }
+  // Category-aware navigation: never leave the user on a page the category
+  // does not expose (e.g. a headset after switching from a mouse).
+  if (!visibleTabs(snapshot).includes(next.tab)) {
+    next.tab = defaultTab(snapshot);
+  }
   if (!snapshot.hasGshift && next.layer === "gshift") {
     next.layer = "primary";
   }
   if (next.ledZone >= snapshot.ledZones) {
     next.ledZone = 0;
+  }
+  if (!isMouseCategory(snapshot)) {
+    next.layer = "primary";
   }
   if (next.selectedButton < 1 || next.selectedButton > snapshot.buttonCount) {
     next.selectedButton = 1;

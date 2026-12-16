@@ -2,12 +2,15 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{DpiRange, PollingRate};
+use crate::{AudioCapabilities, DeviceCategory, DpiRange, PollingRate};
 
 /// What a device can actually do. Consumers must hide UI for capabilities that
 /// are absent rather than faking them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceCapabilities {
+    /// Product category driving navigation; defaults to a mouse.
+    #[serde(default)]
+    pub category: DeviceCategory,
     pub dpi: DpiRange,
     #[serde(default)]
     pub polling_rates: Vec<PollingRate>,
@@ -20,11 +23,15 @@ pub struct DeviceCapabilities {
     #[serde(default)]
     pub has_smartshift: bool,
     pub max_macros: u16,
+    /// Audio-only controls for headsets and microphones; `None` for mice.
+    #[serde(default)]
+    pub audio: Option<AudioCapabilities>,
 }
 
 impl Default for DeviceCapabilities {
     fn default() -> Self {
         Self {
+            category: DeviceCategory::Mouse,
             dpi: DpiRange::default(),
             polling_rates: vec![
                 PollingRate::Hz125,
@@ -39,6 +46,7 @@ impl Default for DeviceCapabilities {
             has_gshift: false,
             has_smartshift: false,
             max_macros: 0,
+            audio: None,
         }
     }
 }
@@ -62,6 +70,16 @@ impl DeviceCapabilities {
 
     pub fn dpi_in_range(&self, dpi: u16) -> bool {
         self.dpi.contains(dpi)
+    }
+
+    /// Whether this device carries audio controls (a headset or microphone).
+    pub fn supports_audio(&self) -> bool {
+        self.category.is_audio() || self.audio.is_some()
+    }
+
+    /// Audio capability report, if the device is an audio device.
+    pub fn audio(&self) -> Option<&AudioCapabilities> {
+        self.audio.as_ref()
     }
 }
 

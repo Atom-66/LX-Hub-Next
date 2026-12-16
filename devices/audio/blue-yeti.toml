@@ -1,0 +1,15 @@
+id = "blue-yeti"
+name = "Blue Yeti"
+vendor_id = 0x046d
+category = "microphone"
+usb_pids = [0x0ab7]
+has_battery = false
+
+[audio]
+has_eq = false
+eq_bands = 0
+has_sidetone = false
+has_mic_gain = true
+has_mic_mute = true
+has_auto_sleep = false
+has_surround = false

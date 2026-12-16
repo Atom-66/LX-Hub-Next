@@ -10,13 +10,17 @@
 //! (tray Quit or an OS shutdown request).
 
 mod actions;
+mod audio;
 mod autostart;
 mod backup;
 mod ipc;
 mod messages;
 mod report;
 mod session;
+mod session_audio;
+mod session_open;
 mod session_ops;
+mod session_probe;
 mod tray;
 mod view;
 mod worker;
@@ -61,6 +65,13 @@ fn main() {
             ipc::apply_lighting,
             ipc::set_smart_shift,
             ipc::set_wheel_mode,
+            ipc::set_eq_band,
+            ipc::apply_eq_preset,
+            ipc::set_sidetone,
+            ipc::set_mic_gain,
+            ipc::set_mic_mute,
+            ipc::set_auto_sleep,
+            ipc::refresh_audio,
             ipc::refresh_diagnostics,
             ipc::get_autostart,
             ipc::set_autostart,

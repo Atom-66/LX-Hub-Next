@@ -4,26 +4,30 @@ import {
   Info,
   Layers,
   Lightbulb,
+  Mic,
   Mouse,
   Settings,
+  SlidersHorizontal,
   type LucideIcon,
 } from "lucide-react";
 
-import type { Tab } from "../types";
+import { visibleTabs } from "../navigation";
+import type { SnapshotView, Tab } from "../types";
 import { cn } from "./ui";
 
 interface RailItem {
   tab: Tab;
   label: string;
   icon: LucideIcon;
-  requiresRgb?: boolean;
 }
 
 const ITEMS: RailItem[] = [
   { tab: "sensitivity", label: "Sensitivity", icon: Gauge },
   { tab: "assignments", label: "Buttons", icon: Mouse },
   { tab: "profiles", label: "Profiles", icon: Layers },
-  { tab: "lighting", label: "Lighting", icon: Lightbulb, requiresRgb: true },
+  { tab: "lighting", label: "Lighting", icon: Lightbulb },
+  { tab: "equalizer", label: "Equalizer", icon: SlidersHorizontal },
+  { tab: "microphone", label: "Mic", icon: Mic },
   { tab: "diagnostics", label: "Diagnostics", icon: Activity },
   { tab: "settings", label: "Devices", icon: Settings },
   { tab: "about", label: "About", icon: Info },
@@ -32,18 +36,19 @@ const ITEMS: RailItem[] = [
 export function Rail({
   active,
   onSelect,
-  hasRgb,
+  device,
 }: {
   active: Tab;
   onSelect: (tab: Tab) => void;
-  hasRgb: boolean;
+  device: SnapshotView | null;
 }) {
+  const visible = visibleTabs(device);
   return (
     <nav className="flex w-[72px] shrink-0 flex-col items-center gap-1.5 border-r border-line bg-panel/70 py-4">
       <div className="mb-4 grid h-10 w-10 place-items-center rounded-2xl border border-accent/30 bg-accent/10 font-mono text-[11px] font-bold tracking-tight text-accent shadow-glow">
         LX
       </div>
-      {ITEMS.filter((item) => !item.requiresRgb || hasRgb).map((item) => {
+      {ITEMS.filter((item) => visible.includes(item.tab)).map((item) => {
         const Icon = item.icon;
         const selected = active === item.tab;
         return (

@@ -1,0 +1,18 @@
+id = "g-pro-x-2"
+name = "Logitech G PRO X 2 LIGHTSPEED"
+vendor_id = 0x046d
+category = "headset"
+usb_pids = [0x0af7]
+# Battery, sidetone and auto-sleep live behind Logitech's 64-byte Centurion
+# bridge protocol (report 0x51), which LX-Hub does not speak yet. Only the
+# PipeWire-backed equalizer and mixer microphone controls are advertised.
+has_battery = false
+
+[audio]
+has_eq = true
+eq_bands = 10
+has_sidetone = false
+has_mic_gain = true
+has_mic_mute = true
+has_auto_sleep = false
+has_surround = false

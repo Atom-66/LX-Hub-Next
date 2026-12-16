@@ -24,9 +24,17 @@ pub enum Command {
     /// Apply a live polling rate.
     SetRate(PollingRate),
     /// Rebind one physical button using an action token (layer 0 = primary, 1 = G-Shift).
-    AssignAction { button: u8, layer: u8, token: String },
+    AssignAction {
+        button: u8,
+        layer: u8,
+        token: String,
+    },
     /// Rebind one physical button to a keyboard shortcut (layer 0 = primary, 1 = G-Shift).
-    AssignKeybind { button: u8, layer: u8, binding: KeyboardBinding },
+    AssignKeybind {
+        button: u8,
+        layer: u8,
+        binding: KeyboardBinding,
+    },
     /// Make an onboard profile slot active.
     ActivateProfile(u8),
     /// Read every onboard profile from the device.
@@ -36,11 +44,30 @@ pub enum Command {
     /// Restore profiles from a JSON backup at the given path.
     Restore(String),
     /// Push a lighting effect to one RGB zone (kind: 0 off, 1 static, 2 breathing, 3 cycle, 4 wave).
-    ApplyLighting { zone: u8, kind: u8, rgb: (u8, u8, u8), period_ms: u16 },
+    ApplyLighting {
+        zone: u8,
+        kind: u8,
+        rgb: (u8, u8, u8),
+        period_ms: u16,
+    },
     /// Set the SmartShift wheel mode (0 adaptive, 1 free-spin, 2 ratchet) and threshold (0..=50).
     SetSmartShift { mode: u8, threshold: u8 },
     /// Set the HiRes wheel mode (high-resolution scrolling and/or inverted direction).
     SetWheelMode { hi_res: bool, inverted: bool },
+    /// Set one equalizer band (0-based index, gain in dB, clamped by the core model).
+    SetEqBand { band: u8, gain_db: i8 },
+    /// Apply a built-in equalizer preset by name (flat, fps, bass, voice).
+    ApplyEqPreset(String),
+    /// Set the headset sidetone (mic monitoring) level, 0..=100.
+    SetSidetone(u8),
+    /// Set the microphone gain as a percentage, 0..=100.
+    SetMicGain(u8),
+    /// Mute or unmute the microphone.
+    SetMicMute(bool),
+    /// Set the headset inactivity auto-sleep timer in minutes (0 = never).
+    SetAutoSleep(u8),
+    /// Re-probe audio state (battery / mixer) for the active device.
+    RefreshAudio,
     /// Build a privacy-safe diagnostics report from the current session.
     BuildDiagnostics,
     /// Stop the worker loop.
@@ -113,13 +140,23 @@ pub struct DeviceSnapshot {
     pub wheel_hi_res: bool,
     /// Whether the HiRes wheel scroll direction is inverted.
     pub wheel_inverted: bool,
+    /// Equalizer band gains in dB (empty when the device has no equalizer).
+    pub eq_gains: Vec<i8>,
+    /// Current sidetone (mic monitoring) level, 0..=100.
+    pub sidetone: u8,
+    /// Current microphone gain percentage, 0..=100.
+    pub mic_gain: u8,
+    /// Whether the microphone is currently muted.
+    pub mic_muted: bool,
+    /// Inactivity auto-sleep timer in minutes (0 = never).
+    pub auto_sleep_minutes: u8,
 }
 
 impl Default for DeviceSnapshot {
     fn default() -> Self {
         Self {
             path: String::new(),
-            device_name: "No mouse connected".into(),
+            device_name: "No device connected".into(),
             model_id: String::new(),
             model_name: String::new(),
             connection: String::new(),
@@ -142,6 +179,11 @@ impl Default for DeviceSnapshot {
             has_hi_res_wheel: false,
             wheel_hi_res: false,
             wheel_inverted: false,
+            eq_gains: Vec::new(),
+            sidetone: 0,
+            mic_gain: 100,
+            mic_muted: false,
+            auto_sleep_minutes: 0,
         }
     }
 }
@@ -153,10 +195,13 @@ mod tests {
     #[test]
     fn default_snapshot_disconnects_cleanly() {
         let snap = DeviceSnapshot::default();
-        assert_eq!(snap.device_name, "No mouse connected");
+        assert_eq!(snap.device_name, "No device connected");
         assert_eq!(snap.current_rate, PollingRate::Hz1000);
         assert!(!snap.capabilities.supports_rgb());
         assert!(snap.buttons.is_empty());
+        assert!(snap.eq_gains.is_empty());
+        assert_eq!(snap.mic_gain, 100);
+        assert!(!snap.mic_muted);
     }
 
     #[test]

@@ -1,23 +1,31 @@
-//! A live HID++ device session: opening/probing and every mutating operation the
+//! A live device session: opening/probing and every mutating operation the
 //! worker exposes. All methods block and are only ever called on the worker thread.
+//!
+//! Sessions are category-aware: mice require a HID++ handshake, while headsets
+//! and microphones can also operate through the system audio mixer when the
+//! node exposes no HID++ interface (for example the Blue Yeti).
 
 use lxhub_core::{DeviceCapabilities, DpiRange, PollingRate, Profile};
 use lxhub_devices::{DeviceRegistry, MouseDescriptor};
-use lxhub_hidpp::features::battery::ChargeState;
-use lxhub_hidpp::features::hi_res_wheel::{HiResWheel, HiResWheelMode};
+use lxhub_hidpp::features::hi_res_wheel::HiResWheel;
 use lxhub_hidpp::features::onboard::OnboardProfiles;
 use lxhub_hidpp::features::report_rate::ReportRate;
 use lxhub_hidpp::features::rgb_effects::RgbEffects;
-use lxhub_hidpp::features::smart_shift::{SmartShift, SmartShiftEnhanced, SmartShiftState};
-use lxhub_hidpp::{
-    DEVICE_INDEX_DIRECT, HidppDevice, HidrawTransport, discover_devices,
+use lxhub_hidpp::features::smart_shift::{SmartShift, SmartShiftEnhanced};
+use lxhub_hidpp::{HidppDevice, HidrawTransport, discover_devices};
+
+use crate::audio::AudioControl;
+use crate::messages::DeviceSnapshot;
+use crate::session_open::{open_audio, open_hidpp};
+use crate::session_probe::{
+    pick_sector, profile_name, profile_params, profile_sectors, read_battery, read_firmware,
+    read_smartshift, read_wheel_mode,
 };
 
-use crate::messages::DeviceSnapshot;
-
-/// An open device plus cached capability/profile metadata.
+/// An open device plus cached capability/profile/audio metadata.
 pub struct Session {
-    pub device: HidppDevice<HidrawTransport>,
+    /// HID++ handle; `None` for mixer-only devices (e.g. a HID++-less mic).
+    pub device: Option<HidppDevice<HidrawTransport>>,
     pub snapshot: DeviceSnapshot,
     pub profile_format: u8,
     pub sector_size: u16,
@@ -26,53 +34,92 @@ pub struct Session {
     pub active_sector: Option<u16>,
     pub active_profile: Option<Profile>,
     pub profiles: Vec<Profile>,
+    /// Audio control state for headsets and microphones.
+    pub audio: Option<AudioControl>,
 }
 
 impl Session {
-    /// Opens a hidraw node, performs HID++ discovery, and probes capabilities.
+    /// Opens a hidraw node, performs category-appropriate discovery, and probes
+    /// capabilities.
     pub fn open(path: &str, registry: Option<&DeviceRegistry>) -> Result<Self, String> {
         let info = discover_devices()
             .into_iter()
             .find(|node| node.path.display().to_string() == path);
         let (descriptor, connection) = match info.as_ref().and_then(|node| {
-            registry?.lookup(node.vendor_id, node.product_id).into_iter().next()
+            registry?
+                .lookup(node.vendor_id, node.product_id)
+                .into_iter()
+                .next()
         }) {
-            Some(lookup) => (Some(lookup.device.clone()), lookup.kind.as_str().to_string()),
+            Some(lookup) => (
+                Some(lookup.device.clone()),
+                lookup.kind.as_str().to_string(),
+            ),
             None => (None, String::new()),
         };
+        let category = descriptor.as_ref().map(|d| d.category).unwrap_or_default();
+        let pid = info.as_ref().map(|node| node.product_id).unwrap_or(0);
+        let mut device = open_hidpp(path, category)?;
 
-        let transport = HidrawTransport::open(path).map_err(|err| format!("open {path}: {err}"))?;
-        let mut device = HidppDevice::open(transport, DEVICE_INDEX_DIRECT)
-            .map_err(|err| format!("HID++ handshake on {path}: {err}"))?;
+        let capabilities = match device.as_mut() {
+            Some(dev) => probe_capabilities(dev, descriptor.as_ref()),
+            None => descriptor
+                .as_ref()
+                .and_then(|d| d.capabilities().ok())
+                .unwrap_or_default(),
+        };
+        let model_id = descriptor
+            .as_ref()
+            .map(|d| d.id.clone())
+            .unwrap_or_default();
+        let model_name = descriptor
+            .as_ref()
+            .map(|d| d.name.clone())
+            .unwrap_or_default();
 
-        let capabilities = probe_capabilities(&mut device, descriptor.as_ref());
+        if category.is_audio() {
+            return Ok(open_audio(
+                path,
+                pid,
+                device,
+                capabilities,
+                descriptor.as_ref(),
+                info.as_ref(),
+                connection,
+                model_id,
+                model_name,
+            ));
+        }
+
+        let Some(dev) = device.as_mut() else {
+            return Err(format!("{path} did not open a HID++ interface"));
+        };
         let led_zones = capabilities.rgb_zones;
-        let smartshift = read_smartshift(&mut device, &capabilities);
-        let has_hi_res_wheel = device.has_feature(HiResWheel::FEATURE_ID);
-        let wheel_mode = read_wheel_mode(&mut device, has_hi_res_wheel);
-        let device_name = device
+        let smartshift = read_smartshift(dev, &capabilities);
+        let has_hi_res_wheel = dev.has_feature(HiResWheel::FEATURE_ID);
+        let wheel_mode = read_wheel_mode(dev, has_hi_res_wheel);
+        let device_name = dev
             .name()
             .ok()
             .filter(|name| !name.is_empty())
             .or_else(|| descriptor.as_ref().map(|d| d.name.clone()))
             .or_else(|| info.as_ref().map(|node| node.device_name.clone()))
             .unwrap_or_else(|| "Unknown device".into());
-        let firmware = read_firmware(&mut device);
-        let sensor = device.sensor_dpi(0).ok();
+        let firmware = read_firmware(dev);
+        let sensor = dev.sensor_dpi(0).ok();
         let current_dpi = sensor.map(|value| value.current).unwrap_or(800);
-        let current_rate = device.report_rate().unwrap_or(PollingRate::Hz1000);
-        let battery_text = read_battery(&mut device, &capabilities);
+        let current_rate = dev.report_rate().unwrap_or(PollingRate::Hz1000);
+        let battery_text = read_battery(dev, &capabilities);
 
-        let (profile_format, sector_size, profile_count) =
-            profile_params(&mut device, descriptor.as_ref());
-        let sectors = profile_sectors(&mut device, sector_size, profile_count);
-        let active_slot = OnboardProfiles::get_current_profile(device.client_mut())
+        let (profile_format, sector_size, profile_count) = profile_params(dev, descriptor.as_ref());
+        let sectors = profile_sectors(dev, sector_size, profile_count);
+        let active_slot = OnboardProfiles::get_current_profile(dev.client_mut())
             .ok()
             .map(|current| current.number.saturating_sub(1))
             .unwrap_or(0);
         let active_sector = pick_sector(&sectors, active_slot);
         let active_profile = active_sector
-            .and_then(|sector| device.read_profile(profile_format, sector, sector_size).ok())
+            .and_then(|sector| dev.read_profile(profile_format, sector, sector_size).ok())
             .map(|mut profile| {
                 profile.index = active_slot;
                 profile
@@ -87,8 +134,8 @@ impl Session {
         let mut snapshot = DeviceSnapshot {
             path: path.to_string(),
             device_name,
-            model_id: descriptor.as_ref().map(|d| d.id.clone()).unwrap_or_default(),
-            model_name: descriptor.as_ref().map(|d| d.name.clone()).unwrap_or_default(),
+            model_id,
+            model_name,
             connection,
             firmware,
             capabilities,
@@ -109,6 +156,7 @@ impl Session {
             has_hi_res_wheel,
             wheel_hi_res: wheel_mode.map(|mode| mode.hi_res).unwrap_or(false),
             wheel_inverted: wheel_mode.map(|mode| mode.inverted).unwrap_or(false),
+            ..DeviceSnapshot::default()
         };
         if let Some(profile) = &active_profile {
             snapshot.active_stage = profile.active_dpi;
@@ -133,6 +181,7 @@ impl Session {
             active_sector,
             active_profile,
             profiles: Vec::new(),
+            audio: None,
         })
     }
 }
@@ -141,7 +190,20 @@ fn probe_capabilities(
     device: &mut HidppDevice<HidrawTransport>,
     descriptor: Option<&MouseDescriptor>,
 ) -> DeviceCapabilities {
-    let mut caps = descriptor.and_then(|d| d.capabilities().ok()).unwrap_or_default();
+    // Audio categories trust their desktop-probed descriptor capabilities and
+    // only OR in a live unified-battery probe; mouse-specific probing would
+    // otherwise advertise surfaces the headset does not implement.
+    if let Some(descriptor) = descriptor.filter(|d| d.category.is_audio()) {
+        let mut caps = descriptor.capabilities().unwrap_or_default();
+        if device.battery_capabilities().is_ok() {
+            caps.has_battery = true;
+        }
+        return caps;
+    }
+
+    let mut caps = descriptor
+        .and_then(|d| d.capabilities().ok())
+        .unwrap_or_default();
 
     if let Ok(rates) = ReportRate::supported_rates(device.client_mut()) {
         if !rates.is_empty() {
@@ -185,114 +247,4 @@ fn derive_step(values: &[u16]) -> u16 {
         .filter(|step| *step > 0)
         .min()
         .unwrap_or(50)
-}
-
-fn read_smartshift(
-    device: &mut HidppDevice<HidrawTransport>,
-    caps: &DeviceCapabilities,
-) -> Option<SmartShiftState> {
-    if !caps.has_smartshift {
-        return None;
-    }
-    device.smart_shift().ok()
-}
-
-fn read_wheel_mode(
-    device: &mut HidppDevice<HidrawTransport>,
-    has_hi_res_wheel: bool,
-) -> Option<HiResWheelMode> {
-    if !has_hi_res_wheel {
-        return None;
-    }
-    device.hi_res_wheel_mode().ok()
-}
-
-fn read_battery(
-    device: &mut HidppDevice<HidrawTransport>,
-    caps: &DeviceCapabilities,
-) -> String {
-    if !caps.has_battery {
-        return String::new();
-    }
-    let capabilities = match device.battery_capabilities() {
-        Ok(capabilities) => capabilities,
-        Err(_) => return String::new(),
-    };
-    let status = match device.battery_status() {
-        Ok(status) => status,
-        Err(err) => return format!("unavailable ({err})"),
-    };
-    let percent = (capabilities.supports_percentage() && status.state_of_charge > 0)
-        .then_some(status.state_of_charge);
-    let state = match status.charge_state {
-        ChargeState::Discharging => "",
-        ChargeState::Charging => "charging",
-        ChargeState::ChargingSlow => "charging slowly",
-        ChargeState::Full => "full",
-        ChargeState::Error => "error",
-        ChargeState::Unknown(_) => "",
-    };
-    match percent {
-        Some(percent) if state.is_empty() => format!("{percent}%"),
-        Some(percent) => format!("{percent}% · {state}"),
-        None if !state.is_empty() => state.to_string(),
-        None => format!("{:?}", status.level),
-    }
-}
-
-fn read_firmware(device: &mut HidppDevice<HidrawTransport>) -> String {
-    let Ok(entries) = device.firmware() else {
-        return String::new();
-    };
-    entries
-        .iter()
-        .filter_map(|fw| {
-            let version = fw.version_string();
-            if version.is_empty() {
-                return None;
-            }
-            let name = fw.name.trim();
-            Some(if name.is_empty() { version } else { format!("{name} {version}") })
-        })
-        .collect::<Vec<_>>()
-        .join(" · ")
-}
-
-fn profile_params(
-    device: &mut HidppDevice<HidrawTransport>,
-    descriptor: Option<&MouseDescriptor>,
-) -> (u8, u16, u8) {
-    if let Ok(desc) = device.profiles_desc() {
-        return (desc.profile_format, desc.sector_size, desc.profile_count);
-    }
-    match descriptor {
-        Some(desc) => (desc.profile_format, desc.sector_size, desc.onboard_profiles),
-        None => (4, 255, 5),
-    }
-}
-
-fn profile_sectors(
-    device: &mut HidppDevice<HidrawTransport>,
-    sector_size: u16,
-    profile_count: u8,
-) -> Vec<u16> {
-    match OnboardProfiles::profile_sectors(device.client_mut(), sector_size) {
-        Ok(sectors) if !sectors.is_empty() => sectors,
-        _ => (1..=profile_count).map(u16::from).collect(),
-    }
-}
-
-fn pick_sector(sectors: &[u16], slot: u8) -> Option<u16> {
-    sectors
-        .get(usize::from(slot))
-        .copied()
-        .or_else(|| sectors.first().copied())
-}
-
-pub(crate) fn profile_name(profile: &Profile, slot: u8) -> String {
-    if profile.name.trim().is_empty() {
-        format!("Profile {}", slot + 1)
-    } else {
-        profile.name.clone()
-    }
 }

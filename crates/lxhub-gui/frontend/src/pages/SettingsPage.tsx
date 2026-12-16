@@ -16,6 +16,7 @@ import {
   Switch,
 } from "../components/ui";
 import { useApp } from "../store";
+import { categoryLabel, isMouseCategory } from "../navigation";
 import type { AutostartView } from "../types";
 
 const SMARTSHIFT_LABELS: Record<number, string> = {
@@ -169,40 +170,80 @@ export function SettingsPage() {
             <div className="grid grid-cols-2 gap-3 pb-2 lg:grid-cols-3">
               <Metric label="Device" value={device.deviceName} />
               <Metric label="Model" value={device.modelName || device.modelId || "—"} />
+              <Metric label="Category" value={categoryLabel(device)} />
               <Metric label="Connection" value={device.connection || "—"} />
               <Metric label="Firmware" value={device.firmware || "—"} />
               <Metric label="Path" value={device.path} />
-              <Metric label="Active profile" value={device.activeProfileName} />
-              <Metric label="Current DPI" value={`${device.currentDpi} DPI`} />
-              <Metric label="Report rate" value={`${device.currentRate} Hz`} />
-              <Metric
-                label="DPI range"
-                value={`${device.dpiMin}–${device.dpiMax} (step ${device.dpiStep})`}
-              />
-              <Metric label="Buttons" value={`${device.buttonCount}`} />
-              <Metric label="RGB zones" value={`${device.ledZones}`} />
-              <Metric
-                label="G-Shift"
-                value={device.hasGshift ? "Supported" : "Not present"}
-              />
-              {device.hasSmartshift ? (
+              {isMouseCategory(device) ? (
+                <>
+                  <Metric label="Active profile" value={device.activeProfileName} />
+                  <Metric label="Current DPI" value={`${device.currentDpi} DPI`} />
+                  <Metric label="Report rate" value={`${device.currentRate} Hz`} />
+                  <Metric
+                    label="DPI range"
+                    value={`${device.dpiMin}–${device.dpiMax} (step ${device.dpiStep})`}
+                  />
+                  <Metric label="Buttons" value={`${device.buttonCount}`} />
+                  <Metric label="RGB zones" value={`${device.ledZones}`} />
+                  <Metric
+                    label="G-Shift"
+                    value={device.hasGshift ? "Supported" : "Not present"}
+                  />
+                  {device.hasSmartshift ? (
+                    <>
+                      <Metric
+                        label="SmartShift"
+                        value={`${SMARTSHIFT_LABELS[device.smartshiftMode] ?? "—"} · torque ${device.smartshiftThreshold}`}
+                      />
+                      <Metric
+                        label="HiRes wheel"
+                        value={
+                          device.hasHiResWheel
+                            ? `${device.wheelHiRes ? "High-res" : "Standard"} · ${
+                                device.wheelInverted ? "inverted" : "normal"
+                              }`
+                            : "Not present"
+                        }
+                      />
+                    </>
+                  ) : null}
+                </>
+              ) : (
                 <>
                   <Metric
-                    label="SmartShift"
-                    value={`${SMARTSHIFT_LABELS[device.smartshiftMode] ?? "—"} · torque ${device.smartshiftThreshold}`}
+                    label="Equalizer"
+                    value={device.audio.hasEq ? `${device.audio.eqBands} bands` : "Not present"}
                   />
                   <Metric
-                    label="HiRes wheel"
+                    label="Sidetone"
+                    value={device.audio.hasSidetone ? `${device.audio.sidetone}%` : "Not present"}
+                  />
+                  <Metric
+                    label="Microphone gain"
+                    value={device.audio.hasMicGain ? `${device.audio.micGain}%` : "Not present"}
+                  />
+                  <Metric
+                    label="Microphone"
                     value={
-                      device.hasHiResWheel
-                        ? `${device.wheelHiRes ? "High-res" : "Standard"} · ${
-                            device.wheelInverted ? "inverted" : "normal"
-                          }`
+                      device.audio.hasMicMute
+                        ? device.audio.micMuted
+                          ? "Muted"
+                          : "Live"
+                        : "Not present"
+                    }
+                  />
+                  <Metric
+                    label="Auto-sleep"
+                    value={
+                      device.audio.hasAutoSleep
+                        ? device.audio.autoSleepMinutes === 0
+                          ? "Never"
+                          : `${device.audio.autoSleepMinutes} min`
                         : "Not present"
                     }
                   />
                 </>
-              ) : null}
+              )}
               {device.hasBattery ? (
                 <Metric label="Battery" value={device.batteryText || "—"} />
               ) : null}

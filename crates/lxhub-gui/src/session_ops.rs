@@ -8,22 +8,33 @@ use lxhub_hidpp::features::hi_res_wheel::{HiResWheel, HiResWheelMode};
 use lxhub_hidpp::features::onboard::{CurrentProfile, OnboardProfiles};
 use lxhub_hidpp::features::rgb_effects::RgbEffects;
 use lxhub_hidpp::features::smart_shift::{SmartShiftMode, SmartShiftState};
+use lxhub_hidpp::{HidppDevice, HidrawTransport};
 
 use crate::actions::token_to_action;
-use crate::session::{Session, profile_name};
+use crate::session::Session;
+use crate::session_probe::profile_name;
 
 impl Session {
+    /// Returns the HID++ handle, or a user-facing error for mixer-only devices.
+    pub(crate) fn hidpp(&mut self) -> Result<&mut HidppDevice<HidrawTransport>, String> {
+        self.device
+            .as_mut()
+            .ok_or_else(|| "this device is controlled through the system audio mixer".to_string())
+    }
+
     pub fn set_dpi(&mut self, dpi: u16) -> Result<(), String> {
         if !self.snapshot.capabilities.dpi_in_range(dpi) {
             return Err(format!("{dpi} DPI is outside the supported range"));
         }
-        self.device.set_dpi(0, dpi).map_err(|err| err.to_string())?;
+        self.hidpp()?
+            .set_dpi(0, dpi)
+            .map_err(|err| err.to_string())?;
         self.snapshot.current_dpi = dpi;
         Ok(())
     }
 
     pub fn set_active_stage(&mut self, index: u8) -> Result<(), String> {
-        OnboardProfiles::set_current_dpi_index(self.device.client_mut(), index)
+        OnboardProfiles::set_current_dpi_index(self.hidpp()?.client_mut(), index)
             .map_err(|err| err.to_string())?;
         let level = if let Some(profile) = &mut self.active_profile {
             profile.active_dpi = index;
@@ -34,7 +45,7 @@ impl Session {
         self.snapshot.active_stage = index;
         if let Some(level) = level {
             self.snapshot.current_dpi = level.x;
-            let _ = self.device.set_dpi(0, level.x);
+            let _ = self.hidpp()?.set_dpi(0, level.x);
         }
         Ok(())
     }
@@ -43,14 +54,24 @@ impl Session {
         if !self.snapshot.capabilities.dpi_in_range(dpi) {
             return Err(format!("{dpi} DPI is outside the supported range"));
         }
-        let profile = self.active_profile.as_mut().ok_or("no active profile is loaded")?;
-        let level = profile.dpi_levels.get_mut(usize::from(stage)).ok_or("invalid DPI stage")?;
+        let profile = self
+            .active_profile
+            .as_mut()
+            .ok_or("no active profile is loaded")?;
+        let level = profile
+            .dpi_levels
+            .get_mut(usize::from(stage))
+            .ok_or("invalid DPI stage")?;
         level.x = dpi;
         level.y = dpi;
         let to_write = profile.clone();
-        let sector = self.active_sector.ok_or("active profile has no onboard sector")?;
-        self.device
-            .write_profile(self.profile_format, sector, self.sector_size, &to_write)
+        let sector = self
+            .active_sector
+            .ok_or("active profile has no onboard sector")?;
+        let format = self.profile_format;
+        let size = self.sector_size;
+        self.hidpp()?
+            .write_profile(format, sector, size, &to_write)
             .map_err(|err| err.to_string())?;
         self.snapshot.dpi_stages = to_write.dpi_levels.clone();
         Ok(())
@@ -58,9 +79,14 @@ impl Session {
 
     pub fn set_rate(&mut self, rate: PollingRate) -> Result<(), String> {
         if !self.snapshot.capabilities.supports_rate(rate) {
-            return Err(format!("{} Hz is not supported by this device", rate.as_hz()));
+            return Err(format!(
+                "{} Hz is not supported by this device",
+                rate.as_hz()
+            ));
         }
-        self.device.set_report_rate(rate).map_err(|err| err.to_string())?;
+        self.hidpp()?
+            .set_report_rate(rate)
+            .map_err(|err| err.to_string())?;
         self.snapshot.current_rate = rate;
         Ok(())
     }
@@ -96,17 +122,28 @@ impl Session {
         if button == 0 || button > self.snapshot.capabilities.button_count {
             return Err(format!("button {button} is out of range"));
         }
-        let profile = self.active_profile.as_mut().ok_or("no active profile is loaded")?;
-        let assignments = if layer == 0 { &mut profile.buttons } else { &mut profile.gshift_buttons };
+        let profile = self
+            .active_profile
+            .as_mut()
+            .ok_or("no active profile is loaded")?;
+        let assignments = if layer == 0 {
+            &mut profile.buttons
+        } else {
+            &mut profile.gshift_buttons
+        };
         assignments.retain(|assignment| assignment.button != button);
         if action != ButtonAction::Disabled {
             assignments.push(ButtonAssignment::new(button, action));
         }
         assignments.sort_by_key(|assignment| assignment.button);
         let to_write = profile.clone();
-        let sector = self.active_sector.ok_or("active profile has no onboard sector")?;
-        self.device
-            .write_profile(self.profile_format, sector, self.sector_size, &to_write)
+        let sector = self
+            .active_sector
+            .ok_or("active profile has no onboard sector")?;
+        let format = self.profile_format;
+        let size = self.sector_size;
+        self.hidpp()?
+            .write_profile(format, sector, size, &to_write)
             .map_err(|err| err.to_string())?;
         self.snapshot.buttons = to_write.buttons.clone();
         self.snapshot.gshift_buttons = to_write.gshift_buttons.clone();
@@ -115,11 +152,15 @@ impl Session {
 
     pub fn read_all_profiles(&mut self) -> Result<Vec<Profile>, String> {
         let sector_ids = self.sectors.clone();
+        let format = self.profile_format;
+        let size = self.sector_size;
         let mut profiles = Vec::with_capacity(sector_ids.len());
         for (slot, sector) in sector_ids.into_iter().enumerate() {
-            if let Ok(mut profile) =
-                self.device.read_profile(self.profile_format, sector, self.sector_size)
-            {
+            let profile = self.hidpp().and_then(|dev| {
+                dev.read_profile(format, sector, size)
+                    .map_err(|err| err.to_string())
+            });
+            if let Ok(mut profile) = profile {
                 profile.index = slot as u8;
                 profiles.push(profile);
             }
@@ -132,15 +173,24 @@ impl Session {
     }
 
     pub fn activate_profile(&mut self, slot: u8) -> Result<(), String> {
-        let sector = self.sectors.get(usize::from(slot)).copied().ok_or("unknown profile slot")?;
+        let sector = self
+            .sectors
+            .get(usize::from(slot))
+            .copied()
+            .ok_or("unknown profile slot")?;
         OnboardProfiles::set_current_profile(
-            self.device.client_mut(),
-            CurrentProfile { bank: 0, number: slot + 1 },
+            self.hidpp()?.client_mut(),
+            CurrentProfile {
+                bank: 0,
+                number: slot + 1,
+            },
         )
         .map_err(|err| err.to_string())?;
+        let format = self.profile_format;
+        let size = self.sector_size;
         let mut profile = self
-            .device
-            .read_profile(self.profile_format, sector, self.sector_size)
+            .hidpp()?
+            .read_profile(format, sector, size)
             .map_err(|err| err.to_string())?;
         profile.index = slot;
         self.active_sector = Some(sector);
@@ -165,23 +215,36 @@ impl Session {
             mode: SmartShiftMode::from_byte(mode),
             threshold: threshold.min(50),
         };
-        self.device.set_smart_shift(state).map_err(|err| err.to_string())?;
+        self.hidpp()?
+            .set_smart_shift(state)
+            .map_err(|err| err.to_string())?;
         self.snapshot.smartshift_mode = state.mode.as_byte();
         self.snapshot.smartshift_threshold = state.threshold;
         Ok(())
     }
 
     pub fn set_wheel_mode(&mut self, hi_res: bool, inverted: bool) -> Result<(), String> {
-        if !self.device.has_feature(HiResWheel::FEATURE_ID) {
+        if !self
+            .device
+            .as_ref()
+            .is_some_and(|dev| dev.has_feature(HiResWheel::FEATURE_ID))
+        {
             return Err("this device has no HiRes wheel control".into());
         }
-        let current = self.device.hi_res_wheel_mode().unwrap_or(HiResWheelMode {
+        let device = self.hidpp()?;
+        let current = device.hi_res_wheel_mode().unwrap_or(HiResWheelMode {
             target: true,
             hi_res: false,
             inverted: false,
         });
-        let mode = HiResWheelMode { hi_res, inverted, ..current };
-        self.device.set_hi_res_wheel_mode(mode).map_err(|err| err.to_string())?;
+        let mode = HiResWheelMode {
+            hi_res,
+            inverted,
+            ..current
+        };
+        device
+            .set_hi_res_wheel_mode(mode)
+            .map_err(|err| err.to_string())?;
         self.snapshot.wheel_hi_res = mode.hi_res;
         self.snapshot.wheel_inverted = mode.inverted;
         Ok(())
@@ -199,15 +262,26 @@ impl Session {
         let effect = match kind {
             0 => LightingEffect::Off,
             1 => LightingEffect::Static(color),
-            2 => LightingEffect::Breathing { color, period_ms: period },
+            2 => LightingEffect::Breathing {
+                color,
+                period_ms: period,
+            },
             3 => LightingEffect::Cycle { period_ms: period },
             4 => LightingEffect::Wave { period_ms: period },
             other => return Err(format!("unknown lighting effect {other}")),
         };
-        if self.device.has_feature(RgbEffects::FEATURE_ID) {
-            self.device.set_rgb_effect(zone, &effect).map_err(|err| err.to_string())?;
+        if self
+            .device
+            .as_ref()
+            .is_some_and(|dev| dev.has_feature(RgbEffects::FEATURE_ID))
+        {
+            self.hidpp()?
+                .set_rgb_effect(zone, &effect)
+                .map_err(|err| err.to_string())?;
         } else {
-            self.device.set_zone_effect(zone, &effect, true).map_err(|err| err.to_string())?;
+            self.hidpp()?
+                .set_zone_effect(zone, &effect, true)
+                .map_err(|err| err.to_string())?;
         }
         Ok(())
     }

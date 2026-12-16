@@ -4,6 +4,7 @@ members = [
     "crates/lxhub-core",
     "crates/lxhub-hidpp",
     "crates/lxhub-devices",
+    "crates/lxhub-audio",
     "crates/lxhub-daemon",
     "crates/lxhub-cli",
     "crates/lxhub-gui",
@@ -21,6 +22,7 @@ homepage = "https://atomicmc.pl"
 lxhub-core = { path = "crates/lxhub-core" }
 lxhub-hidpp = { path = "crates/lxhub-hidpp" }
 lxhub-devices = { path = "crates/lxhub-devices" }
+lxhub-audio = { path = "crates/lxhub-audio" }
 lxhub-daemon = { path = "crates/lxhub-daemon" }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
