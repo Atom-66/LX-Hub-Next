@@ -100,6 +100,33 @@ pub struct CurrentProfile {
     pub number: u8,
 }
 
+/// Sector number of the onboard profile directory (never a profile payload).
+pub const PROFILE_DIRECTORY_SECTOR: u16 = 0x0000;
+/// `sector_id` value that terminates the profile directory.
+pub const PROFILE_DIRECTORY_END: u16 = 0xFFFF;
+
+/// One 4-byte directory entry from sector `0x0000`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProfileDirectoryEntry {
+    pub sector_id: u16,
+    pub enabled: bool,
+}
+
+/// Parses the directory in sector `0x0000`: 4-byte entries
+/// `(sector_id: BE u16, enabled: u8, reserved: u8)` ending at `sector_id == 0xFFFF`
+/// (which also covers an erased all-`0xFF` directory).
+pub fn parse_profile_directory(data: &[u8]) -> Vec<ProfileDirectoryEntry> {
+    let mut entries = Vec::new();
+    for chunk in data.chunks_exact(4) {
+        let sector_id = u16::from_be_bytes([chunk[0], chunk[1]]);
+        if sector_id == PROFILE_DIRECTORY_END {
+            break;
+        }
+        entries.push(ProfileDirectoryEntry { sector_id, enabled: chunk[2] != 0 });
+    }
+    entries
+}
+
 /// Handler namespace for feature 0x8100.
 pub struct OnboardProfiles;
 
@@ -183,6 +210,24 @@ impl OnboardProfiles {
         }
         client.request_feature(FEATURE_ID, FN_SET_CURRENT_DPI_INDEX, &[index])?;
         Ok(())
+    }
+
+    /// Reads the profile directory (sector `0x0000`) and returns the profile
+    /// sector IDs it references. Sector `0x0000` is the directory itself and is
+    /// never returned as a profile payload sector.
+    ///
+    /// An erased directory yields an empty vector; callers can fall back to
+    /// sectors `0x0001..`.
+    pub fn profile_sectors<T: Transport>(
+        client: &mut HidppClient<T>,
+        sector_size: u16,
+    ) -> Result<Vec<u16>, HidppError> {
+        let directory = Self::read_sector(client, PROFILE_DIRECTORY_SECTOR, sector_size)?;
+        Ok(parse_profile_directory(&directory)
+            .into_iter()
+            .map(|entry| entry.sector_id)
+            .filter(|sector| *sector != PROFILE_DIRECTORY_SECTOR && *sector != PROFILE_DIRECTORY_END)
+            .collect())
     }
 
     /// `memoryRead(sector, offset)` – reads one 16-byte block.

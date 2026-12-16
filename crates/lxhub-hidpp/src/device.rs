@@ -9,7 +9,7 @@ use crate::features::color_led::{ColorLedEffects, LedInfo};
 use crate::features::device_name::{DeviceName, DeviceType};
 use crate::features::dpi::{AdjustableDpi, SensorDpi};
 use crate::features::fw_version::{DeviceFwVersion, FirmwareInfo};
-use crate::features::onboard::{OnboardProfiles, ProfilesDesc};
+use crate::features::onboard::{OnboardProfiles, PROFILE_DIRECTORY_SECTOR, ProfilesDesc};
 use crate::features::report_rate::ReportRate;
 use crate::profiles;
 use crate::transport::Transport;
@@ -102,17 +102,26 @@ impl<T: Transport> HidppDevice<T> {
     }
 
     /// Reads and decodes one onboard profile sector using `format` (2, 3, or 4).
+    ///
+    /// Sector `0x0000` holds the profile directory, so it is rejected here.
     pub fn read_profile(
         &mut self,
         format: u8,
         sector: u16,
         sector_size: u16,
     ) -> Result<Profile, HidppError> {
+        if sector == PROFILE_DIRECTORY_SECTOR {
+            return Err(HidppError::InvalidData(
+                "sector 0x0000 holds the onboard profile directory, not a profile".into(),
+            ));
+        }
         let raw = OnboardProfiles::read_sector(&mut self.client, sector, sector_size)?;
         profiles::decode_profile(format, &raw)
     }
 
     /// Encodes `profile` for `format` and writes it to `sector`.
+    ///
+    /// Sector `0x0000` holds the profile directory, so it is rejected here.
     pub fn write_profile(
         &mut self,
         format: u8,
@@ -120,6 +129,11 @@ impl<T: Transport> HidppDevice<T> {
         sector_size: u16,
         profile: &Profile,
     ) -> Result<(), HidppError> {
+        if sector == PROFILE_DIRECTORY_SECTOR {
+            return Err(HidppError::InvalidData(
+                "sector 0x0000 holds the onboard profile directory, not a profile".into(),
+            ));
+        }
         let raw = profiles::encode_profile(format, profile, sector_size)?;
         OnboardProfiles::write_sector(&mut self.client, sector, &raw)
     }

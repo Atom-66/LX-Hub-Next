@@ -1,0 +1,147 @@
+// Sensitivity: live DPI slider, onboard DPI stages, and polling-rate chips.
+
+import { UiState, Theme } from "../state.slint";
+import { Card, PageTitle, AccentButton, Chip, ValueSlider } from "../components.slint";
+
+export component SensitivityPage inherits VerticalLayout {
+    spacing: 16px;
+
+    PageTitle {
+        title: "Sensitivity";
+        subtitle: "Tune sensor resolution and polling rate — applied live over HID++.";
+    }
+
+    Card {
+        title: "Live DPI";
+        subtitle: UiState.connected ? UiState.current-dpi + " DPI" : "No device connected";
+
+        HorizontalLayout {
+            spacing: 12px;
+            Text { text: UiState.dpi-min + ""; color: Theme.text-faint; font-size: 12px; vertical-alignment: center; }
+            ValueSlider {
+                horizontal-stretch: 1;
+                minimum: UiState.dpi-min;
+                maximum: UiState.dpi-max;
+                step: UiState.dpi-step;
+                value: UiState.current-dpi;
+                changed(value) => { UiState.set-dpi(round(value)); }
+            }
+            Text { text: UiState.dpi-max + ""; color: Theme.text-faint; font-size: 12px; vertical-alignment: center; }
+            Rectangle {
+                width: 104px;
+                height: 32px;
+                border-radius: 8px;
+                background: Theme.surface-raised;
+                border-width: 1px;
+                border-color: Theme.border;
+                Text {
+                    text: UiState.current-dpi + " DPI";
+                    color: Theme.accent;
+                    font-size: 13px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        if !UiState.connected : Text {
+            text: "Connect a mouse to adjust DPI.";
+            color: Theme.text-faint;
+            font-size: 12px;
+        }
+    }
+
+    Card {
+        title: "Onboard DPI Stages";
+        subtitle: "Stored in the active profile (" + UiState.active-profile-name + ").";
+
+        VerticalLayout {
+            spacing: 8px;
+            for stage in UiState.dpi-stages : Rectangle {
+                height: 44px;
+                border-radius: 9px;
+                background: stage.active ? Theme.selected : transparent;
+                border-width: 1px;
+                border-color: stage.active ? Theme.accent : Theme.border;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 10px;
+                    spacing: 10px;
+                    Text {
+                        text: (stage.index + 1) + "";
+                        color: stage.active ? Theme.accent : Theme.text-faint;
+                        font-size: 12px;
+                        font-weight: 700;
+                        width: 18px;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: stage.dpi + " DPI";
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 600;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+                    if stage.active : Text {
+                        text: "ACTIVE";
+                        color: Theme.accent;
+                        font-size: 10px;
+                        font-weight: 800;
+                        vertical-alignment: center;
+                    }
+                    AccentButton {
+                        primary: false;
+                        text: "−";
+                        width: 34px;
+                        height: 30px;
+                        enabled: stage.dpi > UiState.dpi-min;
+                        clicked => { UiState.edit-stage-dpi(stage.index, max(UiState.dpi-min, stage.dpi - UiState.dpi-step)); }
+                    }
+                    AccentButton {
+                        primary: false;
+                        text: "+";
+                        width: 34px;
+                        height: 30px;
+                        enabled: stage.dpi < UiState.dpi-max;
+                        clicked => { UiState.edit-stage-dpi(stage.index, min(UiState.dpi-max, stage.dpi + UiState.dpi-step)); }
+                    }
+                    AccentButton {
+                        primary: stage.active;
+                        text: stage.active ? "Active" : "Use";
+                        width: 62px;
+                        height: 30px;
+                        enabled: !stage.active;
+                        clicked => { UiState.set-active-stage(stage.index); }
+                    }
+                }
+            }
+            if UiState.dpi-stages.length == 0 : Text {
+                text: "No onboard DPI stages available.";
+                color: Theme.text-faint;
+                font-size: 12px;
+            }
+        }
+    }
+
+    Card {
+        title: "Polling Rate";
+        subtitle: "USB report rate in hertz, supported by this device's hardware.";
+
+        HorizontalLayout {
+            spacing: 8px;
+            for rate in UiState.rates : Chip {
+                text: rate.hz + " Hz";
+                selected: rate.selected;
+                enabled: UiState.connected;
+                clicked => { UiState.set-rate(rate.hz); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        if UiState.rates.length == 0 : Text {
+            text: "No supported polling rates reported.";
+            color: Theme.text-faint;
+            font-size: 12px;
+        }
+    }
+}

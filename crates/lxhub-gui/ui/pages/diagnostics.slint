@@ -1,0 +1,63 @@
+// Diagnostics: privacy-safe device report in a selectable, read-only text area.
+
+import { UiState, Theme } from "../state.slint";
+import { Card, PageTitle, AccentButton } from "../components.slint";
+
+export component DiagnosticsPage inherits VerticalLayout {
+    spacing: 16px;
+
+    PageTitle {
+        title: "Diagnostics";
+        subtitle: "Privacy-safe hardware report — no serial numbers or raw descriptor bytes.";
+    }
+
+    Card {
+        title: "Device Report";
+        subtitle: "Select the text below and press Ctrl+C to copy it into a bug report.";
+
+        VerticalLayout {
+            spacing: 10px;
+
+            Rectangle {
+                height: 440px;
+                border-radius: 10px;
+                background: Theme.void;
+                border-width: 1px;
+                border-color: Theme.border;
+                clip: true;
+                TextInput {
+                    x: 12px;
+                    y: 10px;
+                    width: parent.width - 24px;
+                    height: parent.height - 20px;
+                    single-line: false;
+                    read-only: true;
+                    wrap: word-wrap;
+                    text: UiState.diagnostics-text;
+                    color: Theme.text;
+                    font-size: 12px;
+                    selection-background-color: Theme.accent;
+                    selection-foreground-color: Theme.on-accent;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                AccentButton {
+                    primary: false;
+                    text: "Rebuild Report";
+                    width: 150px;
+                    height: 32px;
+                    clicked => { UiState.refresh-diagnostics(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text {
+                    text: UiState.diagnostics-lines + " lines";
+                    color: Theme.text-faint;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

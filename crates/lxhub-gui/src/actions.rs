@@ -1,0 +1,261 @@
+//! Action-token codec plus the generic vector-mouse hotspot layout.
+//!
+//! The GUI never hardcodes per-model mouse geometry: hotspots are derived from
+//! `button_count` alone so any `devices/*.toml` entry renders sensibly.
+
+use lxhub_core::{ButtonAction, Key, KeyboardBinding, MediaKey, MouseAction};
+
+/// One assignable action option offered by the picker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActionOption {
+    pub token: &'static str,
+    pub label: &'static str,
+}
+
+const ASSIGNABLE: &[ActionOption] = &[
+    ActionOption { token: "disabled", label: "Disabled" },
+    ActionOption { token: "mouse.left", label: "Left Click" },
+    ActionOption { token: "mouse.right", label: "Right Click" },
+    ActionOption { token: "mouse.middle", label: "Middle Click" },
+    ActionOption { token: "mouse.back", label: "Back" },
+    ActionOption { token: "mouse.forward", label: "Forward" },
+    ActionOption { token: "mouse.dpi_up", label: "DPI Up" },
+    ActionOption { token: "mouse.dpi_down", label: "DPI Down" },
+    ActionOption { token: "mouse.dpi_cycle", label: "DPI Cycle" },
+    ActionOption { token: "mouse.dpi_shift", label: "DPI Shift" },
+    ActionOption { token: "mouse.scroll_up", label: "Scroll Up" },
+    ActionOption { token: "mouse.scroll_down", label: "Scroll Down" },
+    ActionOption { token: "mouse.scroll_left", label: "Scroll Left" },
+    ActionOption { token: "mouse.scroll_right", label: "Scroll Right" },
+    ActionOption { token: "mouse.scroll_mode_toggle", label: "Scroll Mode Toggle" },
+    ActionOption { token: "media.play_pause", label: "Play / Pause" },
+    ActionOption { token: "media.stop", label: "Stop" },
+    ActionOption { token: "media.next", label: "Next Track" },
+    ActionOption { token: "media.previous", label: "Previous Track" },
+    ActionOption { token: "media.volume_up", label: "Volume Up" },
+    ActionOption { token: "media.volume_down", label: "Volume Down" },
+    ActionOption { token: "media.mute", label: "Mute" },
+    ActionOption { token: "gshift", label: "G-Shift" },
+];
+
+/// Every action the assignments picker can bind, in display order.
+pub fn assignable_actions() -> &'static [ActionOption] {
+    ASSIGNABLE
+}
+
+/// Parses an action token back into a domain [`ButtonAction`].
+pub fn token_to_action(token: &str) -> Option<ButtonAction> {
+    match token {
+        "disabled" => return Some(ButtonAction::Disabled),
+        "gshift" => return Some(ButtonAction::GShift),
+        _ => {}
+    }
+    let (group, name) = token.split_once('.')?;
+    match group {
+        "mouse" => mouse_action(name).map(ButtonAction::Mouse),
+        "media" => media_action(name).map(ButtonAction::Media),
+        _ => None,
+    }
+}
+
+fn mouse_action(name: &str) -> Option<MouseAction> {
+    Some(match name {
+        "left" => MouseAction::Left,
+        "right" => MouseAction::Right,
+        "middle" => MouseAction::Middle,
+        "back" => MouseAction::Back,
+        "forward" => MouseAction::Forward,
+        "dpi_up" => MouseAction::DpiUp,
+        "dpi_down" => MouseAction::DpiDown,
+        "dpi_cycle" => MouseAction::DpiCycle,
+        "dpi_shift" => MouseAction::DpiShift,
+        "scroll_up" => MouseAction::ScrollUp,
+        "scroll_down" => MouseAction::ScrollDown,
+        "scroll_left" => MouseAction::ScrollLeft,
+        "scroll_right" => MouseAction::ScrollRight,
+        "scroll_mode_toggle" => MouseAction::ScrollModeToggle,
+        _ => return None,
+    })
+}
+
+fn media_action(name: &str) -> Option<MediaKey> {
+    Some(match name {
+        "play_pause" => MediaKey::PlayPause,
+        "stop" => MediaKey::Stop,
+        "next" => MediaKey::Next,
+        "previous" => MediaKey::Previous,
+        "volume_up" => MediaKey::VolumeUp,
+        "volume_down" => MediaKey::VolumeDown,
+        "mute" => MediaKey::Mute,
+        _ => return None,
+    })
+}
+
+/// Human-readable label for a bound action, shown in the button list.
+pub fn action_label(action: &ButtonAction) -> String {
+    match action {
+        ButtonAction::Disabled => "Disabled".into(),
+        ButtonAction::Mouse(action) => mouse_label(*action).into(),
+        ButtonAction::Media(key) => media_label(*key).into(),
+        ButtonAction::Keyboard(binding) => keyboard_label(binding),
+        ButtonAction::GShift => "G-Shift".into(),
+        ButtonAction::Macro(id) => format!("Macro: {id}"),
+    }
+}
+
+fn mouse_label(action: MouseAction) -> &'static str {
+    match action {
+        MouseAction::Left => "Left Click",
+        MouseAction::Right => "Right Click",
+        MouseAction::Middle => "Middle Click",
+        MouseAction::Back => "Back",
+        MouseAction::Forward => "Forward",
+        MouseAction::DpiUp => "DPI Up",
+        MouseAction::DpiDown => "DPI Down",
+        MouseAction::DpiCycle => "DPI Cycle",
+        MouseAction::DpiShift => "DPI Shift",
+        MouseAction::ScrollUp => "Scroll Up",
+        MouseAction::ScrollDown => "Scroll Down",
+        MouseAction::ScrollLeft => "Scroll Left",
+        MouseAction::ScrollRight => "Scroll Right",
+        MouseAction::ScrollModeToggle => "Scroll Mode Toggle",
+    }
+}
+
+fn media_label(key: MediaKey) -> &'static str {
+    match key {
+        MediaKey::PlayPause => "Play / Pause",
+        MediaKey::Stop => "Stop",
+        MediaKey::Next => "Next Track",
+        MediaKey::Previous => "Previous Track",
+        MediaKey::VolumeUp => "Volume Up",
+        MediaKey::VolumeDown => "Volume Down",
+        MediaKey::Mute => "Mute",
+    }
+}
+
+fn keyboard_label(binding: &KeyboardBinding) -> String {
+    let mods = binding.modifiers;
+    let mut out = String::new();
+    if mods.ctrl {
+        out.push_str("Ctrl+");
+    }
+    if mods.alt {
+        out.push_str("Alt+");
+    }
+    if mods.shift {
+        out.push_str("Shift+");
+    }
+    if mods.gui {
+        out.push_str("Super+");
+    }
+    out.push_str(&key_name(binding.key));
+    out
+}
+
+fn key_name(key: Key) -> String {
+    match key {
+        Key::Space => "Space".into(),
+        Key::Enter => "Enter".into(),
+        Key::Backspace => "Backspace".into(),
+        Key::Escape => "Esc".into(),
+        Key::Tab => "Tab".into(),
+        Key::CapsLock => "CapsLock".into(),
+        Key::LeftCtrl => "L-Ctrl".into(),
+        Key::RightCtrl => "R-Ctrl".into(),
+        Key::LeftShift => "L-Shift".into(),
+        Key::RightShift => "R-Shift".into(),
+        Key::LeftAlt => "L-Alt".into(),
+        Key::RightAlt => "R-Alt".into(),
+        Key::LeftGui => "L-Super".into(),
+        Key::RightGui => "R-Super".into(),
+        Key::ArrowUp => "Up".into(),
+        Key::ArrowDown => "Down".into(),
+        Key::ArrowLeft => "Left".into(),
+        Key::ArrowRight => "Right".into(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// A clickable hotspot on the vector mouse diagram (viewbox 300 x 420).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hotspot {
+    pub button: u8,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub label: String,
+}
+
+const BASE_SPOTS: [(u8, f32, f32, f32, f32); 5] = [
+    (1, 66.0, 40.0, 78.0, 96.0),
+    (2, 156.0, 40.0, 78.0, 96.0),
+    (3, 138.0, 92.0, 24.0, 56.0),
+    (4, 40.0, 170.0, 34.0, 40.0),
+    (5, 42.0, 216.0, 34.0, 40.0),
+];
+
+/// Builds a generic hotspot layout for a mouse with `button_count` buttons.
+///
+/// Buttons 1-5 use the classic primary / secondary / wheel / two-thumb layout;
+/// any extra buttons are tiled down the right edge in a small grid. `has_gshift`
+/// only affects spacing, keeping the layout honest for models without G-Shift.
+pub fn button_spots(button_count: u8, has_gshift: bool) -> Vec<Hotspot> {
+    let mut spots = Vec::new();
+    for (button, x, y, w, h) in BASE_SPOTS {
+        if button > button_count {
+            break;
+        }
+        spots.push(Hotspot { button, x, y, w, h, label: format!("B{button}") });
+    }
+    if button_count >= 6 {
+        let extra = button_count - 5;
+        for i in 0..extra {
+            let n = 6 + i;
+            let col = i / 4;
+            let row = i % 4;
+            let x = 244.0 - col as f32 * 44.0;
+            let y = if has_gshift { 150.0 + row as f32 * 44.0 } else { 168.0 + row as f32 * 44.0 };
+            spots.push(Hotspot { button: n, x, y, w: 34.0, h: 38.0, label: format!("B{n}") });
+        }
+    }
+    spots
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_assignable_token_parses_back() {
+        for option in assignable_actions() {
+            let action = token_to_action(option.token)
+                .unwrap_or_else(|| panic!("token {} failed to parse", option.token));
+            assert!(!action_label(&action).is_empty(), "empty label for {}", option.token);
+        }
+        assert_eq!(token_to_action("disabled"), Some(ButtonAction::Disabled));
+        assert_eq!(token_to_action("nope.unknown"), None);
+        assert_eq!(token_to_action("garbage"), None);
+    }
+
+    #[test]
+    fn keyboard_binding_label_includes_modifiers() {
+        let binding = KeyboardBinding::new(
+            lxhub_core::KeyModifiers::new(true, true, false, false),
+            Key::ArrowUp,
+        );
+        assert_eq!(keyboard_label(&binding), "Ctrl+Shift+Up");
+    }
+
+    #[test]
+    fn hotspot_count_matches_button_count() {
+        for count in [5u8, 8, 11, 13, 16] {
+            let spots = button_spots(count, true);
+            assert_eq!(spots.len(), usize::from(count));
+            assert_eq!(spots.first().unwrap().button, 1);
+            assert_eq!(spots.last().unwrap().button, count);
+        }
+        assert_eq!(button_spots(3, false).len(), 3);
+    }
+}

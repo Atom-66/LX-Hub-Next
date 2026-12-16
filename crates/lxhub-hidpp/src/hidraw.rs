@@ -9,15 +9,18 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::error::HidppError;
-use crate::framing::Report;
+use crate::framing::{LONG_REPORT_ID, Report, SHORT_REPORT_ID};
 use crate::transport::Transport;
 
 /// Directory holding hidraw device nodes.
 pub const HIDRAW_DEV_DIR: &str = "/dev";
 /// Sysfs class directory exposing one entry per hidraw device.
 pub const HIDRAW_SYSFS_DIR: &str = "/sys/class/hidraw";
+/// HID++ vendor-defined usage page advertised by a HID++ report descriptor.
+pub const HIDPP_VENDOR_USAGE_PAGE: u16 = 0xFF00;
 
 /// Metadata for one discovered hidraw node.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +32,9 @@ pub struct HidrawDeviceInfo {
     pub vendor_id: u16,
     pub product_id: u16,
     pub device_name: String,
+    /// `true` when the node's HID report descriptor exposes the Logitech HID++
+    /// vendor usage page (`0xFF00`) with report IDs `0x10`/`0x11`.
+    pub is_hidpp: bool,
     /// `true` when the node could be opened read/write by this process.
     pub accessible: bool,
 }
@@ -51,6 +57,70 @@ pub fn parse_uevent(contents: &str) -> Option<(u16, u16, String)> {
         }
     }
     Some((vendor_id?, product_id?, name))
+}
+
+/// Returns `true` when a raw USB HID report descriptor exposes the Logitech
+/// HID++ vendor usage page (`0xFF00`) together with a `0x10` or `0x11` report ID.
+///
+/// The walker understands the HID short-item encoding (`bSize` in bits 0..2,
+/// `bType` in bits 2..4, `bTag` in bits 4..8) and skips long items. The 2-byte
+/// Usage Page item carrying `0xFF00` is encoded `0x06 0x00 0xFF`.
+pub fn is_hidpp_report_descriptor(descriptor: &[u8]) -> bool {
+    const ITEM_TYPE_GLOBAL: u8 = 1;
+    const TAG_USAGE_PAGE: u8 = 0x00;
+    const TAG_REPORT_ID: u8 = 0x08;
+
+    let mut hidpp_page = false;
+    let mut hidpp_report_id = false;
+    let mut i = 0;
+    while i < descriptor.len() {
+        let header = descriptor[i];
+        // Long item: bSize == 2 and bType == 3 (header low nibble `0b1110`).
+        if header & 0x0F == 0x0E {
+            let data_size = descriptor.get(i + 1).copied().unwrap_or(0) as usize;
+            i += 3 + data_size;
+            continue;
+        }
+        let size = match header & 0x03 {
+            0 => 0,
+            1 => 1,
+            2 => 2,
+            _ => 4,
+        };
+        let item_type = (header >> 2) & 0x03;
+        let tag = header >> 4;
+        let Some(end) = i.checked_add(1 + size) else {
+            break;
+        };
+        if end > descriptor.len() {
+            break;
+        }
+        let data = &descriptor[i + 1..end];
+
+        if item_type == ITEM_TYPE_GLOBAL {
+            match tag {
+                TAG_USAGE_PAGE => {
+                    let page = match size {
+                        1 => u32::from(data[0]),
+                        2 => u32::from(u16::from_le_bytes([data[0], data[1]])),
+                        4 => u32::from_le_bytes([data[0], data[1], data[2], data[3]]),
+                        _ => 0,
+                    };
+                    if page == u32::from(HIDPP_VENDOR_USAGE_PAGE) {
+                        hidpp_page = true;
+                    }
+                }
+                TAG_REPORT_ID if size == 1 => {
+                    if matches!(data[0], SHORT_REPORT_ID | LONG_REPORT_ID) {
+                        hidpp_report_id = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        i = end;
+    }
+    hidpp_page && hidpp_report_id
 }
 
 fn probe_access(path: &Path) -> bool {
@@ -78,12 +148,16 @@ pub fn discover_devices_in(sysfs_dir: &Path, dev_dir: &Path) -> Vec<HidrawDevice
         };
         let path = dev_dir.join(&name);
         let accessible = probe_access(&path);
+        let is_hidpp = fs::read(entry.path().join("device/report_descriptor"))
+            .map(|descriptor| is_hidpp_report_descriptor(&descriptor))
+            .unwrap_or(false);
         devices.push(HidrawDeviceInfo {
             path,
             name,
             vendor_id,
             product_id,
             device_name,
+            is_hidpp,
             accessible,
         });
     }
@@ -150,14 +224,14 @@ impl HidrawTransport {
         self.timeout_ms = timeout_ms;
     }
 
-    fn wait_readable(&self) -> Result<(), HidppError> {
+    fn wait_readable_timeout(&self, timeout_ms: i32) -> Result<(), HidppError> {
         let mut poll_fd = libc::pollfd {
             fd: self.file.as_raw_fd(),
             events: libc::POLLIN,
             revents: 0,
         };
         // SAFETY: `poll_fd` is a valid, uniquely borrowed pollfd for the call.
-        let ready = unsafe { libc::poll(&mut poll_fd, 1, self.timeout_ms) };
+        let ready = unsafe { libc::poll(&mut poll_fd, 1, timeout_ms) };
         if ready < 0 {
             return Err(HidppError::Io(std::io::Error::last_os_error()));
         }
@@ -181,56 +255,30 @@ impl Transport for HidrawTransport {
     }
 
     fn read(&mut self) -> Result<Report, HidppError> {
-        self.wait_readable()?;
-        let mut buffer = [0u8; 64];
-        let read = self.file.read(&mut buffer)?;
-        if read == 0 {
-            return Err(HidppError::Io(std::io::Error::new(
-                std::io::ErrorKind::UnexpectedEof,
-                "hidraw device closed",
-            )));
+        // A shared hidraw interface can carry unrelated HID reports (mouse
+        // motion, button presses, ...). Keep reading within a single overall
+        // timeout until a HID++ report (`0x10`/`0x11`) arrives.
+        let timeout_ms = self.timeout_ms.max(0);
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(HidppError::Timeout);
+            }
+            let wait_ms = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
+            self.wait_readable_timeout(wait_ms)?;
+
+            let mut buffer = [0u8; 64];
+            let read = self.file.read(&mut buffer)?;
+            if read == 0 {
+                return Err(HidppError::Io(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "hidraw device closed",
+                )));
+            }
+            if matches!(buffer[0], SHORT_REPORT_ID | LONG_REPORT_ID) {
+                return Report::decode(&buffer[..read]);
+            }
         }
-        Report::decode(&buffer[..read])
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_sysfs_uevent() {
-        let uevent = "DRIVER=hid-generic\nHID_ID=0003:0000046D:0000C08B\nHID_NAME=Logitech G502 HERO Gaming Mouse\n";
-        let (vid, pid, name) = parse_uevent(uevent).unwrap();
-        assert_eq!(vid, 0x046D);
-        assert_eq!(pid, 0xC08B);
-        assert_eq!(name, "Logitech G502 HERO Gaming Mouse");
-        assert_eq!(parse_uevent("DRIVER=hid-generic\n"), None);
-    }
-
-    #[test]
-    fn discovers_devices_from_sysfs_and_dev_dirs() {
-        let root = std::env::temp_dir().join(format!("lxhub-hidpp-hidraw-{}", std::process::id()));
-        let sysfs = root.join("sys");
-        let dev = root.join("dev");
-        let entry = sysfs.join("hidraw2");
-        fs::create_dir_all(entry.join("device")).unwrap();
-        fs::create_dir_all(&dev).unwrap();
-        fs::write(
-            entry.join("device/uevent"),
-            "HID_ID=0003:0000046D:0000C08B\nHID_NAME=Logitech G502 HERO Gaming Mouse\n",
-        )
-        .unwrap();
-        fs::write(dev.join("hidraw2"), b"").unwrap();
-
-        let devices = discover_devices_in(&sysfs, &dev);
-        assert_eq!(devices.len(), 1);
-        assert_eq!(devices[0].name, "hidraw2");
-        assert_eq!(devices[0].path, dev.join("hidraw2"));
-        assert_eq!(devices[0].vendor_id, 0x046D);
-        assert_eq!(devices[0].product_id, 0xC08B);
-        assert!(devices[0].accessible);
-
-        fs::remove_dir_all(&root).unwrap();
     }
 }

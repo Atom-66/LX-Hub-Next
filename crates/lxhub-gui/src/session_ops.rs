@@ -1,0 +1,146 @@
+//! Mutating operations on a live [`Session`], kept in their own file to keep
+//! each module focused. All methods block and run on the worker thread only.
+
+use lxhub_core::{ButtonAction, ButtonAssignment, LightingEffect, PollingRate, Profile, RgbColor};
+use lxhub_hidpp::features::onboard::{CurrentProfile, OnboardProfiles};
+
+use crate::actions::token_to_action;
+use crate::session::{Session, profile_name};
+
+impl Session {
+    pub fn set_dpi(&mut self, dpi: u16) -> Result<(), String> {
+        if !self.snapshot.capabilities.dpi_in_range(dpi) {
+            return Err(format!("{dpi} DPI is outside the supported range"));
+        }
+        self.device.set_dpi(0, dpi).map_err(|err| err.to_string())?;
+        self.snapshot.current_dpi = dpi;
+        Ok(())
+    }
+
+    pub fn set_active_stage(&mut self, index: u8) -> Result<(), String> {
+        OnboardProfiles::set_current_dpi_index(self.device.client_mut(), index)
+            .map_err(|err| err.to_string())?;
+        let level = if let Some(profile) = &mut self.active_profile {
+            profile.active_dpi = index;
+            profile.dpi_levels.get(usize::from(index)).copied()
+        } else {
+            None
+        };
+        self.snapshot.active_stage = index;
+        if let Some(level) = level {
+            self.snapshot.current_dpi = level.x;
+            let _ = self.device.set_dpi(0, level.x);
+        }
+        Ok(())
+    }
+
+    pub fn edit_stage_dpi(&mut self, stage: u8, dpi: u16) -> Result<(), String> {
+        if !self.snapshot.capabilities.dpi_in_range(dpi) {
+            return Err(format!("{dpi} DPI is outside the supported range"));
+        }
+        let profile = self.active_profile.as_mut().ok_or("no active profile is loaded")?;
+        let level = profile.dpi_levels.get_mut(usize::from(stage)).ok_or("invalid DPI stage")?;
+        level.x = dpi;
+        level.y = dpi;
+        let to_write = profile.clone();
+        let sector = self.active_sector.ok_or("active profile has no onboard sector")?;
+        self.device
+            .write_profile(self.profile_format, sector, self.sector_size, &to_write)
+            .map_err(|err| err.to_string())?;
+        self.snapshot.dpi_stages = to_write.dpi_levels.clone();
+        Ok(())
+    }
+
+    pub fn set_rate(&mut self, rate: PollingRate) -> Result<(), String> {
+        if !self.snapshot.capabilities.supports_rate(rate) {
+            return Err(format!("{} Hz is not supported by this device", rate.as_hz()));
+        }
+        self.device.set_report_rate(rate).map_err(|err| err.to_string())?;
+        self.snapshot.current_rate = rate;
+        Ok(())
+    }
+
+    pub fn assign_action(&mut self, button: u8, token: &str) -> Result<(), String> {
+        let action = token_to_action(token).ok_or_else(|| format!("unknown action '{token}'"))?;
+        if button == 0 || button > self.snapshot.capabilities.button_count {
+            return Err(format!("button {button} is out of range"));
+        }
+        let profile = self.active_profile.as_mut().ok_or("no active profile is loaded")?;
+        profile.buttons.retain(|assignment| assignment.button != button);
+        if action != ButtonAction::Disabled {
+            profile.buttons.push(ButtonAssignment::new(button, action));
+        }
+        profile.buttons.sort_by_key(|assignment| assignment.button);
+        let to_write = profile.clone();
+        let sector = self.active_sector.ok_or("active profile has no onboard sector")?;
+        self.device
+            .write_profile(self.profile_format, sector, self.sector_size, &to_write)
+            .map_err(|err| err.to_string())?;
+        self.snapshot.buttons = to_write.buttons.clone();
+        Ok(())
+    }
+
+    pub fn read_all_profiles(&mut self) -> Result<Vec<Profile>, String> {
+        let sector_ids = self.sectors.clone();
+        let mut profiles = Vec::with_capacity(sector_ids.len());
+        for (slot, sector) in sector_ids.into_iter().enumerate() {
+            if let Ok(mut profile) =
+                self.device.read_profile(self.profile_format, sector, self.sector_size)
+            {
+                profile.index = slot as u8;
+                profiles.push(profile);
+            }
+        }
+        if profiles.is_empty() {
+            return Err("no readable onboard profile found".into());
+        }
+        self.profiles = profiles.clone();
+        Ok(profiles)
+    }
+
+    pub fn activate_profile(&mut self, slot: u8) -> Result<(), String> {
+        let sector = self.sectors.get(usize::from(slot)).copied().ok_or("unknown profile slot")?;
+        OnboardProfiles::set_current_profile(
+            self.device.client_mut(),
+            CurrentProfile { bank: 0, number: slot + 1 },
+        )
+        .map_err(|err| err.to_string())?;
+        let mut profile = self
+            .device
+            .read_profile(self.profile_format, sector, self.sector_size)
+            .map_err(|err| err.to_string())?;
+        profile.index = slot;
+        self.active_sector = Some(sector);
+        self.active_profile = Some(profile.clone());
+        self.snapshot.active_profile_slot = slot;
+        self.snapshot.active_stage = profile.active_dpi;
+        self.snapshot.dpi_stages = profile.dpi_levels.clone();
+        self.snapshot.buttons = profile.buttons.clone();
+        self.snapshot.active_profile_name = profile_name(&profile, slot);
+        if let Some(level) = profile.dpi_levels.get(usize::from(profile.active_dpi)) {
+            self.snapshot.current_dpi = level.x;
+        }
+        Ok(())
+    }
+
+    pub fn apply_lighting(
+        &mut self,
+        zone: u8,
+        kind: u8,
+        rgb: (u8, u8, u8),
+        period_ms: u16,
+    ) -> Result<(), String> {
+        let color = RgbColor::new(rgb.0, rgb.1, rgb.2);
+        let period = period_ms.max(100);
+        let effect = match kind {
+            0 => LightingEffect::Off,
+            1 => LightingEffect::Static(color),
+            2 => LightingEffect::Breathing { color, period_ms: period },
+            3 => LightingEffect::Cycle { period_ms: period },
+            4 => LightingEffect::Wave { period_ms: period },
+            other => return Err(format!("unknown lighting effect {other}")),
+        };
+        self.device.set_zone_effect(zone, &effect, true).map_err(|err| err.to_string())?;
+        Ok(())
+    }
+}

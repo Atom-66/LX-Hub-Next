@@ -1,0 +1,100 @@
+// Settings: connection details, device discovery, and battery status.
+
+import { UiState, Theme } from "../state.slint";
+import { Card, PageTitle, InfoRow, AccentButton } from "../components.slint";
+
+export component SettingsPage inherits VerticalLayout {
+    spacing: 16px;
+
+    PageTitle {
+        title: "Settings";
+        subtitle: "Connection information, device discovery, and battery status.";
+    }
+
+    Card {
+        title: "Active Device";
+        subtitle: UiState.connected ? "Live details from the opened HID++ node." : "No device connected.";
+
+        VerticalLayout {
+            spacing: 6px;
+            InfoRow { label: "Name"; value: UiState.device-name; }
+            InfoRow { label: "Model descriptor"; value: UiState.model-name; }
+            InfoRow { label: "hidraw path"; value: UiState.device-path; }
+            InfoRow { label: "Connection"; value: UiState.connection-label; }
+            InfoRow { label: "Firmware"; value: UiState.firmware; }
+            InfoRow { label: "Button count"; value: UiState.button-count + ""; }
+            InfoRow { label: "Active profile"; value: UiState.active-profile-name; }
+            if UiState.has-battery : InfoRow { label: "Battery"; value: UiState.battery-text; }
+        }
+    }
+
+    Card {
+        title: "Discovered Devices";
+        subtitle: "Logitech HID++ hidraw nodes found on this system.";
+
+        VerticalLayout {
+            spacing: 8px;
+
+            for device in UiState.devices : Rectangle {
+                height: 56px;
+                border-radius: 10px;
+                background: device.path == UiState.device-path ? Theme.selected : transparent;
+                border-width: 1px;
+                border-color: device.path == UiState.device-path ? Theme.accent : Theme.border;
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 10px;
+                    spacing: 12px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        Text {
+                            text: device.label;
+                            color: Theme.text;
+                            font-size: 13px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: device.accessible
+                                ? (device.supported ? "Accessible · known model" : "Accessible · unknown model")
+                                : "Permission denied";
+                            color: device.accessible
+                                ? (device.supported ? Theme.success : Theme.warning)
+                                : Theme.danger;
+                            font-size: 11px;
+                        }
+                    }
+                    AccentButton {
+                        primary: device.path != UiState.device-path;
+                        text: device.path == UiState.device-path ? "Connected" : "Connect";
+                        width: 100px;
+                        height: 30px;
+                        enabled: device.accessible && device.path != UiState.device-path;
+                        clicked => { UiState.select-device(device.path); }
+                    }
+                }
+            }
+
+            if UiState.devices.length == 0 : Text {
+                text: "No Logitech HID++ devices found.";
+                color: Theme.text-faint;
+                font-size: 12px;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                AccentButton {
+                    primary: false;
+                    text: "Rescan Devices";
+                    width: 150px;
+                    height: 32px;
+                    clicked => { UiState.refresh-devices(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+    }
+}

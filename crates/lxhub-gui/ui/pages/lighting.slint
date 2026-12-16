@@ -1,0 +1,117 @@
+// Lighting: RGB zone + effect controls, gated on real hardware capability.
+
+import { UiState, Theme } from "../state.slint";
+import { Card, PageTitle, AccentButton, Chip } from "../components.slint";
+
+export component LightingPage inherits VerticalLayout {
+    spacing: 16px;
+
+    PageTitle {
+        title: "Lighting";
+        subtitle: "Control the device's RGB LED zones.";
+    }
+
+    if !UiState.has-rgb : Card {
+        title: "No RGB Hardware";
+        Text {
+            text: "This device does not advertise any RGB lighting zones, so lighting controls are hidden.";
+            color: Theme.text-muted;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+    }
+
+    if UiState.has-rgb : HorizontalLayout {
+        spacing: 16px;
+
+        Card {
+            horizontal-stretch: 3;
+            title: "Effect";
+            subtitle: "Zones reported by the device: " + UiState.led-zones;
+
+            VerticalLayout {
+                spacing: 10px;
+
+                Text { text: "Zone"; color: Theme.text-muted; font-size: 12px; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    for zone in UiState.zones : Chip {
+                        text: zone.label;
+                        selected: UiState.led-zone == zone.index;
+                        clicked => { UiState.led-zone = zone.index; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+
+                Text { text: "Effect mode"; color: Theme.text-muted; font-size: 12px; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Chip { text: "Off"; selected: UiState.effect-kind == 0; clicked => { UiState.effect-kind = 0; } }
+                    Chip { text: "Static"; selected: UiState.effect-kind == 1; clicked => { UiState.effect-kind = 1; } }
+                    Chip { text: "Breathing"; selected: UiState.effect-kind == 2; clicked => { UiState.effect-kind = 2; } }
+                    Chip { text: "Cycle"; selected: UiState.effect-kind == 3; clicked => { UiState.effect-kind = 3; } }
+                    Chip { text: "Wave"; selected: UiState.effect-kind == 4; clicked => { UiState.effect-kind = 4; } }
+                }
+
+                Text { text: "Preview"; color: Theme.text-muted; font-size: 12px; }
+                Rectangle {
+                    height: 48px;
+                    border-radius: 10px;
+                    background: UiState.effect-kind == 0
+                        ? Theme.void
+                        : rgb(UiState.color-r, UiState.color-g, UiState.color-b);
+                    border-width: 1px;
+                    border-color: Theme.border;
+                }
+
+                AccentButton {
+                    text: "Apply to Device";
+                    height: 36px;
+                    enabled: UiState.connected;
+                    clicked => {
+                        UiState.apply-lighting(
+                            UiState.led-zone,
+                            UiState.effect-kind,
+                            UiState.color-r,
+                            UiState.color-g,
+                            UiState.color-b,
+                            UiState.breathing-period
+                        );
+                    }
+                }
+            }
+        }
+
+        Card {
+            horizontal-stretch: 2;
+            title: "Color Presets";
+            subtitle: "Pick a base color, then apply.";
+
+            VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Chip { text: "Cyan"; clicked => { UiState.color-r = 34; UiState.color-g = 211; UiState.color-b = 238; } }
+                    Chip { text: "Blue"; clicked => { UiState.color-r = 37; UiState.color-g = 99; UiState.color-b = 235; } }
+                    Chip { text: "Purple"; clicked => { UiState.color-r = 139; UiState.color-g = 92; UiState.color-b = 246; } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Chip { text: "Green"; clicked => { UiState.color-r = 34; UiState.color-g = 197; UiState.color-b = 94; } }
+                    Chip { text: "Amber"; clicked => { UiState.color-r = 251; UiState.color-g = 191; UiState.color-b = 36; } }
+                    Chip { text: "Red"; clicked => { UiState.color-r = 239; UiState.color-g = 68; UiState.color-b = 68; } }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Chip { text: "White"; clicked => { UiState.color-r = 241; UiState.color-g = 245; UiState.color-b = 249; } }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                Text {
+                    text: "Current RGB: " + UiState.color-r + ", " + UiState.color-g + ", " + UiState.color-b;
+                    color: Theme.text-faint;
+                    font-size: 12px;
+                }
+            }
+        }
+    }
+}

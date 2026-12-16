@@ -1,0 +1,49 @@
+// About: branding, licensing, and architecture notes.
+
+import { UiState, Theme } from "../state.slint";
+import { Card, PageTitle, InfoRow } from "../components.slint";
+
+export component AboutPage inherits VerticalLayout {
+    spacing: 16px;
+
+    PageTitle {
+        title: "About";
+        subtitle: "LX-Hub Next — a clean-room Logitech HID++ control centre.";
+    }
+
+    Card {
+        title: "Application";
+        VerticalLayout {
+            spacing: 6px;
+            InfoRow { label: "Name"; value: "LX-Hub Next"; }
+            InfoRow { label: "Version"; value: UiState.app-version; }
+            InfoRow { label: "App ID"; value: UiState.app-id; }
+            InfoRow { label: "Maintainer"; value: UiState.maintainer; }
+            InfoRow { label: "Website"; value: UiState.site-url; }
+            InfoRow { label: "Repository"; value: UiState.repo-url; }
+            InfoRow { label: "License"; value: "GPL-3.0-or-later"; }
+        }
+    }
+
+    Card {
+        title: "Clean-room notice";
+        Text {
+            text: "All Rust and Slint source in this workspace is written from scratch. Interoperability with Logitech hardware relies only on public HID++ 2.0 and 4.2 protocol specifications, hardware probe notes, USB VID/PID tables, and documented onboard-memory byte layouts. No vendor source code is copied.";
+            color: Theme.text-muted;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+    }
+
+    Card {
+        title: "Architecture";
+        VerticalLayout {
+            spacing: 6px;
+            InfoRow { label: "UI toolkit"; value: "Slint 1.18"; }
+            InfoRow { label: "Language"; value: "Rust (2024 edition)"; }
+            InfoRow { label: "HID++ I/O"; value: "Dedicated worker thread (no UI blocking)"; }
+            InfoRow { label: "Device models"; value: "devices/*.toml descriptors"; }
+            InfoRow { label: "Palette"; value: "#0b0d12 void · #11151e surface · #22d3ee accent"; }
+        }
+    }
+}

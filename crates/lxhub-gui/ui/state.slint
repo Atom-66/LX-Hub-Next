@@ -1,0 +1,161 @@
+// Shared UI state, data models and the dark theme palette.
+
+export struct DpiStageRow {
+    index: int,
+    dpi: int,
+    active: bool,
+}
+
+export struct RateRow {
+    hz: int,
+    selected: bool,
+}
+
+export struct ProfileRow {
+    index: int,
+    name: string,
+    summary: string,
+    dpi: int,
+    rate: string,
+    active: bool,
+}
+
+export struct ButtonRow {
+    button: int,
+    label: string,
+    action: string,
+}
+
+export struct ButtonSpot {
+    button: int,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    label: string,
+}
+
+export struct DeviceRow {
+    label: string,
+    short: string,
+    path: string,
+    accessible: bool,
+    supported: bool,
+}
+
+export struct ActionOption {
+    token: string,
+    label: string,
+}
+
+export struct ZoneRow {
+    index: int,
+    label: string,
+}
+
+export global Theme {
+    in-out property <color> void: #0b0d12;
+    in-out property <color> rail: #0e1118;
+    in-out property <color> surface: #11151e;
+    in-out property <color> surface-raised: #141a24;
+    in-out property <color> selected: #132430;
+    in-out property <color> border: #1e2533;
+    in-out property <color> border-strong: #2a3446;
+    in-out property <color> accent: #22d3ee;
+    in-out property <color> accent-soft: #67e8f9;
+    in-out property <color> accent-deep: #0891b2;
+    in-out property <color> on-accent: #04121a;
+    in-out property <color> text: #f1f5f9;
+    in-out property <color> text-muted: #94a3b8;
+    in-out property <color> text-faint: #64748b;
+    in-out property <color> success: #34d399;
+    in-out property <color> danger: #f87171;
+    in-out property <color> warning: #fbbf24;
+}
+
+export global UiState {
+    // Branding / About
+    in-out property <string> app-version: "";
+    in-out property <string> maintainer: "";
+    in-out property <string> site-url: "";
+    in-out property <string> repo-url: "";
+    in-out property <string> app-id: "";
+
+    // Connection + capability-gated flags
+    in-out property <bool> connected: false;
+    in-out property <bool> busy: false;
+    in-out property <string> device-name: "No mouse connected";
+    in-out property <string> device-path: "";
+    in-out property <string> model-name: "";
+    in-out property <string> connection-label: "";
+    in-out property <string> firmware: "";
+    in-out property <bool> has-battery: false;
+    in-out property <string> battery-text: "";
+    in-out property <bool> has-rgb: false;
+    in-out property <bool> has-gshift: false;
+    in-out property <int> button-count: 5;
+    in-out property <int> current-dpi: 800;
+    in-out property <int> dpi-min: 100;
+    in-out property <int> dpi-max: 25600;
+    in-out property <int> dpi-step: 50;
+    in-out property <int> current-rate: 1000;
+    in-out property <string> active-profile-name: "";
+    in-out property <int> active-profile-slot: 0;
+
+    // Navigation
+    in-out property <int> active-tab: 0;
+
+    // Device switcher
+    in-out property <[DeviceRow]> devices: [];
+
+    // Sensitivity
+    in-out property <[DpiStageRow]> dpi-stages: [];
+    in-out property <[RateRow]> rates: [];
+    in-out property <int> active-stage: 0;
+
+    // Assignments
+    in-out property <int> layer: 0;
+    in-out property <int> selected-button: 1;
+    in-out property <[ButtonRow]> buttons: [];
+    in-out property <[ButtonSpot]> spots: [];
+    in-out property <[ActionOption]> actions: [];
+    in-out property <string> gshift-note: "";
+
+    // Profiles
+    in-out property <[ProfileRow]> profiles: [];
+    in-out property <string> backup-path: "lxhub-profiles.json";
+
+    // Lighting
+    in-out property <int> led-zone: 0;
+    in-out property <int> led-zones: 0;
+    in-out property <int> effect-kind: 0;
+    in-out property <int> color-r: 34;
+    in-out property <int> color-g: 211;
+    in-out property <int> color-b: 238;
+    in-out property <int> breathing-period: 4000;
+    in-out property <[ZoneRow]> zones: [];
+
+    // Diagnostics
+    in-out property <string> diagnostics-text: "";
+    in-out property <int> diagnostics-lines: 0;
+
+    // Toast
+    in-out property <string> toast-message: "";
+    in-out property <bool> toast-error: false;
+    in-out property <bool> toast-visible: false;
+
+    // UI -> Rust commands
+    callback refresh-devices();
+    callback select-device(string);
+    callback set-dpi(int);
+    callback set-active-stage(int);
+    callback edit-stage-dpi(int, int);
+    callback set-rate(int);
+    callback assign-action(int, string);
+    callback activate-profile(int);
+    callback refresh-profiles();
+    callback backup-profiles(string);
+    callback restore-profiles(string);
+    callback apply-lighting(int, int, int, int, int, int);
+    callback refresh-diagnostics();
+}
