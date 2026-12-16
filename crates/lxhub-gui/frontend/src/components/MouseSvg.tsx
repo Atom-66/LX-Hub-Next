@@ -20,7 +20,7 @@ const MOUSE_W = 100;
 const VECTOR_ASPECT = 300 / 420;
 const LEFT_GUTTER = 24;
 const RIGHT_GUTTER = 6;
-const BADGE_R = 4.3;
+const BADGE_R = 2.7;
 
 function isSideThumb(spot: SpotView): boolean {
   if (spot.badge) return spot.badge[0] < 0;
@@ -132,13 +132,19 @@ export function MouseSvg({
 
         {usePhoto ? (
           <>
+            {/*
+             * The photo fills exactly the MOUSE_W × mouseH box (mouseH is derived
+             * from the image's natural aspect ratio). Every hotspot coordinate is a
+             * percentage of that same box, so `preserveAspectRatio="none"` keeps the
+             * photo 1:1 with the overlay with no letterboxing or offset.
+             */}
             <image
               href={photoSrc}
               x={0}
               y={0}
               width={MOUSE_W}
               height={mouseH}
-              preserveAspectRatio="xMidYMid meet"
+              preserveAspectRatio="none"
               filter={`url(#${shadowId})`}
             />
 
@@ -157,6 +163,12 @@ export function MouseSvg({
                   const active = spot.button === selected;
                   const isHov = spot.button === hovered;
                   const lit = active || isHov;
+                  const calloutDx = ax - bx;
+                  const calloutDy = ay - by;
+                  const calloutLength = Math.hypot(calloutDx, calloutDy);
+                  const hasCallout = side || calloutLength > BADGE_R * 1.15;
+                  const calloutUnitX = calloutLength > 0 ? calloutDx / calloutLength : 0;
+                  const calloutUnitY = calloutLength > 0 ? calloutDy / calloutLength : 0;
                   const polygonPoints = spot.polygon
                     .map(([px, py]) => `${(px / 100) * MOUSE_W},${(py / 100) * mouseH}`)
                     .join(" ");
@@ -183,13 +195,13 @@ export function MouseSvg({
                         />
                       ) : null}
 
-                      {side ? (
+                      {hasCallout ? (
                         <>
                           <line
-                            x1={bx + BADGE_R}
-                            y1={by}
-                            x2={ax}
-                            y2={ay}
+                            x1={bx + calloutUnitX * BADGE_R}
+                            y1={by + calloutUnitY * BADGE_R}
+                            x2={ax - calloutUnitX * 1.5}
+                            y2={ay - calloutUnitY * 1.5}
                             stroke={lit ? tint : "#64748b"}
                             strokeOpacity={lit ? 0.95 : 0.65}
                             strokeWidth={lit ? 1.1 : 0.7}

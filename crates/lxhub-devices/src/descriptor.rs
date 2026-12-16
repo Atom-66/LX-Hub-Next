@@ -86,6 +86,7 @@ pub struct MouseDescriptor {
     pub wireless_pids: Vec<u16>,
     #[serde(default)]
     pub receiver_pids: Vec<u16>,
+    /// Number of physical, user-assignable buttons; onboard profile slots may be higher.
     pub button_count: u8,
     pub onboard_profiles: u8,
     #[serde(default)]

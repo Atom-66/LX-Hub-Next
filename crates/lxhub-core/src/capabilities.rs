@@ -14,6 +14,7 @@ pub struct DeviceCapabilities {
     pub rgb_zones: u8,
     pub has_battery: bool,
     pub onboard_profiles: u8,
+    /// Number of physical, user-assignable buttons, not profile-storage slots.
     pub button_count: u8,
     pub has_gshift: bool,
     pub max_macros: u16,

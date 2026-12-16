@@ -68,9 +68,15 @@ fn every_model_exposes_visual_photo_and_spots() {
             .unwrap_or_else(|| panic!("{} should define photo_url", device.id));
         assert!(url.starts_with("https://"), "{} photo_url must be https", device.id);
         assert!(!visual.spots.is_empty(), "{} should define spots", device.id);
+        assert_eq!(
+            visual.spots.len(),
+            usize::from(device.button_count),
+            "{} should define one visual spot per physical button",
+            device.id
+        );
 
         let defined: Vec<u8> = visual.spots.iter().map(|s| s.button).collect();
-        for expected in 1..=9u8 {
+        for expected in 1..=device.button_count {
             assert!(
                 defined.contains(&expected),
                 "{} missing spot for button {expected}",

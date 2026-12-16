@@ -62,6 +62,7 @@ pub struct ProfilesDesc {
     pub macro_format: u8,
     pub profile_count: u8,
     pub profile_count_oob: u8,
+    /// Number of button slots stored in an onboard profile; can include non-physical bindings.
     pub button_count: u8,
     pub sector_count: u8,
     pub sector_size: u16,
