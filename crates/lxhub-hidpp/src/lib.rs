@@ -1,17 +1,31 @@
-//! Clean-room HID++ 2.0 / 4.2 framing, feature discovery, and Linux hidraw transport.
+//! Clean-room HID++ 2.0 / 4.2 framing, feature discovery, feature handlers,
+//! onboard profile codecs with CRC-16, and a Linux `/dev/hidraw*` transport.
 
-use thiserror::Error;
+pub mod client;
+pub mod crc16;
+pub mod device;
+pub mod error;
+pub mod features;
+pub mod framing;
+#[cfg(target_os = "linux")]
+pub mod hidraw;
+pub mod led;
+pub mod matcher;
+pub mod profiles;
+pub mod transport;
 
+pub use client::{FeatureTable, HidppClient};
+pub use device::HidppDevice;
+pub use error::{HidppError, Result};
+pub use framing::{DEVICE_INDEX_DIRECT, Report, ReportId, function_byte};
+pub use matcher::{ErrorInfo, Reply, Request, match_reply};
+#[cfg(target_os = "linux")]
+pub use hidraw::{
+    HidrawDeviceInfo, HidrawTransport, discover_devices, discover_devices_in,
+    discover_logitech_devices,
+};
+pub use transport::{MockTransport, Transport};
+
+/// Logitech USB vendor ID.
 pub const LOGITECH_VID: u16 = 0x046D;
 
-#[derive(Debug, Error)]
-pub enum HidppError {
-    #[error("I/O error: {0}")]
-    Io(#[from] std::io::Error),
-    #[error("HID++ protocol error code 0x{0:02x}")]
-    Protocol(u8),
-    #[error("No supported device found")]
-    NotFound,
-    #[error("Permission denied opening {0}")]
-    PermissionDenied(String),
-}
