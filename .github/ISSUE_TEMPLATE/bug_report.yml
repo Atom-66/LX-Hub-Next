@@ -1,0 +1,79 @@
+name: Bug report
+description: Report a problem with LX-Hub or the lxhub CLI.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please attach a privacy-safe diagnostics report
+        (run `lxhub diagnose` and paste the output — it contains no serial numbers).
+  - type: input
+    id: app-version
+    attributes:
+      label: LX-Hub version
+      placeholder: "0.1.0 (or git commit)"
+    validations:
+      required: true
+  - type: dropdown
+    id: model
+    attributes:
+      label: Mouse model
+      options:
+        - Logitech G502 HERO
+        - Logitech G502 LIGHTSPEED
+        - Logitech G502 Proteus Spectrum
+        - Logitech G502 X
+        - Logitech G502 X LIGHTSPEED
+        - Logitech G502 X PLUS
+        - Other / unknown
+    validations:
+      required: true
+  - type: input
+    id: distro
+    attributes:
+      label: Distribution & kernel
+      placeholder: "Arch Linux, kernel 6.x"
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Desktop app (lxhub-gui)
+        - CLI (lxhub)
+        - Daemon (lighting / macros / rules)
+        - Packaging / install script
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics output
+      description: Paste the output of `lxhub diagnose` (privacy-safe).
+      render: text
+    validations:
+      required: false

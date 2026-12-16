@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Legal &amp; Privacy — LX-Hub</title>
+<meta name="description" content="Legal notices, trademarks and privacy statement for LX-Hub." />
+<meta name="color-scheme" content="dark" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2322d3ee'/%3E%3Ctext x='32' y='43' font-family='monospace' font-size='28' font-weight='700' text-anchor='middle' fill='%2307090e'%3ELX%3C/text%3E%3C/svg%3E" />
+<style>
+:root{--void:#07090e;--panel:#0e121b;--card:#141925;--line:#1e2636;--line-strong:#2a3446;--accent:#22d3ee;--accent-soft:#67e8f9;--ink:#f1f5f9;--ink-muted:#94a3b8;--ink-faint:#64748b;--sans:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--void);color:var(--ink);font-family:var(--sans);line-height:1.65;-webkit-font-smoothing:antialiased;background-image:radial-gradient(900px 600px at 78% -10%,rgba(34,211,238,.10),transparent 60%);background-attachment:fixed}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+code{font-family:var(--mono);font-size:.92em;color:var(--accent-soft)}
+.wrap{width:100%;max-width:860px;margin:0 auto;padding:0 24px}
+.nav{border-bottom:1px solid var(--line);background:rgba(7,9,14,.72);backdrop-filter:blur(14px);position:sticky;top:0;z-index:10}
+.nav-inner{display:flex;align-items:center;justify-content:space-between;height:64px;gap:16px}
+.brand{display:flex;align-items:center;gap:10px;color:var(--ink);font-weight:700}
+.brand:hover{text-decoration:none}
+.brand-mark{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:rgba(34,211,238,.12);border:1px solid rgba(34,211,238,.35);color:var(--accent);font-family:var(--mono);font-weight:700;font-size:13px}
+.eyebrow{font-size:12px;letter-spacing:.22em;text-transform:uppercase;color:var(--accent);font-weight:600}
+main.legal{padding:64px 24px 48px}
+h1{font-size:clamp(1.8rem,4vw,2.6rem);letter-spacing:-.02em;margin:10px 0 16px;line-height:1.15}
+h2{font-size:1.15rem;letter-spacing:-.01em;margin:36px 0 10px}
+p,li{color:var(--ink-muted);margin:0 0 12px}
+ul{padding-left:20px}
+.lead{font-size:1.05rem}
+footer{border-top:1px solid var(--line);margin-top:48px;padding:28px 0;color:var(--ink-faint);font-size:13px}
+</style>
+</head>
+<body>
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="/"><span class="brand-mark">LX</span> LX-Hub</a>
+    <nav><a href="/">← Back to home</a></nav>
+  </div>
+</header>
+<main class="wrap legal">
+  <span class="eyebrow">Legal &amp; privacy</span>
+  <h1>Legal Notices &amp; Disclaimers</h1>
+  <p class="lead">LX-Hub is an independent, community-oriented project maintained by <strong>ATOM (Atom-66)</strong> (<a href="https://atomicmc.pl">atomicmc.pl</a>).</p>
+
+  <h2>Trademarks</h2>
+  <p>Logitech, Logitech G, G HUB, LIGHTSPEED, G502, G502 HERO, G502 X, G502 X PLUS and G502 Proteus Spectrum are trademarks or registered trademarks of Logitech International S.A. and its subsidiaries. LX-Hub is not affiliated with, endorsed by, or sponsored by Logitech.</p>
+  <p>Valve, Steam and the Steam logo are trademarks and/or registered trademarks of Valve Corporation. LX-Hub's optional Valve GSI integration is an unofficial interoperability feature and is not affiliated with or endorsed by Valve.</p>
+
+  <h2>Clean-room implementation</h2>
+  <p>Every line of Rust, TypeScript and CSS in this project was written from scratch. LX-Hub does not contain, copy or derive from Logitech's proprietary G HUB software or firmware. For wire-format interoperability we consult public HID++ 2.0 / 4.2 protocol documentation, USB VID/PID tables, button-slot mappings and onboard-memory byte-layout notes.</p>
+
+  <h2>Mouse product photos</h2>
+  <p>Some models in <code>devices/*.toml</code> reference a product photo hosted on Logitech's public CDN (<code>resource.logitechg.com</code>). These photos are loaded at runtime by the desktop app, are not bundled with LX-Hub, remain the property of Logitech, and fall back to a built-in vector illustration when offline. This website loads no remote images.</p>
+
+  <h2>Privacy</h2>
+  <ul>
+    <li>Zero telemetry, zero analytics, zero cookies.</li>
+    <li>All device communication happens locally over <code>/dev/hidraw*</code>.</li>
+    <li>The diagnostics report never includes serial numbers, raw HID report-descriptor bytes, or udev rule contents.</li>
+    <li>The optional Valve GSI HTTP server binds to <code>127.0.0.1</code> only and is disabled unless configured.</li>
+    <li>This static website sets no cookies and loads no third-party trackers or analytics.</li>
+  </ul>
+
+  <h2>License</h2>
+  <p>LX-Hub is free software licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later). See the <a href="https://github.com/Atom-66/LX-Hub-Next/blob/main/LICENSE">LICENSE</a> file for details.</p>
+</main>
+<footer>
+  <div class="wrap">© 2026 ATOM (Atom-66) · atomicmc.pl · GPL-3.0-or-later</div>
+</footer>
+</body>
+</html>

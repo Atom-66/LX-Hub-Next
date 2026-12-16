@@ -1,0 +1,48 @@
+name: Feature request
+description: Suggest an idea or improvement for LX-Hub.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea? Describe the problem you want solved, not just the solution.
+        Missing a mouse model? Use the **Add a mouse model** template instead.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the limitation or workflow you are running into.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe what you would like LX-Hub to do.
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Desktop app (lxhub-gui)
+        - CLI (lxhub)
+        - Daemon (lighting / macros / rules)
+        - Device descriptors (devices/*.toml)
+        - Packaging / docs
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Screenshots, links or references (optional).
+    validations:
+      required: false

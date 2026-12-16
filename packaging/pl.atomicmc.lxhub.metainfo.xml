@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>pl.atomicmc.lxhub</id>
+  <name>LX-Hub</name>
+  <summary>Native control panel for Logitech HID++ mice</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="pl.atomicmc">
+    <name>ATOM (Atom-66)</name>
+  </developer>
+  <description>
+    <p>
+      LX-Hub is a native Rust + Tauri v2 replacement for Logitech G HUB on Linux.
+      It talks to Logitech HID++ 2.0 / 4.2 mice directly over /dev/hidraw* with no
+      proprietary daemon, no cloud account and no telemetry.
+    </p>
+    <p>Features:</p>
+    <ul>
+      <li>Direct HID++ 2.0 / 4.2 transport over /dev/hidraw*</li>
+      <li>DPI stage ruler, polling rate and sensitivity tuning</li>
+      <li>Button assignments with Primary and G-Shift layers</li>
+      <li>Onboard profile backup, restore and editing</li>
+      <li>Live RGB lighting effects and privacy-safe diagnostics</li>
+      <li>Modular devices/*.toml descriptors for adding new mice</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">pl.atomicmc.lxhub.desktop</launchable>
+  <url type="homepage">https://atomicmc.pl</url>
+  <url type="bugtracker">https://github.com/Atom-66/LX-Hub-Next/issues</url>
+  <url type="vcs-browser">https://github.com/Atom-66/LX-Hub-Next</url>
+  <provides>
+    <binary>lxhub</binary>
+    <binary>lxhub-gui</binary>
+  </provides>
+  <categories>
+    <category>Utility</category>
+    <category>Settings</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-16">
+      <description>
+        <p>Initial release: HID++ 2.0/4.2 transport, onboard profiles, G-Shift, CLI and Tauri v2 desktop app.</p>
+      </description>
+    </release>
+  </releases>
+</component>

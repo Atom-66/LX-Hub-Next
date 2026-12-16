@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=LX-Hub
+GenericName=Mouse Configuration
+Comment=Native control panel for Logitech HID++ mice
+Exec=lxhub-gui
+Icon=pl.atomicmc.lxhub
+Terminal=false
+Categories=Utility;Settings;HardwareSettings;
+Keywords=mouse;logitech;hid++;dpi;g502;gaming;
+StartupNotify=true
+StartupWMClass=lxhub-gui

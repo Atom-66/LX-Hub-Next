@@ -1,0 +1,53 @@
+# Maintainer: ATOM (Atom-66) <https://atomicmc.pl>
+# VCS package: builds lxhub + lxhub-gui from source via Cargo + npm.
+pkgname=lxhub-git
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Native Rust + Tauri v2 control panel for Logitech HID++ mice"
+arch=('x86_64' 'aarch64')
+url="https://atomicmc.pl"
+license=('GPL-3.0-or-later')
+depends=('gtk3' 'webkit2gtk-4.1' 'libappindicator-gtk3' 'librsvg')
+makedepends=('git' 'rust' 'cargo' 'nodejs' 'npm' 'base-devel')
+provides=("lxhub=${pkgver}" "lxhub-gui=${pkgver}")
+conflicts=('lxhub' 'lxhub-gui')
+source=("git+https://github.com/Atom-66/LX-Hub-Next.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$srcdir/LX-Hub-Next"
+  git describe --long --tags --githash --abbrev=7 2>/dev/null \
+    | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g' \
+    || printf "0.1.0.r%s.g%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+build() {
+  cd "$srcdir/LX-Hub-Next"
+  export CARGO_HOME="$srcdir/cargo-home"
+  export npm_config_cache="$srcdir/npm-cache"
+  npm --prefix crates/lxhub-gui/frontend ci
+  npm --prefix crates/lxhub-gui/frontend run build
+  cargo build --release --workspace
+}
+
+package() {
+  cd "$srcdir/LX-Hub-Next"
+  install -Dm755 target/release/lxhub "$pkgdir/usr/bin/lxhub"
+  install -Dm755 target/release/lxhub-gui "$pkgdir/usr/bin/lxhub-gui"
+
+  install -Dm644 packaging/pl.atomicmc.lxhub.desktop \
+    "$pkgdir/usr/share/applications/pl.atomicmc.lxhub.desktop"
+  install -Dm644 packaging/pl.atomicmc.lxhub.metainfo.xml \
+    "$pkgdir/usr/share/metainfo/pl.atomicmc.lxhub.metainfo.xml"
+  install -Dm644 udev/70-lx-hub.rules \
+    "$pkgdir/usr/lib/udev/rules.d/70-lx-hub.rules"
+
+  install -Dm644 crates/lxhub-gui/icons/icon.png \
+    "$pkgdir/usr/share/icons/hicolor/512x512/apps/pl.atomicmc.lxhub.png"
+  install -Dm644 crates/lxhub-gui/icons/128x128.png \
+    "$pkgdir/usr/share/icons/hicolor/128x128/apps/pl.atomicmc.lxhub.png"
+  install -Dm644 crates/lxhub-gui/icons/32x32.png \
+    "$pkgdir/usr/share/icons/hicolor/32x32/apps/pl.atomicmc.lxhub.png"
+
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

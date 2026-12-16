@@ -1,0 +1,75 @@
+name: Add a mouse model
+description: Add support for a new Logitech HID++ mouse via a devices/*.toml descriptor.
+labels: [device, enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Adding a mouse needs no core code changes — see `docs/adding-a-mouse.md`.
+        Fill in the details below and we can add a `devices/<model>.toml` descriptor.
+  - type: input
+    id: model-name
+    attributes:
+      label: Mouse model name
+      placeholder: "Logitech G502 X PLUS"
+    validations:
+      required: true
+  - type: input
+    id: usb-pids
+    attributes:
+      label: USB / wireless / receiver product IDs (hex)
+      placeholder: "USB 0xc095, wireless 0x4099, receiver 0xc547"
+    validations:
+      required: true
+  - type: input
+    id: buttons
+    attributes:
+      label: Number of assignable buttons
+      placeholder: "11"
+    validations:
+      required: true
+  - type: input
+    id: dpi
+    attributes:
+      label: DPI range (min / max / step)
+      placeholder: "100 / 25600 / 50"
+    validations:
+      required: true
+  - type: input
+    id: polling
+    attributes:
+      label: Supported polling rates (Hz)
+      placeholder: "125, 250, 500, 1000"
+    validations:
+      required: true
+  - type: input
+    id: profiles
+    attributes:
+      label: Onboard profile slots
+      placeholder: "5"
+    validations:
+      required: true
+  - type: dropdown
+    id: battery
+    attributes:
+      label: Battery powered?
+      options:
+        - "No"
+        - "Yes"
+    validations:
+      required: true
+  - type: input
+    id: rgb
+    attributes:
+      label: RGB zone count
+      placeholder: "0"
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics output
+      description: Paste the output of `lxhub diagnose` (privacy-safe).
+      render: text
+    validations:
+      required: false

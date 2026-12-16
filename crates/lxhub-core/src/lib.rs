@@ -19,4 +19,4 @@ pub const APP_SLUG: &str = "lx-hub";
 pub const APP_ID: &str = "pl.atomicmc.lxhub";
 pub const MAINTAINER: &str = "ATOM (Atom-66)";
 pub const SITE_URL: &str = "https://atomicmc.pl";
-pub const REPO_URL: &str = "https://github.com/Atom-66/LX-Hub";
+pub const REPO_URL: &str = "https://github.com/Atom-66/LX-Hub-Next";
