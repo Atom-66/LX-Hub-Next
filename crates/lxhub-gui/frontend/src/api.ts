@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-import type { BootstrapView, UiEvent } from "./types";
+import type { AutostartView, BootstrapView, KeyModifiers, UiEvent } from "./types";
 
 /**
  * Typed wrappers around the Rust `#[tauri::command]` handlers.
@@ -21,8 +21,16 @@ export const api = {
     invoke<void>("edit_stage_dpi", { stage, dpi }),
   setRate: (hz: number) => invoke<void>("set_rate", { hz }),
 
-  assignAction: (button: number, token: string) =>
-    invoke<void>("assign_action", { button, token }),
+  assignAction: (button: number, layer: number, token: string) =>
+    invoke<void>("assign_action", { button, layer, token }),
+
+  /** Binds a keyboard shortcut. `key` is a serde `Key` name (e.g. `"arrow_up"`). */
+  assignKeybind: (
+    button: number,
+    layer: number,
+    key: string,
+    modifiers: KeyModifiers,
+  ) => invoke<void>("assign_keybind", { button, layer, key, modifiers }),
 
   activateProfile: (slot: number) => invoke<void>("activate_profile", { slot }),
   refreshProfiles: () => invoke<void>("refresh_profiles"),
@@ -39,6 +47,10 @@ export const api = {
   ) => invoke<void>("apply_lighting", { zone, kind, r, g, b, periodMs }),
 
   refreshDiagnostics: () => invoke<void>("refresh_diagnostics"),
+
+  getAutostart: () => invoke<AutostartView>("get_autostart"),
+  setAutostart: (enabled: boolean) =>
+    invoke<AutostartView>("set_autostart", { enabled }),
 
   onEvent: (handler: (event: UiEvent) => void): Promise<UnlistenFn> =>
     listen<UiEvent>("lxhub://event", (event) => handler(event.payload)),

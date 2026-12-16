@@ -10,32 +10,57 @@ use lxhub_core::{ButtonAction, Key, KeyboardBinding, MediaKey, MouseAction};
 pub struct ActionOption {
     pub token: &'static str,
     pub label: &'static str,
+    /// Group heading the picker files this option under.
+    pub category: &'static str,
 }
 
+/// Picker category for pointer and scroll actions.
+pub const CATEGORY_MOUSE: &str = "Mouse";
+/// Picker category for DPI stages and onboard profile switching.
+pub const CATEGORY_DPI_PROFILES: &str = "DPI & Profiles";
+/// Picker category for media / consumer-control keys.
+pub const CATEGORY_MEDIA: &str = "Media";
+/// Picker category for special functions and the empty binding.
+pub const CATEGORY_SPECIAL: &str = "Special / Disabled";
+
 const ASSIGNABLE: &[ActionOption] = &[
-    ActionOption { token: "disabled", label: "Disabled" },
-    ActionOption { token: "mouse.left", label: "Left Click" },
-    ActionOption { token: "mouse.right", label: "Right Click" },
-    ActionOption { token: "mouse.middle", label: "Middle Click" },
-    ActionOption { token: "mouse.back", label: "Back" },
-    ActionOption { token: "mouse.forward", label: "Forward" },
-    ActionOption { token: "mouse.dpi_up", label: "DPI Up" },
-    ActionOption { token: "mouse.dpi_down", label: "DPI Down" },
-    ActionOption { token: "mouse.dpi_cycle", label: "DPI Cycle" },
-    ActionOption { token: "mouse.dpi_shift", label: "DPI Shift" },
-    ActionOption { token: "mouse.scroll_up", label: "Scroll Up" },
-    ActionOption { token: "mouse.scroll_down", label: "Scroll Down" },
-    ActionOption { token: "mouse.scroll_left", label: "Scroll Left" },
-    ActionOption { token: "mouse.scroll_right", label: "Scroll Right" },
-    ActionOption { token: "mouse.scroll_mode_toggle", label: "Scroll Mode Toggle" },
-    ActionOption { token: "media.play_pause", label: "Play / Pause" },
-    ActionOption { token: "media.stop", label: "Stop" },
-    ActionOption { token: "media.next", label: "Next Track" },
-    ActionOption { token: "media.previous", label: "Previous Track" },
-    ActionOption { token: "media.volume_up", label: "Volume Up" },
-    ActionOption { token: "media.volume_down", label: "Volume Down" },
-    ActionOption { token: "media.mute", label: "Mute" },
-    ActionOption { token: "gshift", label: "G-Shift" },
+    ActionOption { token: "mouse.left", label: "Left Click", category: CATEGORY_MOUSE },
+    ActionOption { token: "mouse.right", label: "Right Click", category: CATEGORY_MOUSE },
+    ActionOption { token: "mouse.middle", label: "Middle Click", category: CATEGORY_MOUSE },
+    ActionOption { token: "mouse.back", label: "Back", category: CATEGORY_MOUSE },
+    ActionOption { token: "mouse.forward", label: "Forward", category: CATEGORY_MOUSE },
+    ActionOption { token: "mouse.scroll_up", label: "Scroll Up", category: CATEGORY_MOUSE },
+    ActionOption { token: "mouse.scroll_down", label: "Scroll Down", category: CATEGORY_MOUSE },
+    ActionOption { token: "mouse.scroll_left", label: "Scroll Left", category: CATEGORY_MOUSE },
+    ActionOption { token: "mouse.scroll_right", label: "Scroll Right", category: CATEGORY_MOUSE },
+    ActionOption {
+        token: "mouse.scroll_mode_toggle",
+        label: "Scroll Mode Toggle",
+        category: CATEGORY_MOUSE,
+    },
+    ActionOption { token: "mouse.dpi_up", label: "DPI Up", category: CATEGORY_DPI_PROFILES },
+    ActionOption { token: "mouse.dpi_down", label: "DPI Down", category: CATEGORY_DPI_PROFILES },
+    ActionOption { token: "mouse.dpi_cycle", label: "DPI Cycle", category: CATEGORY_DPI_PROFILES },
+    ActionOption { token: "mouse.dpi_shift", label: "DPI Shift", category: CATEGORY_DPI_PROFILES },
+    ActionOption {
+        token: "mouse.profile_cycle_up",
+        label: "Next Profile",
+        category: CATEGORY_DPI_PROFILES,
+    },
+    ActionOption {
+        token: "mouse.profile_cycle_down",
+        label: "Previous Profile",
+        category: CATEGORY_DPI_PROFILES,
+    },
+    ActionOption { token: "media.play_pause", label: "Play / Pause", category: CATEGORY_MEDIA },
+    ActionOption { token: "media.stop", label: "Stop", category: CATEGORY_MEDIA },
+    ActionOption { token: "media.next", label: "Next Track", category: CATEGORY_MEDIA },
+    ActionOption { token: "media.previous", label: "Previous Track", category: CATEGORY_MEDIA },
+    ActionOption { token: "media.volume_up", label: "Volume Up", category: CATEGORY_MEDIA },
+    ActionOption { token: "media.volume_down", label: "Volume Down", category: CATEGORY_MEDIA },
+    ActionOption { token: "media.mute", label: "Mute", category: CATEGORY_MEDIA },
+    ActionOption { token: "gshift", label: "G-Shift", category: CATEGORY_SPECIAL },
+    ActionOption { token: "disabled", label: "Disabled", category: CATEGORY_SPECIAL },
 ];
 
 /// Every action the assignments picker can bind, in display order.
@@ -69,6 +94,8 @@ fn mouse_action(name: &str) -> Option<MouseAction> {
         "dpi_down" => MouseAction::DpiDown,
         "dpi_cycle" => MouseAction::DpiCycle,
         "dpi_shift" => MouseAction::DpiShift,
+        "profile_cycle_up" => MouseAction::ProfileCycleUp,
+        "profile_cycle_down" => MouseAction::ProfileCycleDown,
         "scroll_up" => MouseAction::ScrollUp,
         "scroll_down" => MouseAction::ScrollDown,
         "scroll_left" => MouseAction::ScrollLeft,
@@ -114,6 +141,8 @@ fn mouse_label(action: MouseAction) -> &'static str {
         MouseAction::DpiDown => "DPI Down",
         MouseAction::DpiCycle => "DPI Cycle",
         MouseAction::DpiShift => "DPI Shift",
+        MouseAction::ProfileCycleUp => "Next Profile",
+        MouseAction::ProfileCycleDown => "Previous Profile",
         MouseAction::ScrollUp => "Scroll Up",
         MouseAction::ScrollDown => "Scroll Down",
         MouseAction::ScrollLeft => "Scroll Left",
@@ -237,6 +266,42 @@ mod tests {
         assert_eq!(token_to_action("disabled"), Some(ButtonAction::Disabled));
         assert_eq!(token_to_action("nope.unknown"), None);
         assert_eq!(token_to_action("garbage"), None);
+    }
+
+    #[test]
+    fn every_option_has_a_category() {
+        for option in assignable_actions() {
+            assert!(!option.category.is_empty(), "missing category for {}", option.token);
+        }
+        assert!(assignable_actions()
+            .iter()
+            .any(|option| option.token == "mouse.profile_cycle_up"));
+        assert!(assignable_actions()
+            .iter()
+            .any(|option| option.token == "mouse.profile_cycle_down"));
+    }
+
+    #[test]
+    fn key_tokens_match_serde_names() {
+        // The frontend sends these exact serde `Key` names through `assign_keybind`.
+        for (token, expected) in [
+            ("a", Key::A),
+            ("z", Key::Z),
+            ("num0", Key::Num0),
+            ("num9", Key::Num9),
+            ("f1", Key::F1),
+            ("f24", Key::F24),
+            ("space", Key::Space),
+            ("caps_lock", Key::CapsLock),
+            ("left_ctrl", Key::LeftCtrl),
+            ("right_gui", Key::RightGui),
+            ("arrow_up", Key::ArrowUp),
+            ("page_down", Key::PageDown),
+            ("print_screen", Key::PrintScreen),
+        ] {
+            let parsed: Key = serde_json::from_str(&format!("\"{token}\"")).unwrap();
+            assert_eq!(parsed, expected, "token {token}");
+        }
     }
 
     #[test]

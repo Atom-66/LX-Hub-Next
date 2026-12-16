@@ -6,15 +6,11 @@
 
 use serde::Serialize;
 
-use lxhub_core::Profile;
+use lxhub_core::{ButtonAssignment, Profile};
 use lxhub_devices::ButtonSpotDef;
 
 use crate::actions::{action_label, assignable_actions, button_spots};
 use crate::messages::{DeviceEntry, DeviceSnapshot, Event};
-
-/// Long-form note shown under the G-Shift layer switch.
-pub const GSHIFT_NOTE: &str =
-    "G-Shift alternate bindings are not exposed by the domain model yet; the primary layer is fully editable.";
 
 /// One discovered device node shown in the top-bar switcher.
 #[derive(Debug, Clone, Serialize)]
@@ -75,6 +71,8 @@ pub struct SpotView {
 pub struct ActionOptionView {
     pub token: String,
     pub label: String,
+    /// Group heading the picker files this option under.
+    pub category: String,
 }
 
 /// One onboard profile card.
@@ -119,6 +117,7 @@ pub struct SnapshotView {
     pub dpi_stages: Vec<DpiStageView>,
     pub rates: Vec<RateView>,
     pub buttons: Vec<ButtonView>,
+    pub gshift_buttons: Vec<ButtonView>,
     pub spots: Vec<SpotView>,
     pub photo_url: Option<String>,
     pub actions: Vec<ActionOptionView>,
@@ -135,7 +134,6 @@ pub struct BootstrapView {
     pub site_url: String,
     pub repo_url: String,
     pub license: String,
-    pub gshift_note: String,
     pub actions: Vec<ActionOptionView>,
 }
 
@@ -150,7 +148,6 @@ impl BootstrapView {
             site_url: lxhub_core::SITE_URL.into(),
             repo_url: lxhub_core::REPO_URL.into(),
             license: "GPL-3.0-or-later".into(),
-            gshift_note: GSHIFT_NOTE.into(),
             actions: assignable_actions().iter().map(action_option).collect(),
         }
     }
@@ -160,6 +157,18 @@ impl Default for BootstrapView {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Autostart / system-tray capability report shown on the Settings page.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutostartView {
+    /// Whether "Start LX-Hub at login" is currently enabled.
+    pub enabled: bool,
+    /// Whether autostart can be toggled on this platform.
+    pub supported: bool,
+    /// Whether the system tray icon was created for this run.
+    pub tray_available: bool,
 }
 
 /// The event envelope pushed to the WebView over the `lxhub://event` channel.
@@ -205,7 +214,34 @@ fn device_view(entry: DeviceEntry) -> DeviceView {
 }
 
 fn action_option(option: &crate::actions::ActionOption) -> ActionOptionView {
-    ActionOptionView { token: option.token.into(), label: option.label.into() }
+    ActionOptionView {
+        token: option.token.into(),
+        label: option.label.into(),
+        category: option.category.into(),
+    }
+}
+
+/// Projects one binding table into per-physical-button rows for the picker.
+fn button_views(
+    assignments: &[ButtonAssignment],
+    spots: &[SpotView],
+    button_count: u8,
+) -> Vec<ButtonView> {
+    (1..=button_count)
+        .map(|button| {
+            let action = assignments
+                .iter()
+                .find(|assignment| assignment.button == button)
+                .map(|assignment| action_label(&assignment.action))
+                .unwrap_or_else(|| "Unassigned".to_string());
+            let label = spots
+                .iter()
+                .find(|spot| spot.button == button)
+                .map(|spot| spot.label.clone())
+                .unwrap_or_else(|| format!("Button {button}"));
+            ButtonView { button, label, action }
+        })
+        .collect()
 }
 
 fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
@@ -235,22 +271,8 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
 
     let spots = visual_spots(&snapshot.spots, caps.button_count, caps.has_gshift);
 
-    let buttons = (1..=caps.button_count)
-        .map(|button| {
-            let action = snapshot
-                .buttons
-                .iter()
-                .find(|assignment| assignment.button == button)
-                .map(|assignment| action_label(&assignment.action))
-                .unwrap_or_else(|| "Unassigned".to_string());
-            let label = spots
-                .iter()
-                .find(|spot| spot.button == button)
-                .map(|spot| spot.label.clone())
-                .unwrap_or_else(|| format!("Button {button}"));
-            ButtonView { button, label, action }
-        })
-        .collect();
+    let buttons = button_views(&snapshot.buttons, &spots, caps.button_count);
+    let gshift_buttons = button_views(&snapshot.gshift_buttons, &spots, caps.button_count);
 
     let actions = assignable_actions()
         .iter()
@@ -283,6 +305,7 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
         dpi_stages,
         rates,
         buttons,
+        gshift_buttons,
         spots,
         photo_url: snapshot.photo_url.clone(),
         actions,
@@ -384,6 +407,10 @@ mod tests {
             led_zones: 2,
             dpi_stages: vec![DpiLevel::uniform(400), DpiLevel::uniform(1600)],
             buttons: vec![ButtonAssignment::new(6, ButtonAction::GShift)],
+            gshift_buttons: vec![ButtonAssignment::new(
+                6,
+                ButtonAction::Mouse(lxhub_core::MouseAction::ProfileCycleUp),
+            )],
             photo_url: None,
             spots: Vec::new(),
         }
@@ -400,8 +427,14 @@ mod tests {
         assert!(view.dpi_stages[1].active);
         assert_eq!(view.buttons.len(), 6);
         assert_eq!(view.spots.len(), 6);
+        // The G-Shift layer is projected in parallel and stays independent of the primary layer.
+        assert_eq!(view.gshift_buttons.len(), 6);
+        assert_eq!(view.buttons[5].action, "G-Shift");
+        assert_eq!(view.gshift_buttons[5].action, "Next Profile");
         // "gshift" is offered only because has_gshift is true.
         assert!(view.actions.iter().any(|option| option.token == "gshift"));
+        // Every offered action carries a category for picker grouping.
+        assert!(view.actions.iter().all(|option| !option.category.is_empty()));
     }
 
     #[test]
@@ -475,6 +508,8 @@ mod tests {
         assert_eq!(snapshot["type"], "snapshot");
         assert_eq!(snapshot["hasRgb"], true);
         assert_eq!(snapshot["currentDpi"], 1600);
+        assert_eq!(snapshot["gshiftButtons"][5]["action"], "Next Profile");
+        assert!(!snapshot["actions"][0]["category"].as_str().unwrap().is_empty());
     }
 
     #[test]

@@ -1,7 +1,9 @@
 //! Mutating operations on a live [`Session`], kept in their own file to keep
 //! each module focused. All methods block and run on the worker thread only.
 
-use lxhub_core::{ButtonAction, ButtonAssignment, LightingEffect, PollingRate, Profile, RgbColor};
+use lxhub_core::{
+    ButtonAction, ButtonAssignment, KeyboardBinding, LightingEffect, PollingRate, Profile, RgbColor,
+};
 use lxhub_hidpp::features::onboard::{CurrentProfile, OnboardProfiles};
 
 use crate::actions::token_to_action;
@@ -60,23 +62,51 @@ impl Session {
         Ok(())
     }
 
-    pub fn assign_action(&mut self, button: u8, token: &str) -> Result<(), String> {
+    pub fn assign_action(&mut self, button: u8, layer: u8, token: &str) -> Result<(), String> {
         let action = token_to_action(token).ok_or_else(|| format!("unknown action '{token}'"))?;
+        self.assign_binding(button, layer, action)
+    }
+
+    pub fn assign_keybind(
+        &mut self,
+        button: u8,
+        layer: u8,
+        binding: KeyboardBinding,
+    ) -> Result<(), String> {
+        self.assign_binding(button, layer, ButtonAction::Keyboard(binding))
+    }
+
+    /// Writes one binding into the primary (`layer == 0`) or G-Shift (`layer == 1`)
+    /// table and mirrors both tables back into the snapshot.
+    fn assign_binding(
+        &mut self,
+        button: u8,
+        layer: u8,
+        action: ButtonAction,
+    ) -> Result<(), String> {
+        if layer > 1 {
+            return Err(format!("binding layer {layer} is not supported"));
+        }
+        if layer == 1 && !self.snapshot.capabilities.has_gshift {
+            return Err("this device has no G-Shift layer".into());
+        }
         if button == 0 || button > self.snapshot.capabilities.button_count {
             return Err(format!("button {button} is out of range"));
         }
         let profile = self.active_profile.as_mut().ok_or("no active profile is loaded")?;
-        profile.buttons.retain(|assignment| assignment.button != button);
+        let assignments = if layer == 0 { &mut profile.buttons } else { &mut profile.gshift_buttons };
+        assignments.retain(|assignment| assignment.button != button);
         if action != ButtonAction::Disabled {
-            profile.buttons.push(ButtonAssignment::new(button, action));
+            assignments.push(ButtonAssignment::new(button, action));
         }
-        profile.buttons.sort_by_key(|assignment| assignment.button);
+        assignments.sort_by_key(|assignment| assignment.button);
         let to_write = profile.clone();
         let sector = self.active_sector.ok_or("active profile has no onboard sector")?;
         self.device
             .write_profile(self.profile_format, sector, self.sector_size, &to_write)
             .map_err(|err| err.to_string())?;
         self.snapshot.buttons = to_write.buttons.clone();
+        self.snapshot.gshift_buttons = to_write.gshift_buttons.clone();
         Ok(())
     }
 
@@ -116,6 +146,7 @@ impl Session {
         self.snapshot.active_stage = profile.active_dpi;
         self.snapshot.dpi_stages = profile.dpi_levels.clone();
         self.snapshot.buttons = profile.buttons.clone();
+        self.snapshot.gshift_buttons = profile.gshift_buttons.clone();
         self.snapshot.active_profile_name = profile_name(&profile, slot);
         if let Some(level) = profile.dpi_levels.get(usize::from(profile.active_dpi)) {
             self.snapshot.current_dpi = level.x;

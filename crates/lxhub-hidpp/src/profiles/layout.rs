@@ -42,6 +42,7 @@ const POWER_MODE_OFFSET: usize = 16;
 const ANGLE_SNAP_OFFSET: usize = 17;
 const WRITE_COUNT_OFFSET: usize = 18;
 const BUTTONS_OFFSET: usize = 32;
+const GSHIFT_BUTTONS_OFFSET: usize = 96;
 const NAME_OFFSET: usize = 160;
 const LED_OFFSET: usize = 208;
 
@@ -122,17 +123,8 @@ pub fn encode_sector(
     sector[ANGLE_SNAP_OFFSET] = 0;
     sector[WRITE_COUNT_OFFSET..WRITE_COUNT_OFFSET + 2].copy_from_slice(&0u16.to_le_bytes());
 
-    for assignment in &profile.buttons {
-        let slot = usize::from(assignment.button);
-        if slot == 0 || slot > BUTTON_SLOTS {
-            return Err(HidppError::InvalidData(format!(
-                "button {} is out of range 1..={BUTTON_SLOTS}",
-                assignment.button
-            )));
-        }
-        let offset = BUTTONS_OFFSET + (slot - 1) * 4;
-        sector[offset..offset + 4].copy_from_slice(&action_to_bytes(&assignment.action));
-    }
+    encode_buttons(&mut sector, BUTTONS_OFFSET, &profile.buttons)?;
+    encode_buttons(&mut sector, GSHIFT_BUTTONS_OFFSET, &profile.gshift_buttons)?;
 
     let name = encode_name(&profile.name);
     sector[NAME_OFFSET..NAME_OFFSET + NAME_BYTES].copy_from_slice(&name);
@@ -197,19 +189,8 @@ pub fn decode_sector(sector: &[u8], spec: &FormatSpec) -> Result<Profile, HidppE
 
     let active_dpi = usize::from(sector[ACTIVE_DPI_OFFSET]).min(dpi_levels.len() - 1) as u8;
 
-    let mut buttons = Vec::new();
-    for slot in 0..BUTTON_SLOTS {
-        let offset = BUTTONS_OFFSET + slot * 4;
-        let raw = [
-            sector[offset],
-            sector[offset + 1],
-            sector[offset + 2],
-            sector[offset + 3],
-        ];
-        if let Some(action) = action_from_bytes(raw) {
-            buttons.push(ButtonAssignment::new(slot as u8 + 1, action));
-        }
-    }
+    let buttons = decode_buttons(sector, BUTTONS_OFFSET);
+    let gshift_buttons = decode_buttons(sector, GSHIFT_BUTTONS_OFFSET);
 
     let name = decode_name(&sector[NAME_OFFSET..NAME_OFFSET + NAME_BYTES]);
     let effect = decode_effect(&sector[LED_OFFSET..LED_OFFSET + LED_ENCODED_LEN])
@@ -222,8 +203,45 @@ pub fn decode_sector(sector: &[u8], spec: &FormatSpec) -> Result<Profile, HidppE
         active_dpi,
         polling_rate,
         buttons,
+        gshift_buttons,
         lighting: LightingConfig { brightness: 100, effect },
     })
+}
+
+fn encode_buttons(
+    sector: &mut [u8],
+    base: usize,
+    assignments: &[ButtonAssignment],
+) -> Result<(), HidppError> {
+    for assignment in assignments {
+        let slot = usize::from(assignment.button);
+        if slot == 0 || slot > BUTTON_SLOTS {
+            return Err(HidppError::InvalidData(format!(
+                "button {} is out of range 1..={BUTTON_SLOTS}",
+                assignment.button
+            )));
+        }
+        let offset = base + (slot - 1) * 4;
+        sector[offset..offset + 4].copy_from_slice(&action_to_bytes(&assignment.action));
+    }
+    Ok(())
+}
+
+fn decode_buttons(sector: &[u8], base: usize) -> Vec<ButtonAssignment> {
+    let mut assignments = Vec::new();
+    for slot in 0..BUTTON_SLOTS {
+        let offset = base + slot * 4;
+        let raw = [
+            sector[offset],
+            sector[offset + 1],
+            sector[offset + 2],
+            sector[offset + 3],
+        ];
+        if let Some(action) = action_from_bytes(raw) {
+            assignments.push(ButtonAssignment::new(slot as u8 + 1, action));
+        }
+    }
+    assignments
 }
 
 fn encode_name(name: &str) -> [u8; NAME_BYTES] {

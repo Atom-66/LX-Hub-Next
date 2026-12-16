@@ -43,6 +43,8 @@ export interface SpotView {
 export interface ActionOptionView {
   token: string;
   label: string;
+  /** Group heading the picker files this option under. */
+  category: string;
 }
 
 export interface ProfileView {
@@ -81,6 +83,8 @@ export interface SnapshotView {
   dpiStages: DpiStageView[];
   rates: RateView[];
   buttons: ButtonView[];
+  /** Bindings for the G-Shift layer, parallel to `buttons`. */
+  gshiftButtons: ButtonView[];
   spots: SpotView[];
   photoUrl: string | null;
   actions: ActionOptionView[];
@@ -94,8 +98,13 @@ export interface BootstrapView {
   siteUrl: string;
   repoUrl: string;
   license: string;
-  gshiftNote: string;
   actions: ActionOptionView[];
+}
+
+export interface AutostartView {
+  enabled: boolean;
+  supported: boolean;
+  trayAvailable: boolean;
 }
 
 export type UiEvent =
@@ -116,6 +125,14 @@ export type Tab =
   | "about";
 
 export type Layer = "primary" | "gshift";
+
+/** Modifier state for a keyboard shortcut, mirroring `lxhub_core::KeyModifiers`. */
+export interface KeyModifiers {
+  ctrl: boolean;
+  shift: boolean;
+  alt: boolean;
+  gui: boolean;
+}
 
 export interface Rgb {
   r: number;

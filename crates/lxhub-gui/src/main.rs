@@ -4,29 +4,46 @@
 //! posts an owned [`Command`] onto a dedicated worker thread, and the worker
 //! pushes [`Event`]s back which are mapped to `UiEvent`s and emitted to the
 //! frontend as `lxhub://event` Tauri events.
+//!
+//! Closing the window only hides it to the system tray; the worker keeps running
+//! while hidden and `Command::Shutdown` is sent only when the app actually exits
+//! (tray Quit or an OS shutdown request).
 
 mod actions;
+mod autostart;
 mod backup;
 mod ipc;
 mod messages;
 mod report;
 mod session;
 mod session_ops;
+mod tray;
 mod view;
 mod worker;
 
-use std::sync::mpsc;
+use std::sync::atomic::Ordering;
+use std::sync::{mpsc, Arc};
 
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 use crate::messages::{Command, Event};
+
+/// Whether LX-Hub was launched to start minimized in the tray (`--hidden`).
+fn start_hidden() -> bool {
+    std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--hidden" || arg == "--minimized")
+}
 
 fn main() {
     let (tx_cmd, rx_cmd) = mpsc::channel::<Command>();
     let shutdown_tx = tx_cmd.clone();
+    let flags = Arc::new(ipc::RuntimeFlags::default());
+    let hidden = start_hidden();
 
     let app = tauri::Builder::default()
         .manage(ipc::WorkerChannel::new(tx_cmd.clone()))
+        .manage(flags.clone())
         .invoke_handler(tauri::generate_handler![
             ipc::get_bootstrap,
             ipc::refresh_devices,
@@ -36,14 +53,31 @@ fn main() {
             ipc::edit_stage_dpi,
             ipc::set_rate,
             ipc::assign_action,
+            ipc::assign_keybind,
             ipc::activate_profile,
             ipc::refresh_profiles,
             ipc::backup_profiles,
             ipc::restore_profiles,
             ipc::apply_lighting,
             ipc::refresh_diagnostics,
+            ipc::get_autostart,
+            ipc::set_autostart,
         ])
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    // Hide to tray instead of exiting so the HID++ worker stays alive.
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .setup(move |app| {
+            // Build the tray; record failure so the UI can hide the feature
+            // instead of reporting a false success.
+            let tray_ok = tray::setup(app).is_ok();
+            flags.tray_available.store(tray_ok, Ordering::Relaxed);
+
             let handle = app.handle().clone();
             let emitter: worker::Emitter = Box::new(move |event: Event| {
                 let payload = view::from_event(event);
@@ -52,6 +86,14 @@ fn main() {
             let _worker = worker::spawn_worker(rx_cmd, emitter);
             // Kick off initial discovery once the worker is running.
             let _ = tx_cmd.send(Command::RefreshDevices);
+
+            // Show the window unless we were launched hidden *and* the tray exists;
+            // a hidden launch without a tray would otherwise strand the user.
+            if !hidden || !tray_ok {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                }
+            }
             Ok(())
         })
         .build(tauri::generate_context!())

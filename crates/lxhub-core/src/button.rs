@@ -76,6 +76,10 @@ pub enum MouseAction {
     DpiDown,
     DpiCycle,
     DpiShift,
+    /// Activate the next onboard profile.
+    ProfileCycleUp,
+    /// Activate the previous onboard profile.
+    ProfileCycleDown,
     ScrollUp,
     ScrollDown,
     ScrollLeft,
@@ -170,6 +174,8 @@ mod tests {
         let cases = vec![
             ButtonAction::Disabled,
             ButtonAction::Mouse(MouseAction::DpiUp),
+            ButtonAction::Mouse(MouseAction::ProfileCycleUp),
+            ButtonAction::Mouse(MouseAction::ProfileCycleDown),
             ButtonAction::Keyboard(KeyboardBinding::new(
                 KeyModifiers::new(true, false, false, true),
                 Key::ArrowRight,

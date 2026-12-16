@@ -4,14 +4,17 @@
 //! thread through the managed [`WorkerChannel`]; none of them perform device
 //! I/O on the UI thread or block waiting for a reply.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
+use std::sync::Arc;
 
 use tauri::State;
 
-use lxhub_core::PollingRate;
+use lxhub_core::{Key, KeyModifiers, KeyboardBinding, PollingRate};
 
+use crate::autostart;
 use crate::messages::Command;
-use crate::view::BootstrapView;
+use crate::view::{AutostartView, BootstrapView};
 
 /// Managed state holding the send half of the worker command channel.
 pub struct WorkerChannel {
@@ -27,6 +30,55 @@ impl WorkerChannel {
     fn send(&self, command: Command) -> Result<(), String> {
         self.tx.send(command).map_err(|_| "HID++ worker is not running".to_string())
     }
+}
+
+/// Runtime flags gathered during setup and shared with command handlers.
+#[derive(Default)]
+pub struct RuntimeFlags {
+    /// Whether the system tray icon was created successfully this run.
+    pub tray_available: AtomicBool,
+}
+
+/// Reports whether "Start LX-Hub at login" is available and currently enabled.
+#[tauri::command]
+pub fn get_autostart(flags: State<'_, Arc<RuntimeFlags>>) -> AutostartView {
+    let tray_available = flags.tray_available.load(Ordering::Relaxed);
+    let supported = autostart::supported() && tray_available;
+    let enabled = supported
+        && autostart::config_home()
+            .map(|home| autostart::is_enabled(&home))
+            .unwrap_or(false);
+    AutostartView {
+        enabled,
+        supported,
+        tray_available,
+    }
+}
+
+/// Enables or disables "Start LX-Hub at login" (XDG autostart on Linux).
+#[tauri::command]
+pub fn set_autostart(
+    enabled: bool,
+    flags: State<'_, Arc<RuntimeFlags>>,
+) -> Result<AutostartView, String> {
+    let tray_available = flags.tray_available.load(Ordering::Relaxed);
+    if !autostart::supported() || !tray_available {
+        return Err("Start at login needs a system tray and is only available on Linux".to_string());
+    }
+    let home = autostart::config_home()
+        .ok_or_else(|| "Cannot locate the XDG config directory (HOME is unset)".to_string())?;
+    if enabled {
+        let exec = autostart::exec_line()?;
+        autostart::enable(&home, &exec)?;
+    } else {
+        autostart::disable(&home)?;
+    }
+    // Report the real on-disk state rather than echoing the request.
+    Ok(AutostartView {
+        enabled: autostart::is_enabled(&home),
+        supported: true,
+        tray_available: true,
+    })
 }
 
 /// Static brand + assignable-action metadata fetched once at startup.
@@ -81,10 +133,24 @@ pub async fn set_rate(hz: u16, state: State<'_, WorkerChannel>) -> Result<(), St
 #[tauri::command]
 pub async fn assign_action(
     button: u8,
+    layer: u8,
     token: String,
     state: State<'_, WorkerChannel>,
 ) -> Result<(), String> {
-    state.send(Command::AssignAction { button, token })
+    state.send(Command::AssignAction { button, layer, token })
+}
+
+/// Rebind one physical button to a keyboard shortcut.
+#[tauri::command]
+pub async fn assign_keybind(
+    button: u8,
+    layer: u8,
+    key: Key,
+    modifiers: KeyModifiers,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    let binding = KeyboardBinding::new(modifiers, key);
+    state.send(Command::AssignKeybind { button, layer, binding })
 }
 
 /// Make an onboard profile slot active.

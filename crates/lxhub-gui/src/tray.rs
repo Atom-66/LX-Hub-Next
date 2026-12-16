@@ -1,0 +1,62 @@
+//! System tray icon and menu for LX-Hub.
+//!
+//! Closing the main window only hides it; the tray menu is the explicit way to
+//! restore the window or quit the application. Left-click restore is wired where
+//! the platform reports tray click events (not on Linux without `linux-ksni`).
+
+use tauri::{
+    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Manager, Runtime,
+};
+
+const TRAY_ID: &str = "lxhub-tray";
+const SHOW_ID: &str = "show";
+const QUIT_ID: &str = "quit";
+
+/// Creates the tray icon and wires its menu / click handlers.
+///
+/// Tauri keeps the tray icon alive for the process lifetime, so the returned
+/// handle does not need to be stored by the caller.
+pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, SHOW_ID, "Show LX-Hub", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, QUIT_ID, "Quit LX-Hub", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&show, &separator, &quit])?;
+
+    let mut builder = TrayIconBuilder::<R>::with_id(TRAY_ID)
+        .menu(&menu)
+        .tooltip("LX-Hub")
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app: &AppHandle<R>, event: MenuEvent| match event.id().as_ref() {
+            SHOW_ID => show_main_window(app),
+            QUIT_ID => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray: &TrayIcon<R>, event: TrayIconEvent| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        });
+
+    if let Ok(icon) = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png")) {
+        builder = builder.icon(icon);
+    }
+
+    builder.build(app)?;
+    Ok(())
+}
+
+/// Restores and focuses the main window when it is hidden or minimized.
+fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}

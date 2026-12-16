@@ -26,6 +26,8 @@ const SPECIAL_NEXT_DPI: u8 = 0x03;
 const SPECIAL_PREV_DPI: u8 = 0x04;
 const SPECIAL_CYCLE_DPI: u8 = 0x05;
 const SPECIAL_SHIFT_DPI: u8 = 0x07;
+const SPECIAL_NEXT_PROFILE: u8 = 0x08;
+const SPECIAL_PREV_PROFILE: u8 = 0x09;
 const SPECIAL_G_SHIFT: u8 = 0x0B;
 const SPECIAL_MODE_SWITCH: u8 = 0x0E;
 const SPECIAL_SCROLL_DOWN: u8 = 0x10;
@@ -90,6 +92,8 @@ pub fn action_to_bytes(action: &ButtonAction) -> [u8; 4] {
             MouseAction::DpiDown => special(SPECIAL_PREV_DPI),
             MouseAction::DpiCycle => special(SPECIAL_CYCLE_DPI),
             MouseAction::DpiShift => special(SPECIAL_SHIFT_DPI),
+            MouseAction::ProfileCycleUp => special(SPECIAL_NEXT_PROFILE),
+            MouseAction::ProfileCycleDown => special(SPECIAL_PREV_PROFILE),
             MouseAction::ScrollModeToggle => special(SPECIAL_MODE_SWITCH),
         },
         ButtonAction::Keyboard(binding) => {
@@ -142,6 +146,8 @@ fn special_action(id: u8) -> Option<ButtonAction> {
         SPECIAL_PREV_DPI => ButtonAction::Mouse(MouseAction::DpiDown),
         SPECIAL_CYCLE_DPI => ButtonAction::Mouse(MouseAction::DpiCycle),
         SPECIAL_SHIFT_DPI => ButtonAction::Mouse(MouseAction::DpiShift),
+        SPECIAL_NEXT_PROFILE => ButtonAction::Mouse(MouseAction::ProfileCycleUp),
+        SPECIAL_PREV_PROFILE => ButtonAction::Mouse(MouseAction::ProfileCycleDown),
         SPECIAL_G_SHIFT => ButtonAction::GShift,
         SPECIAL_MODE_SWITCH => ButtonAction::Mouse(MouseAction::ScrollModeToggle),
         SPECIAL_SCROLL_DOWN => ButtonAction::Mouse(MouseAction::ScrollDown),
@@ -181,6 +187,8 @@ mod tests {
             ButtonAction::Mouse(MouseAction::Left),
             ButtonAction::Mouse(MouseAction::Back),
             ButtonAction::Mouse(MouseAction::DpiUp),
+            ButtonAction::Mouse(MouseAction::ProfileCycleUp),
+            ButtonAction::Mouse(MouseAction::ProfileCycleDown),
             ButtonAction::Mouse(MouseAction::ScrollUp),
             ButtonAction::Keyboard(KeyboardBinding::new(
                 KeyModifiers::new(true, true, false, false),
@@ -202,6 +210,14 @@ mod tests {
             [0x80, 0x01, 0x00, 0x08]
         );
         assert_eq!(action_to_bytes(&ButtonAction::GShift), [0x90, 0x0B, 0x00, 0x00]);
+        assert_eq!(
+            action_to_bytes(&ButtonAction::Mouse(MouseAction::ProfileCycleUp)),
+            [0x90, 0x08, 0x00, 0x00]
+        );
+        assert_eq!(
+            action_to_bytes(&ButtonAction::Mouse(MouseAction::ProfileCycleDown)),
+            [0x90, 0x09, 0x00, 0x00]
+        );
         assert_eq!(
             action_to_bytes(&ButtonAction::Keyboard(KeyboardBinding::new(
                 KeyModifiers::new(true, false, false, false),

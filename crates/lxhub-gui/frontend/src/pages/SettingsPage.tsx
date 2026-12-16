@@ -1,4 +1,5 @@
-import { Cpu, RefreshCw, Usb } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Cpu, Power, RefreshCw, Usb } from "lucide-react";
 
 import { api } from "../api";
 import {
@@ -12,12 +13,49 @@ import {
   Pill,
   SectionTitle,
   Stage,
+  Switch,
 } from "../components/ui";
 import { useApp } from "../store";
+import type { AutostartView } from "../types";
 
 export function SettingsPage() {
-  const { state, call } = useApp();
+  const { state, call, dispatch } = useApp();
   const { device, devices } = state;
+
+  const [autostart, setAutostart] = useState<AutostartView | null>(null);
+  const [savingAutostart, setSavingAutostart] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getAutostart()
+      .then((view) => {
+        if (active) setAutostart(view);
+      })
+      .catch(() => {
+        if (active) {
+          setAutostart({ enabled: false, supported: false, trayAvailable: false });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const toggleAutostart = async (enabled: boolean) => {
+    if (!autostart || savingAutostart) return;
+    setSavingAutostart(true);
+    try {
+      const view = await api.setAutostart(enabled);
+      setAutostart(view);
+    } catch (err) {
+      const message =
+        typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
+      dispatch({ type: "event", payload: { type: "toast", message, error: true } });
+    } finally {
+      setSavingAutostart(false);
+    }
+  };
 
   return (
     <Page>
@@ -83,6 +121,34 @@ export function SettingsPage() {
               })}
             </div>
           )}
+        </Card>
+
+        <Card>
+          <SectionTitle
+            icon={<Power size={16} />}
+            title="Startup"
+            subtitle="Launch LX-Hub minimized to the system tray when you log in."
+          />
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-ink">Start LX-Hub at login</div>
+              <p className="mt-0.5 text-xs leading-relaxed text-inkFaint">
+                {!autostart
+                  ? "Checking availability..."
+                  : !autostart.trayAvailable
+                    ? "The system tray is unavailable — start at login needs it."
+                    : !autostart.supported
+                      ? "Start at login is only available on Linux."
+                      : "Closing the window keeps LX-Hub running in the tray."}
+              </p>
+            </div>
+            <Switch
+              checked={autostart?.enabled ?? false}
+              onChange={(next) => void toggleAutostart(next)}
+              disabled={!autostart || !autostart.supported || savingAutostart}
+              label="Start LX-Hub at login"
+            />
+          </div>
         </Card>
       </LeftPanel>
 

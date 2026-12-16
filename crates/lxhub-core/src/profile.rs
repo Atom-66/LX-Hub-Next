@@ -18,6 +18,9 @@ pub struct Profile {
     pub polling_rate: PollingRate,
     #[serde(default)]
     pub buttons: Vec<ButtonAssignment>,
+    /// Button assignments for the G-Shift layer.
+    #[serde(default)]
+    pub gshift_buttons: Vec<ButtonAssignment>,
     #[serde(default)]
     pub lighting: LightingConfig,
 }
@@ -38,6 +41,7 @@ impl Default for Profile {
             active_dpi: 0,
             polling_rate: PollingRate::Hz1000,
             buttons: Vec::new(),
+            gshift_buttons: Vec::new(),
             lighting: LightingConfig::default(),
         }
     }
@@ -80,11 +84,26 @@ mod tests {
             active_dpi: 1,
             polling_rate: PollingRate::Hz500,
             buttons: vec![ButtonAssignment::new(6, crate::ButtonAction::GShift)],
+            gshift_buttons: vec![ButtonAssignment::new(
+                6,
+                crate::ButtonAction::Mouse(crate::MouseAction::ProfileCycleUp),
+            )],
             lighting: LightingConfig::default(),
         };
         let json = serde_json::to_string(&profile).unwrap();
         let back: Profile = serde_json::from_str(&json).unwrap();
         assert_eq!(back, profile);
+    }
+
+    #[test]
+    fn profile_deserializes_without_gshift_buttons() {
+        let json = r#"{
+            "index": 0,
+            "name": "Legacy",
+            "polling_rate": "1000"
+        }"#;
+        let profile: Profile = serde_json::from_str(json).unwrap();
+        assert!(profile.gshift_buttons.is_empty());
     }
 
     #[test]

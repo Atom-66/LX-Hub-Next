@@ -35,6 +35,18 @@ fn sample_profile() -> Profile {
             ButtonAssignment::new(10, ButtonAction::Mouse(MouseAction::DpiUp)),
             ButtonAssignment::new(11, ButtonAction::Mouse(MouseAction::ScrollUp)),
         ],
+        gshift_buttons: vec![
+            ButtonAssignment::new(4, ButtonAction::Mouse(MouseAction::ProfileCycleUp)),
+            ButtonAssignment::new(6, ButtonAction::Mouse(MouseAction::ProfileCycleDown)),
+            ButtonAssignment::new(
+                10,
+                ButtonAction::Keyboard(KeyboardBinding::new(
+                    KeyModifiers::new(true, false, false, false),
+                    Key::Z,
+                )),
+            ),
+            ButtonAssignment::new(11, ButtonAction::Media(MediaKey::VolumeUp)),
+        ],
         lighting: LightingConfig {
             brightness: 100,
             effect: LightingEffect::Static(RgbColor::new(34, 211, 238)),
@@ -91,6 +103,12 @@ fn sector_layout_matches_protocol_offsets() {
     assert_eq!(&sector[44..48], &[0x80, 0x01, 0x00, 0x08]);
     // button 6 (G-Shift) at 32 + 5*4
     assert_eq!(&sector[52..56], &[0x90, 0x0B, 0x00, 0x00]);
+    // G-Shift layer starts at offset 96; button 4 (profile next) at 96 + 3*4
+    assert_eq!(&sector[108..112], &[0x90, 0x08, 0x00, 0x00]);
+    // G-Shift button 6 (profile prev) at 96 + 5*4
+    assert_eq!(&sector[116..120], &[0x90, 0x09, 0x00, 0x00]);
+    // G-Shift button 10 (Ctrl+Z) at 96 + 9*4
+    assert_eq!(&sector[132..136], &[0x80, 0x02, 0x01, 0x1D]);
     // name as UTF-16LE at offset 160
     let name = "FPS".encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
     assert_eq!(&sector[160..166], &name[..]);
@@ -168,6 +186,7 @@ fn empty_name_and_minimal_profile_round_trip() {
         active_dpi: 0,
         polling_rate: PollingRate::Hz1000,
         buttons: Vec::new(),
+        gshift_buttons: Vec::new(),
         lighting: LightingConfig::default(),
     };
     let sector = format2::encode(&profile, 255).unwrap();

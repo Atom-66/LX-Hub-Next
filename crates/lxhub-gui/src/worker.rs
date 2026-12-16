@@ -68,9 +68,14 @@ impl Worker {
                 })
             }
             Command::SetRate(rate) => self.with_session(None, |session| session.set_rate(rate)),
-            Command::AssignAction { button, token } => {
+            Command::AssignAction { button, layer, token } => {
                 self.with_session(Some("Button binding saved"), |session| {
-                    session.assign_action(button, &token)
+                    session.assign_action(button, layer, &token)
+                })
+            }
+            Command::AssignKeybind { button, layer, binding } => {
+                self.with_session(Some("Button shortcut saved"), |session| {
+                    session.assign_keybind(button, layer, binding)
                 })
             }
             Command::ActivateProfile(slot) => {

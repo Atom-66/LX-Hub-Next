@@ -3,7 +3,9 @@
 //! Nothing in here borrows UI state or holds a Slint handle, so the worker
 //! thread can build and publish them without ever touching the UI thread.
 
-use lxhub_core::{ButtonAssignment, DeviceCapabilities, DpiLevel, PollingRate, Profile};
+use lxhub_core::{
+    ButtonAssignment, DeviceCapabilities, DpiLevel, KeyboardBinding, PollingRate, Profile,
+};
 use lxhub_devices::ButtonSpotDef;
 
 /// Requests sent from the UI thread to the HID++ worker thread.
@@ -21,8 +23,10 @@ pub enum Command {
     EditStageDpi { stage: u8, dpi: u16 },
     /// Apply a live polling rate.
     SetRate(PollingRate),
-    /// Rebind one physical button using an action token.
-    AssignAction { button: u8, token: String },
+    /// Rebind one physical button using an action token (layer 0 = primary, 1 = G-Shift).
+    AssignAction { button: u8, layer: u8, token: String },
+    /// Rebind one physical button to a keyboard shortcut (layer 0 = primary, 1 = G-Shift).
+    AssignKeybind { button: u8, layer: u8, binding: KeyboardBinding },
     /// Make an onboard profile slot active.
     ActivateProfile(u8),
     /// Read every onboard profile from the device.
@@ -89,6 +93,8 @@ pub struct DeviceSnapshot {
     pub led_zones: u8,
     pub dpi_stages: Vec<DpiLevel>,
     pub buttons: Vec<ButtonAssignment>,
+    /// Bindings for the G-Shift layer of the active profile.
+    pub gshift_buttons: Vec<ButtonAssignment>,
     /// Product photo URL declared by the model's `[visual]` block, if any.
     pub photo_url: Option<String>,
     /// Per-model hotspot coordinates; empty falls back to the generic layout.
@@ -114,6 +120,7 @@ impl Default for DeviceSnapshot {
             led_zones: 0,
             dpi_stages: Vec::new(),
             buttons: Vec::new(),
+            gshift_buttons: Vec::new(),
             photo_url: None,
             spots: Vec::new(),
         }

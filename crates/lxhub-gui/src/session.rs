@@ -95,6 +95,7 @@ impl Session {
             led_zones,
             dpi_stages: Vec::new(),
             buttons: Vec::new(),
+            gshift_buttons: Vec::new(),
             photo_url,
             spots,
         };
@@ -102,6 +103,7 @@ impl Session {
             snapshot.active_stage = profile.active_dpi;
             snapshot.dpi_stages = profile.dpi_levels.clone();
             snapshot.buttons = profile.buttons.clone();
+            snapshot.gshift_buttons = profile.gshift_buttons.clone();
             snapshot.active_profile_name = profile_name(profile, active_slot);
             if sensor.is_none() {
                 if let Some(level) = profile.dpi_levels.get(usize::from(profile.active_dpi)) {
