@@ -1,0 +1,288 @@
+//! udev rule generation for hidraw and uinput device permissions.
+//!
+//! The generated `70-lx-hub.rules` is scoped strictly to the vendor/product
+//! ids declared by the supported device descriptors (`devices/*.toml`), so
+//! nodes belonging to unrelated HID hardware are never touched. Only the
+//! `/dev/uinput` rule is VID/PID independent, because kernel-created uinput
+//! nodes have no USB attributes at all.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use lxhub_devices::MouseDescriptor;
+
+/// File name installed into the system udev rules directory.
+pub const RULES_FILENAME: &str = "70-lx-hub.rules";
+
+/// Default system directory for udev rules.
+pub const DEFAULT_RULES_DIR: &str = "/etc/udev/rules.d";
+
+/// Ownership and permission defaults applied to the generated rules.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceAcl {
+    pub user: String,
+    pub group: String,
+    pub mode: String,
+}
+
+impl DeviceAcl {
+    /// Builds an ACL with the default `0660` device mode.
+    pub fn new(user: impl Into<String>, group: impl Into<String>) -> Self {
+        Self {
+            user: user.into(),
+            group: group.into(),
+            mode: "0660".to_string(),
+        }
+    }
+}
+
+impl Default for DeviceAcl {
+    /// Falls back to `root:input`, the classic hidraw ownership on Linux.
+    fn default() -> Self {
+        Self::new("root", "input")
+    }
+}
+
+/// A single udev rule line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UdevRule {
+    pub kernel: String,
+    pub subsystem: String,
+    /// `(key, value)` pairs rendered as `ATTRS{key}=="value"` matches.
+    pub attrs: Vec<(String, String)>,
+    pub owner: Option<String>,
+    pub group: Option<String>,
+    pub mode: Option<String>,
+    pub tags: Vec<String>,
+}
+
+impl UdevRule {
+    /// Renders the rule as a single udev rules file line.
+    pub fn render(&self) -> String {
+        let mut parts = vec![
+            format!("KERNEL==\"{}\"", self.kernel),
+            format!("SUBSYSTEM==\"{}\"", self.subsystem),
+        ];
+        for (key, value) in &self.attrs {
+            parts.push(format!("ATTRS{{{key}}}==\"{value}\""));
+        }
+        if let Some(owner) = &self.owner {
+            parts.push(format!("OWNER=\"{owner}\""));
+        }
+        if let Some(group) = &self.group {
+            parts.push(format!("GROUP=\"{group}\""));
+        }
+        if let Some(mode) = &self.mode {
+            parts.push(format!("MODE=\"{mode}\""));
+        }
+        for tag in &self.tags {
+            parts.push(format!("TAG+=\"{tag}\""));
+        }
+        parts.join(", ")
+    }
+}
+
+/// Groups the supported product ids by vendor id.
+///
+/// Every PID category (`usb_pids`, `wireless_pids`, `receiver_pids`) is
+/// included so LIGHTSPEED receivers and Bluetooth/bolt dongles are covered.
+/// The returned lists are sorted and deduplicated to keep the rules stable.
+pub fn scoped_ids(devices: &[MouseDescriptor]) -> BTreeMap<u16, Vec<u16>> {
+    let mut grouped: BTreeMap<u16, Vec<u16>> = BTreeMap::new();
+    for device in devices {
+        let pids = grouped.entry(device.vendor_id).or_default();
+        for pid in device
+            .usb_pids
+            .iter()
+            .chain(device.wireless_pids.iter())
+            .chain(device.receiver_pids.iter())
+        {
+            pids.push(*pid);
+        }
+    }
+    for pids in grouped.values_mut() {
+        pids.sort_unstable();
+        pids.dedup();
+    }
+    grouped
+}
+
+/// Formats a PID list as a lowercase hex udev alternation (`c539|c548`).
+pub fn pid_alternation(pids: &[u16]) -> String {
+    pids.iter()
+        .map(|pid| format!("{pid:04x}"))
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+/// Builds the rule set for the given devices: one hidraw rule per supported
+/// vendor plus the uinput rule required by the macro engine.
+pub fn collect_rules(acl: &DeviceAcl, devices: &[MouseDescriptor]) -> Vec<UdevRule> {
+    let mut rules = Vec::new();
+    for (vendor, pids) in scoped_ids(devices) {
+        if pids.is_empty() {
+            continue;
+        }
+        rules.push(UdevRule {
+            kernel: "hidraw*".to_string(),
+            subsystem: "hidraw".to_string(),
+            attrs: vec![
+                ("idVendor".to_string(), format!("{vendor:04x}")),
+                ("idProduct".to_string(), pid_alternation(&pids)),
+            ],
+            owner: Some(acl.user.clone()),
+            group: Some(acl.group.clone()),
+            mode: Some(acl.mode.clone()),
+            tags: vec!["uaccess".to_string()],
+        });
+    }
+
+    rules.push(UdevRule {
+        kernel: "uinput".to_string(),
+        subsystem: "misc".to_string(),
+        attrs: Vec::new(),
+        owner: None,
+        group: Some(acl.group.clone()),
+        mode: Some(acl.mode.clone()),
+        tags: Vec::new(),
+    });
+
+    rules
+}
+
+/// Renders the complete `70-lx-hub.rules` file contents.
+pub fn render_rules(acl: &DeviceAcl, devices: &[MouseDescriptor]) -> String {
+    let mut out = String::new();
+    out.push_str("# LX-Hub hidraw permissions — generated file, do not edit.\n");
+    out.push_str("# Scoped strictly to the supported vendor/product ids from devices/*.toml.\n");
+    for rule in collect_rules(acl, devices) {
+        out.push_str(&rule.render());
+        out.push('\n');
+    }
+    out
+}
+
+/// Writes `70-lx-hub.rules` into `dir`, creating the directory if needed.
+pub fn write_rules(
+    dir: &Path,
+    acl: &DeviceAcl,
+    devices: &[MouseDescriptor],
+) -> std::io::Result<PathBuf> {
+    fs::create_dir_all(dir)?;
+    let path = dir.join(RULES_FILENAME);
+    fs::write(&path, render_rules(acl, devices))?;
+    Ok(path)
+}
+
+/// Default install path of the generated rules file.
+pub fn default_rules_path() -> PathBuf {
+    PathBuf::from(DEFAULT_RULES_DIR).join(RULES_FILENAME)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device(id: &str, vendor: u16, usb: &[u16], receiver: &[u16]) -> MouseDescriptor {
+        let json = format!(
+            r#"{{"id":"{id}","name":"Test Mouse","vendor_id":{vendor},
+                "button_count":6,"onboard_profiles":1,
+                "dpi":{{"min":100,"max":3200,"step":100}},"polling_rates":[1000]}}"#
+        );
+        let mut descriptor: MouseDescriptor = serde_json::from_str(&json).expect("descriptor");
+        descriptor.usb_pids = usb.to_vec();
+        descriptor.receiver_pids = receiver.to_vec();
+        descriptor
+    }
+
+    #[test]
+    fn default_acl_and_filename() {
+        let acl = DeviceAcl::default();
+        assert_eq!(acl.user, "root");
+        assert_eq!(acl.group, "input");
+        assert_eq!(acl.mode, "0660");
+        assert_eq!(RULES_FILENAME, "70-lx-hub.rules");
+        assert_eq!(
+            default_rules_path(),
+            PathBuf::from("/etc/udev/rules.d/70-lx-hub.rules")
+        );
+    }
+
+    #[test]
+    fn scoped_ids_groups_sorts_and_dedups() {
+        let devices = vec![
+            device("g502", 0x046d, &[0xc548], &[0xc539]),
+            device("g502x", 0x046d, &[0xc099, 0xc548], &[]),
+            device("other", 0x1234, &[0x0001], &[]),
+        ];
+        let grouped = scoped_ids(&devices);
+        assert_eq!(grouped.get(&0x046d), Some(&vec![0xc099, 0xc539, 0xc548]));
+        assert_eq!(grouped.get(&0x1234), Some(&vec![0x0001]));
+        assert_eq!(pid_alternation(&[0xc099, 0xc548]), "c099|c548");
+    }
+
+    #[test]
+    fn rules_are_scoped_to_supported_vendor_and_product_ids() {
+        let devices = vec![
+            device("g502", 0x046d, &[0xc548], &[0xc539]),
+            device("g502x", 0x046d, &[0xc099], &[]),
+        ];
+        let acl = DeviceAcl::new("atom", "input");
+        let rules = collect_rules(&acl, &devices);
+        assert_eq!(rules.len(), 2);
+
+        let hidraw = &rules[0];
+        assert_eq!(hidraw.kernel, "hidraw*");
+        assert_eq!(hidraw.subsystem, "hidraw");
+        assert_eq!(
+            hidraw.attrs,
+            vec![
+                ("idVendor".to_string(), "046d".to_string()),
+                ("idProduct".to_string(), "c099|c539|c548".to_string()),
+            ]
+        );
+        assert_eq!(hidraw.owner.as_deref(), Some("atom"));
+        assert_eq!(hidraw.mode.as_deref(), Some("0660"));
+        assert_eq!(hidraw.tags, vec!["uaccess".to_string()]);
+
+        let uinput = &rules[1];
+        assert_eq!(uinput.kernel, "uinput");
+        assert_eq!(uinput.subsystem, "misc");
+        assert!(uinput.attrs.is_empty());
+
+        let text = render_rules(&acl, &devices);
+        assert!(text.contains(
+            "KERNEL==\"hidraw*\", SUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"046d\", \
+             ATTRS{idProduct}==\"c099|c539|c548\", OWNER=\"atom\", GROUP=\"input\", \
+             MODE=\"0660\", TAG+=\"uaccess\""
+        ));
+        assert!(
+            text.contains(
+                "KERNEL==\"uinput\", SUBSYSTEM==\"misc\", GROUP=\"input\", MODE=\"0660\""
+            )
+        );
+        // No catch-all hidraw rule without VID/PID matching.
+        assert!(!text.contains("KERNEL==\"hidraw*\", SUBSYSTEM==\"hidraw\", OWNER="));
+    }
+
+    #[test]
+    fn empty_device_list_has_no_hidraw_rule() {
+        let acl = DeviceAcl::default();
+        let rules = collect_rules(&acl, &[]);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].kernel, "uinput");
+        assert!(!render_rules(&acl, &[]).contains("KERNEL==\"hidraw*\""));
+    }
+
+    #[test]
+    fn write_rules_creates_the_file_in_the_target_dir() {
+        let dir = std::env::temp_dir().join(format!("lxhub-udev-{}", std::process::id()));
+        let devices = vec![device("g502", 0x046d, &[0xc548], &[])];
+        let path = write_rules(&dir, &DeviceAcl::new("root", "input"), &devices).unwrap();
+        assert_eq!(path.file_name().unwrap(), RULES_FILENAME);
+        let written = fs::read_to_string(&path).unwrap();
+        assert!(written.contains("ATTRS{idProduct}==\"c548\""));
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

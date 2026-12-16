@@ -1,0 +1,80 @@
+//! Best-effort mapping from HID keyboard-usage codes (page 0x07) to Linux
+//! evdev keycodes for `Key::Raw` bindings.
+
+/// Converts a HID keyboard usage code into a Linux evdev keycode.
+///
+/// Unknown usages return `None` rather than guessing.
+pub fn hid_usage_to_evdev(usage: u16) -> Option<u16> {
+    #[rustfmt::skip]
+    const LETTER_EVDEV: [u16; 26] = [
+        30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50,
+        49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44,
+    ];
+    match usage {
+        0x04..=0x1D => Some(LETTER_EVDEV[(usage - 0x04) as usize]),
+        0x1E..=0x27 => Some(usage - 0x1E + 2),
+        0x28 => Some(11),
+        0x29 => Some(28),
+        0x2A => Some(1),
+        0x2B => Some(14),
+        0x2C => Some(15),
+        0x2D => Some(57),
+        0x2E => Some(12),
+        0x2F => Some(26),
+        0x30 => Some(27),
+        0x31 => Some(43),
+        0x33 => Some(39),
+        0x34 => Some(40),
+        0x35 => Some(41),
+        0x36 => Some(51),
+        0x37 => Some(52),
+        0x38 => Some(53),
+        0x39 => Some(58),
+        0x3A..=0x43 => Some(59 + (usage - 0x3A)),
+        0x44 => Some(87),
+        0x45 => Some(88),
+        0x4F => Some(106),
+        0x50 => Some(105),
+        0x51 => Some(108),
+        0x52 => Some(103),
+        0xE0 => Some(29),
+        0xE1 => Some(42),
+        0xE2 => Some(56),
+        0xE3 => Some(125),
+        0xE4 => Some(97),
+        0xE5 => Some(54),
+        0xE6 => Some(100),
+        0xE7 => Some(126),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letters_and_digits_map_correctly() {
+        assert_eq!(hid_usage_to_evdev(0x04), Some(30)); // A
+        assert_eq!(hid_usage_to_evdev(0x1D), Some(44)); // Z
+        assert_eq!(hid_usage_to_evdev(0x1E), Some(2)); // 1
+        assert_eq!(hid_usage_to_evdev(0x26), Some(10)); // 9
+        assert_eq!(hid_usage_to_evdev(0x27), Some(11)); // 0
+    }
+
+    #[test]
+    fn function_keys_map_correctly() {
+        assert_eq!(hid_usage_to_evdev(0x3A), Some(59)); // F1
+        assert_eq!(hid_usage_to_evdev(0x43), Some(68)); // F10
+        assert_eq!(hid_usage_to_evdev(0x44), Some(87)); // F11
+        assert_eq!(hid_usage_to_evdev(0x45), Some(88)); // F12
+    }
+
+    #[test]
+    fn modifiers_and_unknowns() {
+        assert_eq!(hid_usage_to_evdev(0xE0), Some(29)); // LeftCtrl
+        assert_eq!(hid_usage_to_evdev(0xE3), Some(125)); // LeftGui
+        assert_eq!(hid_usage_to_evdev(0x00), None);
+        assert_eq!(hid_usage_to_evdev(0xFFFF), None);
+    }
+}
