@@ -4,8 +4,11 @@
 use lxhub_core::{DeviceCapabilities, DpiRange, PollingRate, Profile};
 use lxhub_devices::{DeviceRegistry, MouseDescriptor};
 use lxhub_hidpp::features::battery::ChargeState;
+use lxhub_hidpp::features::hi_res_wheel::{HiResWheel, HiResWheelMode};
 use lxhub_hidpp::features::onboard::OnboardProfiles;
 use lxhub_hidpp::features::report_rate::ReportRate;
+use lxhub_hidpp::features::rgb_effects::RgbEffects;
+use lxhub_hidpp::features::smart_shift::{SmartShift, SmartShiftEnhanced, SmartShiftState};
 use lxhub_hidpp::{
     DEVICE_INDEX_DIRECT, HidppDevice, HidrawTransport, discover_devices,
 };
@@ -44,6 +47,9 @@ impl Session {
 
         let capabilities = probe_capabilities(&mut device, descriptor.as_ref());
         let led_zones = capabilities.rgb_zones;
+        let smartshift = read_smartshift(&mut device, &capabilities);
+        let has_hi_res_wheel = device.has_feature(HiResWheel::FEATURE_ID);
+        let wheel_mode = read_wheel_mode(&mut device, has_hi_res_wheel);
         let device_name = device
             .name()
             .ok()
@@ -98,6 +104,11 @@ impl Session {
             gshift_buttons: Vec::new(),
             photo_url,
             spots,
+            smartshift_mode: smartshift.map(|state| state.mode.as_byte()).unwrap_or(0),
+            smartshift_threshold: smartshift.map(|state| state.threshold).unwrap_or(0),
+            has_hi_res_wheel,
+            wheel_hi_res: wheel_mode.map(|mode| mode.hi_res).unwrap_or(false),
+            wheel_inverted: wheel_mode.map(|mode| mode.inverted).unwrap_or(false),
         };
         if let Some(profile) = &active_profile {
             snapshot.active_stage = profile.active_dpi;
@@ -137,11 +148,18 @@ fn probe_capabilities(
             caps.polling_rates = rates;
         }
     }
-    caps.rgb_zones = match device.led_info() {
-        Ok(info) => info.zone_count,
-        Err(_) => 0,
+    caps.rgb_zones = if device.has_feature(RgbEffects::FEATURE_ID) {
+        device.rgb_zone_count().unwrap_or(0)
+    } else {
+        match device.led_info() {
+            Ok(info) => info.zone_count,
+            Err(_) => 0,
+        }
     };
     caps.has_battery = device.battery_capabilities().is_ok();
+    caps.has_smartshift = device.has_feature(SmartShift::FEATURE_ID)
+        || device.has_feature(SmartShiftEnhanced::FEATURE_ID)
+        || device.has_feature(HiResWheel::FEATURE_ID);
     if let Ok(desc) = device.profiles_desc() {
         caps.onboard_profiles = desc.profile_count;
         caps.button_count = desc.button_count;
@@ -167,6 +185,26 @@ fn derive_step(values: &[u16]) -> u16 {
         .filter(|step| *step > 0)
         .min()
         .unwrap_or(50)
+}
+
+fn read_smartshift(
+    device: &mut HidppDevice<HidrawTransport>,
+    caps: &DeviceCapabilities,
+) -> Option<SmartShiftState> {
+    if !caps.has_smartshift {
+        return None;
+    }
+    device.smart_shift().ok()
+}
+
+fn read_wheel_mode(
+    device: &mut HidppDevice<HidrawTransport>,
+    has_hi_res_wheel: bool,
+) -> Option<HiResWheelMode> {
+    if !has_hi_res_wheel {
+        return None;
+    }
+    device.hi_res_wheel_mode().ok()
 }
 
 fn read_battery(

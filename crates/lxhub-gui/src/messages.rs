@@ -37,6 +37,10 @@ pub enum Command {
     Restore(String),
     /// Push a lighting effect to one RGB zone (kind: 0 off, 1 static, 2 breathing, 3 cycle, 4 wave).
     ApplyLighting { zone: u8, kind: u8, rgb: (u8, u8, u8), period_ms: u16 },
+    /// Set the SmartShift wheel mode (0 adaptive, 1 free-spin, 2 ratchet) and threshold (0..=50).
+    SetSmartShift { mode: u8, threshold: u8 },
+    /// Set the HiRes wheel mode (high-resolution scrolling and/or inverted direction).
+    SetWheelMode { hi_res: bool, inverted: bool },
     /// Build a privacy-safe diagnostics report from the current session.
     BuildDiagnostics,
     /// Stop the worker loop.
@@ -99,6 +103,16 @@ pub struct DeviceSnapshot {
     pub photo_url: Option<String>,
     /// Per-model hotspot coordinates; empty falls back to the generic layout.
     pub spots: Vec<ButtonSpotDef>,
+    /// SmartShift mode (0 adaptive, 1 free-spin, 2 ratchet) when supported.
+    pub smartshift_mode: u8,
+    /// SmartShift threshold (0..=50, higher = ratchet engages sooner).
+    pub smartshift_threshold: u8,
+    /// Whether the device advertises HiResWheel (0x2121).
+    pub has_hi_res_wheel: bool,
+    /// Whether high-resolution scrolling is enabled on the HiRes wheel.
+    pub wheel_hi_res: bool,
+    /// Whether the HiRes wheel scroll direction is inverted.
+    pub wheel_inverted: bool,
 }
 
 impl Default for DeviceSnapshot {
@@ -123,6 +137,11 @@ impl Default for DeviceSnapshot {
             gshift_buttons: Vec::new(),
             photo_url: None,
             spots: Vec::new(),
+            smartshift_mode: 0,
+            smartshift_threshold: 0,
+            has_hi_res_wheel: false,
+            wheel_hi_res: false,
+            wheel_inverted: false,
         }
     }
 }

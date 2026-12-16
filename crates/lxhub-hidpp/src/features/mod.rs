@@ -6,16 +6,22 @@ pub mod color_led;
 pub mod device_name;
 pub mod dpi;
 pub mod fw_version;
+pub mod hi_res_wheel;
 pub mod onboard;
 pub mod report_rate;
+pub mod rgb_effects;
+pub mod smart_shift;
 
 pub use battery::{BatteryCapabilities, BatteryLevel, BatteryStatus, ChargeState, UnifiedBattery};
 pub use color_led::{ColorLedEffects, LedInfo, ZoneEffectInfo, ZoneInfo};
 pub use device_name::{DeviceName, DeviceType};
 pub use dpi::{AdjustableDpi, SensorDpi};
 pub use fw_version::{DeviceFwVersion, FirmwareInfo, FirmwareKind};
+pub use hi_res_wheel::{HiResWheel, HiResWheelCapabilities, HiResWheelMode};
 pub use onboard::{CurrentProfile, OnboardMode, OnboardProfiles, ProfilesDesc};
 pub use report_rate::ReportRate;
+pub use rgb_effects::{RgbClusterInfo, RgbEffectInfo, RgbEffects, RgbEffectsInfo};
+pub use smart_shift::{SmartShift, SmartShiftEnhanced, SmartShiftMode, SmartShiftState};
 
 use crate::error::HidppError;
 

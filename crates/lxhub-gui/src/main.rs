@@ -59,6 +59,8 @@ fn main() {
             ipc::backup_profiles,
             ipc::restore_profiles,
             ipc::apply_lighting,
+            ipc::set_smart_shift,
+            ipc::set_wheel_mode,
             ipc::refresh_diagnostics,
             ipc::get_autostart,
             ipc::set_autostart,

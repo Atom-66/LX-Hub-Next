@@ -17,6 +17,8 @@ pub struct DeviceCapabilities {
     /// Number of physical, user-assignable buttons, not profile-storage slots.
     pub button_count: u8,
     pub has_gshift: bool,
+    #[serde(default)]
+    pub has_smartshift: bool,
     pub max_macros: u16,
 }
 
@@ -35,6 +37,7 @@ impl Default for DeviceCapabilities {
             onboard_profiles: 1,
             button_count: 5,
             has_gshift: false,
+            has_smartshift: false,
             max_macros: 0,
         }
     }
@@ -47,6 +50,10 @@ impl DeviceCapabilities {
 
     pub fn supports_battery(&self) -> bool {
         self.has_battery
+    }
+
+    pub fn supports_smart_shift(&self) -> bool {
+        self.has_smartshift
     }
 
     pub fn supports_rate(&self, rate: PollingRate) -> bool {
@@ -67,6 +74,7 @@ mod tests {
         let caps = DeviceCapabilities::default();
         assert!(!caps.supports_rgb());
         assert!(!caps.supports_battery());
+        assert!(!caps.supports_smart_shift());
         assert!(caps.supports_rate(PollingRate::Hz1000));
         assert!(!caps.supports_rate(PollingRate::Hz2000));
     }
@@ -80,6 +88,15 @@ mod tests {
         };
         assert!(caps.supports_rgb());
         assert!(caps.supports_battery());
+    }
+
+    #[test]
+    fn smart_shift_flag() {
+        let caps = DeviceCapabilities {
+            has_smartshift: true,
+            ..DeviceCapabilities::default()
+        };
+        assert!(caps.supports_smart_shift());
     }
 
     #[test]

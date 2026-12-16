@@ -1,0 +1,61 @@
+id = "mx-anywhere-3s"
+name = "Logitech MX Anywhere 3S"
+vendor_id = 0x046d
+wireless_pids = [0xb037]
+receiver_pids = [0xc548]
+button_count = 6
+onboard_profiles = 1
+has_gshift = false
+has_smartshift = true
+dpi = { min = 200, max = 8000, step = 50 }
+polling_rates = [125]
+rgb_zones = 0
+has_battery = true
+profile_format = 4
+sector_size = 255
+max_macros = 0
+
+[visual]
+photo_url = "https://resource.logitech.com/content/dam/logitech/en/products/mice/mx-anywhere-3s/gallery/mx-anywhere-3s-top-angle-graphite.png"
+
+[[visual.spots]]
+button = 1
+label = "Left"
+x = 26.0
+y = 12.0
+side = "left"
+
+[[visual.spots]]
+button = 2
+label = "Right"
+x = 26.0
+y = 50.0
+side = "left"
+
+[[visual.spots]]
+button = 3
+label = "Wheel"
+x = 26.0
+y = 88.0
+side = "left"
+
+[[visual.spots]]
+button = 4
+label = "Back"
+x = 74.0
+y = 12.0
+side = "right"
+
+[[visual.spots]]
+button = 5
+label = "Forward"
+x = 74.0
+y = 50.0
+side = "right"
+
+[[visual.spots]]
+button = 6
+label = "Mode Shift"
+x = 74.0
+y = 88.0
+side = "right"

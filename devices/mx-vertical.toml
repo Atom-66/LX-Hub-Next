@@ -1,0 +1,48 @@
+id = "mx-vertical"
+name = "Logitech MX Vertical"
+vendor_id = 0x046d
+usb_pids = [0xc08a]
+wireless_pids = [0x407b]
+receiver_pids = [0xc52b]
+button_count = 4
+onboard_profiles = 1
+has_gshift = false
+has_smartshift = false
+dpi = { min = 200, max = 4000, step = 50 }
+polling_rates = [125]
+rgb_zones = 0
+has_battery = true
+profile_format = 4
+sector_size = 255
+max_macros = 0
+
+[visual]
+photo_url = "https://resource.logitech.com/content/dam/logitech/en/products/mice/mx-vertical/gallery/mx-vertical-top-angle-graphite.png"
+
+[[visual.spots]]
+button = 1
+label = "Left"
+x = 26.0
+y = 12.0
+side = "left"
+
+[[visual.spots]]
+button = 2
+label = "Right"
+x = 26.0
+y = 88.0
+side = "left"
+
+[[visual.spots]]
+button = 3
+label = "Wheel"
+x = 74.0
+y = 12.0
+side = "right"
+
+[[visual.spots]]
+button = 4
+label = "Speed Switch"
+x = 74.0
+y = 88.0
+side = "right"

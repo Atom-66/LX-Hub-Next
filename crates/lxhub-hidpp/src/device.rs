@@ -9,8 +9,11 @@ use crate::features::color_led::{ColorLedEffects, LedInfo};
 use crate::features::device_name::{DeviceName, DeviceType};
 use crate::features::dpi::{AdjustableDpi, SensorDpi};
 use crate::features::fw_version::{DeviceFwVersion, FirmwareInfo};
+use crate::features::hi_res_wheel::{HiResWheel, HiResWheelCapabilities, HiResWheelMode};
 use crate::features::onboard::{OnboardProfiles, PROFILE_DIRECTORY_SECTOR, ProfilesDesc};
 use crate::features::report_rate::ReportRate;
+use crate::features::rgb_effects::{RgbClusterInfo, RgbEffectInfo, RgbEffects, RgbEffectsInfo};
+use crate::features::smart_shift::{SmartShift, SmartShiftEnhanced, SmartShiftState};
 use crate::profiles;
 use crate::transport::Transport;
 
@@ -95,6 +98,84 @@ impl<T: Transport> HidppDevice<T> {
         persist: bool,
     ) -> Result<(), HidppError> {
         ColorLedEffects::set_zone_effect(&mut self.client, zone, effect, persist)
+    }
+
+    pub fn rgb_effects_info(&mut self) -> Result<RgbEffectsInfo, HidppError> {
+        RgbEffects::get_info(&mut self.client)
+    }
+
+    /// Number of RGB lighting clusters advertised by feature 0x8071.
+    pub fn rgb_zone_count(&mut self) -> Result<u8, HidppError> {
+        RgbEffects::get_info(&mut self.client).map(|info| info.cluster_count)
+    }
+
+    pub fn rgb_cluster_info(&mut self, cluster: u8) -> Result<RgbClusterInfo, HidppError> {
+        RgbEffects::get_cluster_info(&mut self.client, cluster)
+    }
+
+    pub fn rgb_effect_info(
+        &mut self,
+        cluster: u8,
+        effect_index: u8,
+    ) -> Result<RgbEffectInfo, HidppError> {
+        RgbEffects::get_effect_info(&mut self.client, cluster, effect_index)
+    }
+
+    /// Writes `effect` to RGB `cluster`, resolving the device effect slot whose
+    /// `effect_id` matches the effect's mode byte.
+    pub fn set_rgb_effect(
+        &mut self,
+        cluster: u8,
+        effect: &LightingEffect,
+    ) -> Result<(), HidppError> {
+        let mode = crate::led::encode_effect(effect)[0];
+        let info = RgbEffects::get_cluster_info(&mut self.client, cluster)?;
+        let mut slot = None;
+        for index in 0..info.effect_count {
+            let effect_info = RgbEffects::get_effect_info(&mut self.client, cluster, index)?;
+            if (effect_info.effect_id & 0xFF) as u8 == mode {
+                slot = Some(index);
+                break;
+            }
+        }
+        let slot = slot.unwrap_or(if mode < info.effect_count { mode } else { 0 });
+        RgbEffects::set_cluster_effect(&mut self.client, cluster, slot, effect)
+    }
+
+    /// Reads SmartShift mode/threshold, preferring feature 0x2111 when present.
+    pub fn smart_shift(&mut self) -> Result<SmartShiftState, HidppError> {
+        let enhanced = self.has_feature(SmartShiftEnhanced::FEATURE_ID);
+        if enhanced {
+            SmartShiftEnhanced::get(&mut self.client)
+        } else {
+            SmartShift::get(&mut self.client)
+        }
+    }
+
+    /// Writes SmartShift mode/threshold, preferring feature 0x2111 when present.
+    pub fn set_smart_shift(&mut self, state: SmartShiftState) -> Result<(), HidppError> {
+        let enhanced = self.has_feature(SmartShiftEnhanced::FEATURE_ID);
+        if enhanced {
+            SmartShiftEnhanced::set(&mut self.client, state)
+        } else {
+            SmartShift::set(&mut self.client, state)
+        }
+    }
+
+    pub fn hi_res_wheel_capabilities(&mut self) -> Result<HiResWheelCapabilities, HidppError> {
+        HiResWheel::capabilities(&mut self.client)
+    }
+
+    pub fn hi_res_wheel_mode(&mut self) -> Result<HiResWheelMode, HidppError> {
+        HiResWheel::mode(&mut self.client)
+    }
+
+    pub fn set_hi_res_wheel_mode(&mut self, mode: HiResWheelMode) -> Result<(), HidppError> {
+        HiResWheel::set_mode(&mut self.client, mode)
+    }
+
+    pub fn hi_res_wheel_ratcheted(&mut self) -> Result<bool, HidppError> {
+        HiResWheel::ratchet(&mut self.client)
     }
 
     pub fn profiles_desc(&mut self) -> Result<ProfilesDesc, HidppError> {

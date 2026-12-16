@@ -86,6 +86,16 @@ impl Worker {
                     session.apply_lighting(zone, kind, rgb, period_ms)
                 })
             }
+            Command::SetSmartShift { mode, threshold } => {
+                self.with_session(Some("SmartShift updated"), |session| {
+                    session.set_smart_shift(mode, threshold)
+                })
+            }
+            Command::SetWheelMode { hi_res, inverted } => {
+                self.with_session(Some("Wheel mode updated"), |session| {
+                    session.set_wheel_mode(hi_res, inverted)
+                })
+            }
             Command::RefreshProfiles => self.refresh_profiles(),
             Command::Backup(path) => self.backup(&path),
             Command::Restore(path) => self.restore(&path),

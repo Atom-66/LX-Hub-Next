@@ -1,0 +1,97 @@
+id = "g903-hero"
+name = "Logitech G903 HERO"
+vendor_id = 0x046d
+usb_pids = [0xc091]
+wireless_pids = [0x4087]
+receiver_pids = [0xc539, 0xc53a]
+button_count = 11
+onboard_profiles = 1
+has_gshift = true
+has_smartshift = false
+dpi = { min = 100, max = 16000, step = 50 }
+polling_rates = [125, 250, 500, 1000]
+rgb_zones = 2
+has_battery = true
+profile_format = 2
+sector_size = 255
+max_macros = 0
+
+[visual]
+photo_url = "https://resource.logitechg.com/content/dam/gaming/en/products/g903/g903-hero-gallery-1.png"
+
+[[visual.spots]]
+button = 1
+label = "G1"
+x = 26.0
+y = 12.0
+side = "left"
+
+[[visual.spots]]
+button = 2
+label = "G2"
+x = 26.0
+y = 27.2
+side = "left"
+
+[[visual.spots]]
+button = 3
+label = "G3"
+x = 26.0
+y = 42.4
+side = "left"
+
+[[visual.spots]]
+button = 4
+label = "G4"
+x = 26.0
+y = 57.6
+side = "left"
+
+[[visual.spots]]
+button = 5
+label = "G5"
+x = 26.0
+y = 72.8
+side = "left"
+
+[[visual.spots]]
+button = 6
+label = "G6"
+x = 26.0
+y = 88.0
+side = "left"
+
+[[visual.spots]]
+button = 7
+label = "G7"
+x = 74.0
+y = 12.0
+side = "right"
+
+[[visual.spots]]
+button = 8
+label = "G8"
+x = 74.0
+y = 31.0
+side = "right"
+
+[[visual.spots]]
+button = 9
+label = "G9"
+x = 74.0
+y = 50.0
+side = "right"
+
+[[visual.spots]]
+button = 10
+label = "G10"
+x = 74.0
+y = 69.0
+side = "right"
+
+[[visual.spots]]
+button = 11
+label = "G11"
+x = 74.0
+y = 88.0
+side = "right"

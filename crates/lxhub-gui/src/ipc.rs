@@ -196,6 +196,29 @@ pub async fn apply_lighting(
     })
 }
 
+/// Set the SmartShift wheel mode (0 adaptive, 1 free-spin, 2 ratchet) and threshold (0..=50).
+#[tauri::command]
+pub async fn set_smart_shift(
+    mode: u8,
+    threshold: u8,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::SetSmartShift {
+        mode: mode.min(2),
+        threshold: threshold.min(50),
+    })
+}
+
+/// Toggle high-resolution scrolling and/or inverted direction on the HiRes wheel.
+#[tauri::command]
+pub async fn set_wheel_mode(
+    hi_res: bool,
+    inverted: bool,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::SetWheelMode { hi_res, inverted })
+}
+
 /// Build a privacy-safe diagnostics report from the current session.
 #[tauri::command]
 pub async fn refresh_diagnostics(state: State<'_, WorkerChannel>) -> Result<(), String> {

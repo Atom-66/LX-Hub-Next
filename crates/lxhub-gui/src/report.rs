@@ -8,13 +8,17 @@ use std::fmt::Write as _;
 use crate::messages::DeviceSnapshot;
 
 /// HID++ features reported in diagnostics, in display order.
-pub const KNOWN_FEATURES: [(u16, &str); 7] = [
+pub const KNOWN_FEATURES: [(u16, &str); 11] = [
     (0x0003, "DeviceFwVersion"),
     (0x0005, "DeviceName"),
     (0x1004, "UnifiedBattery"),
+    (0x2110, "SmartShift"),
+    (0x2111, "SmartShiftEnhanced"),
+    (0x2121, "HiResWheel"),
     (0x2201, "AdjustableDpi"),
     (0x8060, "AdjustableReportRate"),
     (0x8070, "ColorLedEffects"),
+    (0x8071, "RgbEffects"),
     (0x8100, "OnboardProfiles"),
 ];
 
@@ -80,12 +84,13 @@ fn write_device(out: &mut String, dev: &DeviceSnapshot, input: &ReportInput) {
     let _ = writeln!(out, "Firmware                : {}", nonempty(&dev.firmware));
     let _ = writeln!(
         out,
-        "Capabilities            : rgb_zones={}, battery={}, profiles={}, buttons={}, gshift={}",
+        "Capabilities            : rgb_zones={}, battery={}, profiles={}, buttons={}, gshift={}, smartshift={}",
         caps.rgb_zones,
         caps.has_battery,
         caps.onboard_profiles,
         caps.button_count,
-        caps.has_gshift
+        caps.has_gshift,
+        caps.has_smartshift
     );
     let _ = writeln!(
         out,

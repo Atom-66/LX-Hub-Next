@@ -91,6 +91,8 @@ pub struct MouseDescriptor {
     pub onboard_profiles: u8,
     #[serde(default)]
     pub has_gshift: bool,
+    #[serde(default)]
+    pub has_smartshift: bool,
     pub dpi: DpiRange,
     #[serde(default)]
     pub polling_rates: Vec<u16>,
@@ -225,6 +227,7 @@ impl MouseDescriptor {
             onboard_profiles: self.onboard_profiles,
             button_count: self.button_count,
             has_gshift: self.has_gshift,
+            has_smartshift: self.has_smartshift,
             max_macros: self.max_macros,
         })
     }
@@ -256,6 +259,7 @@ mod tests {
             button_count: 11,
             onboard_profiles: 5,
             has_gshift: true,
+            has_smartshift: false,
             dpi: DpiRange::new(100, 25600, 50),
             polling_rates: vec![125, 250, 500, 1000],
             rgb_zones: 1,
@@ -402,6 +406,14 @@ mod tests {
     }
 
     #[test]
+    fn smartshift_capability_is_resolved() {
+        let mut d = valid();
+        d.has_smartshift = true;
+        let caps = d.capabilities().unwrap();
+        assert!(caps.has_smartshift);
+    }
+
+    #[test]
     fn matches_by_connection_kind() {
         let d = valid();
         assert_eq!(d.matches(0x046d, 0x1234), Some(ConnectionKind::Usb));
@@ -420,5 +432,6 @@ mod tests {
         assert_eq!(caps.onboard_profiles, 5);
         assert_eq!(caps.button_count, 11);
         assert!(caps.has_gshift);
+        assert!(!caps.has_smartshift);
     }
 }

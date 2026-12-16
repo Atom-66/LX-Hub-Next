@@ -18,6 +18,12 @@ import {
 import { useApp } from "../store";
 import type { AutostartView } from "../types";
 
+const SMARTSHIFT_LABELS: Record<number, string> = {
+  0: "SmartShift",
+  1: "Free-spin",
+  2: "Ratchet",
+};
+
 export function SettingsPage() {
   const { state, call, dispatch } = useApp();
   const { device, devices } = state;
@@ -179,6 +185,24 @@ export function SettingsPage() {
                 label="G-Shift"
                 value={device.hasGshift ? "Supported" : "Not present"}
               />
+              {device.hasSmartshift ? (
+                <>
+                  <Metric
+                    label="SmartShift"
+                    value={`${SMARTSHIFT_LABELS[device.smartshiftMode] ?? "—"} · torque ${device.smartshiftThreshold}`}
+                  />
+                  <Metric
+                    label="HiRes wheel"
+                    value={
+                      device.hasHiResWheel
+                        ? `${device.wheelHiRes ? "High-res" : "Standard"} · ${
+                            device.wheelInverted ? "inverted" : "normal"
+                          }`
+                        : "Not present"
+                    }
+                  />
+                </>
+              ) : null}
               {device.hasBattery ? (
                 <Metric label="Battery" value={device.batteryText || "—"} />
               ) : null}

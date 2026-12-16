@@ -1,0 +1,76 @@
+id = "g-pro-wireless"
+name = "Logitech G PRO Wireless"
+vendor_id = 0x046d
+usb_pids = [0xc088]
+wireless_pids = [0x4079]
+receiver_pids = [0xc539, 0xc53a]
+button_count = 8
+onboard_profiles = 1
+has_gshift = true
+has_smartshift = false
+dpi = { min = 100, max = 16000, step = 50 }
+polling_rates = [125, 250, 500, 1000]
+rgb_zones = 1
+has_battery = true
+profile_format = 3
+sector_size = 255
+max_macros = 0
+
+[visual]
+photo_url = "https://resource.logitechg.com/content/dam/gaming/en/products/g-pro-wireless/g-pro-wireless-gallery-1.png"
+
+[[visual.spots]]
+button = 1
+label = "G1"
+x = 26.0
+y = 12.0
+side = "left"
+
+[[visual.spots]]
+button = 2
+label = "G2"
+x = 26.0
+y = 37.3
+side = "left"
+
+[[visual.spots]]
+button = 3
+label = "G3"
+x = 26.0
+y = 62.7
+side = "left"
+
+[[visual.spots]]
+button = 4
+label = "G4"
+x = 26.0
+y = 88.0
+side = "left"
+
+[[visual.spots]]
+button = 5
+label = "G5"
+x = 74.0
+y = 12.0
+side = "right"
+
+[[visual.spots]]
+button = 6
+label = "G6"
+x = 74.0
+y = 37.3
+side = "right"
+
+[[visual.spots]]
+button = 7
+label = "G7"
+x = 74.0
+y = 62.7
+side = "right"
+
+[[visual.spots]]
+button = 8
+label = "G8"
+x = 74.0
+y = 88.0
+side = "right"

@@ -46,6 +46,14 @@ export const api = {
     periodMs: number,
   ) => invoke<void>("apply_lighting", { zone, kind, r, g, b, periodMs }),
 
+  /** Sets SmartShift mode (0 adaptive, 1 free-spin, 2 ratchet) and torque threshold (0..=50). */
+  setSmartShift: (mode: number, threshold: number) =>
+    invoke<void>("set_smart_shift", { mode, threshold }),
+
+  /** Toggles high-resolution scrolling and/or inverted direction on the HiRes wheel. */
+  setWheelMode: (hiRes: boolean, inverted: boolean) =>
+    invoke<void>("set_wheel_mode", { hiRes, inverted }),
+
   refreshDiagnostics: () => invoke<void>("refresh_diagnostics"),
 
   getAutostart: () => invoke<AutostartView>("get_autostart"),

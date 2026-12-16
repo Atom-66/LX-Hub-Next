@@ -21,6 +21,30 @@ fn real_devices_directory_loads() {
 }
 
 #[test]
+fn no_duplicate_usb_or_wireless_pids_across_descriptors() {
+    let reg = DeviceRegistry::load_dir(devices_dir()).unwrap();
+    let mut usb_seen: std::collections::HashMap<u16, String> = std::collections::HashMap::new();
+    let mut wireless_seen: std::collections::HashMap<u16, String> =
+        std::collections::HashMap::new();
+
+    for device in reg.devices() {
+        for pid in &device.usb_pids {
+            if let Some(other) = usb_seen.insert(*pid, device.id.clone()) {
+                panic!("USB PID {pid:#06x} shared by {other} and {}", device.id);
+            }
+        }
+        for pid in &device.wireless_pids {
+            if let Some(other) = wireless_seen.insert(*pid, device.id.clone()) {
+                panic!("wireless PID {pid:#06x} shared by {other} and {}", device.id);
+            }
+        }
+    }
+
+    assert!(!usb_seen.is_empty(), "expected at least one USB PID");
+    assert!(!wireless_seen.is_empty(), "expected at least one wireless PID");
+}
+
+#[test]
 fn g502x_plus_matches_usb_and_shared_receiver() {
     let reg = DeviceRegistry::load_dir(devices_dir()).unwrap();
 

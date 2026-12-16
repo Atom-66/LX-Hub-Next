@@ -4,7 +4,10 @@
 use lxhub_core::{
     ButtonAction, ButtonAssignment, KeyboardBinding, LightingEffect, PollingRate, Profile, RgbColor,
 };
+use lxhub_hidpp::features::hi_res_wheel::{HiResWheel, HiResWheelMode};
 use lxhub_hidpp::features::onboard::{CurrentProfile, OnboardProfiles};
+use lxhub_hidpp::features::rgb_effects::RgbEffects;
+use lxhub_hidpp::features::smart_shift::{SmartShiftMode, SmartShiftState};
 
 use crate::actions::token_to_action;
 use crate::session::{Session, profile_name};
@@ -154,6 +157,36 @@ impl Session {
         Ok(())
     }
 
+    pub fn set_smart_shift(&mut self, mode: u8, threshold: u8) -> Result<(), String> {
+        if !self.snapshot.capabilities.has_smartshift {
+            return Err("this device has no SmartShift wheel".into());
+        }
+        let state = SmartShiftState {
+            mode: SmartShiftMode::from_byte(mode),
+            threshold: threshold.min(50),
+        };
+        self.device.set_smart_shift(state).map_err(|err| err.to_string())?;
+        self.snapshot.smartshift_mode = state.mode.as_byte();
+        self.snapshot.smartshift_threshold = state.threshold;
+        Ok(())
+    }
+
+    pub fn set_wheel_mode(&mut self, hi_res: bool, inverted: bool) -> Result<(), String> {
+        if !self.device.has_feature(HiResWheel::FEATURE_ID) {
+            return Err("this device has no HiRes wheel control".into());
+        }
+        let current = self.device.hi_res_wheel_mode().unwrap_or(HiResWheelMode {
+            target: true,
+            hi_res: false,
+            inverted: false,
+        });
+        let mode = HiResWheelMode { hi_res, inverted, ..current };
+        self.device.set_hi_res_wheel_mode(mode).map_err(|err| err.to_string())?;
+        self.snapshot.wheel_hi_res = mode.hi_res;
+        self.snapshot.wheel_inverted = mode.inverted;
+        Ok(())
+    }
+
     pub fn apply_lighting(
         &mut self,
         zone: u8,
@@ -171,7 +204,11 @@ impl Session {
             4 => LightingEffect::Wave { period_ms: period },
             other => return Err(format!("unknown lighting effect {other}")),
         };
-        self.device.set_zone_effect(zone, &effect, true).map_err(|err| err.to_string())?;
+        if self.device.has_feature(RgbEffects::FEATURE_ID) {
+            self.device.set_rgb_effect(zone, &effect).map_err(|err| err.to_string())?;
+        } else {
+            self.device.set_zone_effect(zone, &effect, true).map_err(|err| err.to_string())?;
+        }
         Ok(())
     }
 }

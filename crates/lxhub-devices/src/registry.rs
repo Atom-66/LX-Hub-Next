@@ -146,6 +146,7 @@ mod tests {
             button_count: 11,
             onboard_profiles: 5,
             has_gshift: true,
+            has_smartshift: false,
             dpi: DpiRange::new(100, 25600, 50),
             polling_rates: vec![125, 250, 500, 1000],
             rgb_zones: 1,

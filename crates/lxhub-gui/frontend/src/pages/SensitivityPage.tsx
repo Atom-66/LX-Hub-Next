@@ -1,4 +1,5 @@
-import { Crosshair, Gauge, Minus, Plus, Timer } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Crosshair, Gauge, Minus, Plus, RotateCw, Timer } from "lucide-react";
 
 import { api } from "../api";
 import { DpiTrack } from "../components/DpiTrack";
@@ -13,12 +14,28 @@ import {
   SectionTitle,
   Segmented,
   Stage,
+  Switch,
 } from "../components/ui";
 import { useApp } from "../store";
+
+const SMARTSHIFT_MODES = [
+  { value: 0, label: "SmartShift" },
+  { value: 1, label: "Free-spin" },
+  { value: 2, label: "Ratchet" },
+];
 
 export function SensitivityPage() {
   const { state, call } = useApp();
   const { device } = state;
+
+  // Draft torque threshold so dragging the slider does not spam HID++ writes;
+  // the value is committed on release.
+  const [threshold, setThreshold] = useState(0);
+  const devicePath = device?.path;
+  const deviceThreshold = device?.smartshiftThreshold ?? 0;
+  useEffect(() => {
+    setThreshold(deviceThreshold);
+  }, [devicePath, deviceThreshold]);
 
   if (!device || !device.connected) {
     return (
@@ -47,6 +64,13 @@ export function SensitivityPage() {
     value: rate.hz,
     label: `${rate.hz} Hz`,
   }));
+  const commitThreshold = (value: number) => {
+    if (value !== device.smartshiftThreshold) {
+      void call(api.setSmartShift(device.smartshiftMode, value));
+    }
+  };
+  const smartshiftLabel =
+    SMARTSHIFT_MODES.find((entry) => entry.value === device.smartshiftMode)?.label ?? "—";
 
   return (
     <Page>
@@ -100,6 +124,80 @@ export function SensitivityPage() {
           />
         </Card>
 
+        {device.hasSmartshift ? (
+          <Card>
+            <SectionTitle
+              icon={<RotateCw size={17} />}
+              title="SmartShift wheel"
+              subtitle="Adaptive ratchet, free-spin, or locked ratchet for the scroll wheel."
+            />
+            <Segmented<number>
+              value={device.smartshiftMode}
+              options={SMARTSHIFT_MODES}
+              onChange={(mode) =>
+                void call(api.setSmartShift(mode, device.smartshiftThreshold))
+              }
+            />
+            <div className="mt-4">
+              <div className="flex items-center justify-between text-[11px] text-inkMuted">
+                <span>Torque threshold</span>
+                <span className="font-mono text-inkFaint">{threshold}</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={50}
+                value={threshold}
+                onChange={(event) => setThreshold(Number(event.target.value))}
+                onPointerUp={() => commitThreshold(threshold)}
+                onKeyUp={() => commitThreshold(threshold)}
+                className="mt-1.5 w-full accent-accent"
+              />
+              <p className="mt-2 text-[11px] leading-relaxed text-inkFaint">
+                Higher values engage the ratchet sooner while SmartShift is active.
+              </p>
+            </div>
+            {device.hasHiResWheel ? (
+              <div className="mt-4 flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-medium text-ink">
+                      High-resolution scroll
+                    </div>
+                    <p className="mt-0.5 text-xs text-inkFaint">
+                      Report finer wheel steps to the host.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={device.wheelHiRes}
+                    onChange={(next) =>
+                      void call(api.setWheelMode(next, device.wheelInverted))
+                    }
+                    label="High-resolution scroll"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-medium text-ink">
+                      Invert scroll direction
+                    </div>
+                    <p className="mt-0.5 text-xs text-inkFaint">
+                      Flip the wheel's vertical direction.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={device.wheelInverted}
+                    onChange={(next) =>
+                      void call(api.setWheelMode(device.wheelHiRes, next))
+                    }
+                    label="Invert scroll direction"
+                  />
+                </div>
+              </div>
+            ) : null}
+          </Card>
+        ) : null}
+
         <Card>
           <SectionTitle
             icon={<Crosshair size={17} />}
@@ -152,6 +250,9 @@ export function SensitivityPage() {
             <Metric label="Active stage" value={`Stage ${device.activeStage + 1}`} />
             <Metric label="Stages" value={`${device.dpiStages.length}`} />
             <Metric label="Report rate" value={`${device.currentRate} Hz`} />
+            {device.hasSmartshift ? (
+              <Metric label="SmartShift" value={smartshiftLabel} />
+            ) : null}
           </div>
         </div>
       </Stage>

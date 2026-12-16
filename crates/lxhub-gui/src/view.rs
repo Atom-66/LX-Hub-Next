@@ -104,6 +104,12 @@ pub struct SnapshotView {
     pub battery_text: String,
     pub has_rgb: bool,
     pub has_gshift: bool,
+    pub has_smartshift: bool,
+    pub has_hi_res_wheel: bool,
+    pub smartshift_mode: u8,
+    pub smartshift_threshold: u8,
+    pub wheel_hi_res: bool,
+    pub wheel_inverted: bool,
     pub button_count: u8,
     pub dpi_min: u16,
     pub dpi_max: u16,
@@ -292,6 +298,12 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
         battery_text: snapshot.battery_text.clone(),
         has_rgb: caps.supports_rgb(),
         has_gshift: caps.has_gshift,
+        has_smartshift: caps.has_smartshift,
+        has_hi_res_wheel: snapshot.has_hi_res_wheel,
+        smartshift_mode: snapshot.smartshift_mode,
+        smartshift_threshold: snapshot.smartshift_threshold,
+        wheel_hi_res: snapshot.wheel_hi_res,
+        wheel_inverted: snapshot.wheel_inverted,
         button_count: caps.button_count,
         dpi_min: caps.dpi.min,
         dpi_max: caps.dpi.max,
@@ -413,6 +425,11 @@ mod tests {
             )],
             photo_url: None,
             spots: Vec::new(),
+            smartshift_mode: 0,
+            smartshift_threshold: 0,
+            has_hi_res_wheel: false,
+            wheel_hi_res: false,
+            wheel_inverted: false,
         }
     }
 
@@ -488,6 +505,31 @@ mod tests {
         let view = snapshot_view(&snapshot);
         assert!(!view.has_gshift);
         assert!(!view.actions.iter().any(|option| option.token == "gshift"));
+    }
+
+    #[test]
+    fn snapshot_view_projects_smartshift_and_hires_wheel() {
+        let mut snapshot = test_snapshot();
+        snapshot.capabilities.has_smartshift = true;
+        snapshot.has_hi_res_wheel = true;
+        snapshot.smartshift_mode = 2;
+        snapshot.smartshift_threshold = 30;
+        snapshot.wheel_hi_res = true;
+        snapshot.wheel_inverted = true;
+        let json = serde_json::to_value(from_event(Event::Snapshot(snapshot))).unwrap();
+        assert_eq!(json["hasSmartshift"], true);
+        assert_eq!(json["hasHiResWheel"], true);
+        assert_eq!(json["smartshiftMode"], 2);
+        assert_eq!(json["smartshiftThreshold"], 30);
+        assert_eq!(json["wheelHiRes"], true);
+        assert_eq!(json["wheelInverted"], true);
+    }
+
+    #[test]
+    fn snapshot_view_hides_smartshift_when_unsupported() {
+        let view = snapshot_view(&test_snapshot());
+        assert!(!view.has_smartshift);
+        assert!(!view.has_hi_res_wheel);
     }
 
     #[test]

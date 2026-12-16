@@ -1,0 +1,124 @@
+id = "g604-lightspeed"
+name = "Logitech G604 LIGHTSPEED"
+vendor_id = 0x046d
+wireless_pids = [0x4085]
+receiver_pids = [0xc539, 0xc53a]
+button_count = 15
+onboard_profiles = 1
+has_gshift = true
+has_smartshift = false
+dpi = { min = 100, max = 16000, step = 50 }
+polling_rates = [125, 250, 500, 1000]
+rgb_zones = 0
+has_battery = true
+profile_format = 3
+sector_size = 255
+max_macros = 0
+
+[visual]
+photo_url = "https://resource.logitechg.com/content/dam/gaming/en/products/g604/g604-gallery-1.png"
+
+[[visual.spots]]
+button = 1
+label = "G1"
+x = 26.0
+y = 12.0
+side = "left"
+
+[[visual.spots]]
+button = 2
+label = "G2"
+x = 26.0
+y = 22.9
+side = "left"
+
+[[visual.spots]]
+button = 3
+label = "G3"
+x = 26.0
+y = 33.7
+side = "left"
+
+[[visual.spots]]
+button = 4
+label = "G4"
+x = 26.0
+y = 44.6
+side = "left"
+
+[[visual.spots]]
+button = 5
+label = "G5"
+x = 26.0
+y = 55.4
+side = "left"
+
+[[visual.spots]]
+button = 6
+label = "G6"
+x = 26.0
+y = 66.3
+side = "left"
+
+[[visual.spots]]
+button = 7
+label = "G7"
+x = 26.0
+y = 77.1
+side = "left"
+
+[[visual.spots]]
+button = 8
+label = "G8"
+x = 26.0
+y = 88.0
+side = "left"
+
+[[visual.spots]]
+button = 9
+label = "G9"
+x = 74.0
+y = 12.0
+side = "right"
+
+[[visual.spots]]
+button = 10
+label = "G10"
+x = 74.0
+y = 24.7
+side = "right"
+
+[[visual.spots]]
+button = 11
+label = "G11"
+x = 74.0
+y = 37.3
+side = "right"
+
+[[visual.spots]]
+button = 12
+label = "G12"
+x = 74.0
+y = 50.0
+side = "right"
+
+[[visual.spots]]
+button = 13
+label = "G13"
+x = 74.0
+y = 62.7
+side = "right"
+
+[[visual.spots]]
+button = 14
+label = "G14"
+x = 74.0
+y = 75.3
+side = "right"
+
+[[visual.spots]]
+button = 15
+label = "G15"
+x = 74.0
+y = 88.0
+side = "right"

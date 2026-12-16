@@ -70,6 +70,16 @@ export interface SnapshotView {
   batteryText: string;
   hasRgb: boolean;
   hasGshift: boolean;
+  /** True when the device exposes SmartShift (0x2110/0x2111) or HiResWheel (0x2121). */
+  hasSmartshift: boolean;
+  /** True when the device advertises HiResWheel (0x2121). */
+  hasHiResWheel: boolean;
+  /** SmartShift mode: 0 adaptive, 1 free-spin, 2 ratchet. */
+  smartshiftMode: number;
+  /** SmartShift torque threshold (0..=50, higher = ratchet engages sooner). */
+  smartshiftThreshold: number;
+  wheelHiRes: boolean;
+  wheelInverted: boolean;
   buttonCount: number;
   dpiMin: number;
   dpiMax: number;
