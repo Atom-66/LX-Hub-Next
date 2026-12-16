@@ -1,0 +1,10 @@
+[package]
+name = "lxhub-hidpp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lxhub-core.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

@@ -1,0 +1,19 @@
+[package]
+name = "lxhub-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lxhub-gui"
+path = "src/main.rs"
+
+[dependencies]
+lxhub-core.workspace = true
+lxhub-hidpp.workspace = true
+lxhub-devices.workspace = true
+lxhub-daemon.workspace = true
+slint = "1"
+
+[build-dependencies]
+slint-build = "1"

@@ -1,0 +1,14 @@
+[package]
+name = "lxhub-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lxhub"
+path = "src/main.rs"
+
+[dependencies]
+lxhub-core.workspace = true
+lxhub-hidpp.workspace = true
+lxhub-devices.workspace = true

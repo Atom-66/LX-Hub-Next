@@ -1,0 +1,9 @@
+{
+  "recommendations": [
+    "rust-lang.rust-analyzer",
+    "slint.slint",
+    "tamasfe.even-better-toml",
+    "vadimcn.vscode-lldb",
+    "saoudrizwan.claude-dev"
+  ]
+}

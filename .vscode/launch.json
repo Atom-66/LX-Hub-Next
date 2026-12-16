@@ -1,0 +1,25 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "lldb",
+      "request": "launch",
+      "name": "Debug lxhub-gui",
+      "cargo": {
+        "args": ["build", "--bin=lxhub-gui", "--package=lxhub-gui"]
+      },
+      "args": [],
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "type": "lldb",
+      "request": "launch",
+      "name": "Debug lxhub-cli",
+      "cargo": {
+        "args": ["build", "--bin=lxhub", "--package=lxhub-cli"]
+      },
+      "args": [],
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}

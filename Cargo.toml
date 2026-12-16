@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/lxhub-core",
+    "crates/lxhub-hidpp",
+    "crates/lxhub-devices",
+    "crates/lxhub-daemon",
+    "crates/lxhub-cli",
+    "crates/lxhub-gui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+authors = ["ATOM (Atom-66)"]
+repository = "https://github.com/Atom-66/LX-Hub"
+homepage = "https://atomicmc.pl"
+
+[workspace.dependencies]
+lxhub-core = { path = "crates/lxhub-core" }
+lxhub-hidpp = { path = "crates/lxhub-hidpp" }
+lxhub-devices = { path = "crates/lxhub-devices" }
+lxhub-daemon = { path = "crates/lxhub-daemon" }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+thiserror = "2"
+tracing = "0.1"

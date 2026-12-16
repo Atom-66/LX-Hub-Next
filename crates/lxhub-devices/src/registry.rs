@@ -1,0 +1,215 @@
+//! Device registry: loads and indexes [`MouseDescriptor`]s.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::{ConnectionKind, DeviceError, MouseDescriptor};
+
+/// A resolved match between a `(vendor, product)` pair and a device descriptor.
+#[derive(Debug, Clone, Copy)]
+pub struct Lookup<'a> {
+    pub device: &'a MouseDescriptor,
+    pub kind: ConnectionKind,
+}
+
+/// An in-memory index of device descriptors.
+#[derive(Debug, Clone, Default)]
+pub struct DeviceRegistry {
+    devices: Vec<MouseDescriptor>,
+}
+
+impl DeviceRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self { devices: Vec::with_capacity(capacity) }
+    }
+
+    pub fn len(&self) -> usize {
+        self.devices.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.devices.is_empty()
+    }
+
+    pub fn devices(&self) -> &[MouseDescriptor] {
+        &self.devices
+    }
+
+    pub fn get(&self, id: &str) -> Option<&MouseDescriptor> {
+        self.devices.iter().find(|d| d.id == id)
+    }
+
+    /// Validates and inserts a descriptor.
+    pub fn insert(&mut self, device: MouseDescriptor) -> Result<(), DeviceError> {
+        device.validate()?;
+
+        if self.get(&device.id).is_some() {
+            return Err(DeviceError::DuplicateId(device.id.clone()));
+        }
+
+        for existing in &self.devices {
+            for pid in &device.usb_pids {
+                if existing.usb_pids.contains(pid) {
+                    return Err(DeviceError::DuplicatePid {
+                        vid: device.vendor_id,
+                        pid: *pid,
+                        category: ConnectionKind::Usb.as_str(),
+                    });
+                }
+            }
+            for pid in &device.wireless_pids {
+                if existing.wireless_pids.contains(pid) {
+                    return Err(DeviceError::DuplicatePid {
+                        vid: device.vendor_id,
+                        pid: *pid,
+                        category: ConnectionKind::Wireless.as_str(),
+                    });
+                }
+            }
+            // receiver PIDs are intentionally shared across models (a single
+            // LIGHTSPEED dongle pairs with several mice), so they are not
+            // checked for uniqueness.
+        }
+
+        self.devices.push(device);
+        Ok(())
+    }
+
+    /// Finds every descriptor that matches `(vid, pid)` across all connection
+    /// kinds. Receiver PIDs are shared, so this may return multiple entries.
+    pub fn lookup(&self, vid: u16, pid: u16) -> Vec<Lookup<'_>> {
+        let mut found = Vec::new();
+        for device in &self.devices {
+            if let Some(kind) = device.matches(vid, pid) {
+                found.push(Lookup { device, kind });
+            }
+        }
+        found
+    }
+
+    /// Loads every `*.toml` file in `dir`.
+    pub fn load_dir(dir: impl AsRef<Path>) -> Result<Self, DeviceError> {
+        let dir = dir.as_ref();
+        if !dir.is_dir() {
+            return Err(DeviceError::DirNotFound(dir.display().to_string()));
+        }
+
+        let mut paths: Vec<PathBuf> = fs::read_dir(dir)
+            .map_err(|e| DeviceError::Io { path: dir.display().to_string(), source: e })?
+            .filter_map(|entry| entry.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|ext| ext.to_str() == Some("toml")))
+            .collect();
+        paths.sort();
+
+        if paths.is_empty() {
+            return Err(DeviceError::EmptyDir(dir.display().to_string()));
+        }
+
+        let mut registry = DeviceRegistry::with_capacity(paths.len());
+        for path in paths {
+            let raw = fs::read_to_string(&path)
+                .map_err(|e| DeviceError::Io { path: path.display().to_string(), source: e })?;
+            let device: MouseDescriptor = toml::from_str(&raw)
+                .map_err(|e| DeviceError::Toml { path: path.display().to_string(), source: e })?;
+            registry.insert(device)?;
+        }
+        Ok(registry)
+    }
+
+    /// Loads the default descriptor directory. Honors `LXHUB_DEVICES_DIR`;
+    /// otherwise falls back to the workspace `devices/` directory.
+    pub fn load_default() -> Result<Self, DeviceError> {
+        if let Ok(dir) = std::env::var("LXHUB_DEVICES_DIR") {
+            return Self::load_dir(dir);
+        }
+        Self::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../devices"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lxhub_core::DpiRange;
+
+    fn descriptor(id: &str, usb: &[u16], receiver: &[u16]) -> MouseDescriptor {
+        MouseDescriptor {
+            id: id.to_string(),
+            name: format!("Mouse {id}"),
+            vendor_id: 0x046d,
+            usb_pids: usb.to_vec(),
+            wireless_pids: vec![],
+            receiver_pids: receiver.to_vec(),
+            button_count: 11,
+            onboard_profiles: 5,
+            has_gshift: true,
+            dpi: DpiRange::new(100, 25600, 50),
+            polling_rates: vec![125, 250, 500, 1000],
+            rgb_zones: 1,
+            has_battery: false,
+            profile_format: 4,
+            sector_size: 255,
+            max_macros: 0,
+        }
+    }
+
+    #[test]
+    fn insert_and_get() {
+        let mut reg = DeviceRegistry::new();
+        reg.insert(descriptor("a", &[0x1111], &[])).unwrap();
+        assert_eq!(reg.len(), 1);
+        assert!(reg.get("a").is_some());
+        assert!(reg.get("b").is_none());
+    }
+
+    #[test]
+    fn duplicate_id_is_rejected() {
+        let mut reg = DeviceRegistry::new();
+        reg.insert(descriptor("a", &[0x1111], &[])).unwrap();
+        assert!(matches!(
+            reg.insert(descriptor("a", &[0x2222], &[])),
+            Err(DeviceError::DuplicateId(_))
+        ));
+    }
+
+    #[test]
+    fn duplicate_usb_pid_is_rejected() {
+        let mut reg = DeviceRegistry::new();
+        reg.insert(descriptor("a", &[0x1111], &[])).unwrap();
+        assert!(matches!(
+            reg.insert(descriptor("b", &[0x1111], &[])),
+            Err(DeviceError::DuplicatePid { .. })
+        ));
+    }
+
+    #[test]
+    fn shared_receiver_pid_is_allowed() {
+        let mut reg = DeviceRegistry::new();
+        reg.insert(descriptor("a", &[0x1111], &[0x547])).unwrap();
+        reg.insert(descriptor("b", &[0x2222], &[0x547])).unwrap();
+        assert_eq!(reg.len(), 2);
+        assert_eq!(reg.lookup(0x046d, 0x547).len(), 2);
+    }
+
+    #[test]
+    fn lookup_by_kind() {
+        let mut reg = DeviceRegistry::new();
+        reg.insert(descriptor("a", &[0x1111], &[0x547])).unwrap();
+        reg.insert(descriptor("b", &[0x2222], &[])).unwrap();
+
+        let matches = reg.lookup(0x046d, 0x1111);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].device.id, "a");
+        assert_eq!(matches[0].kind, ConnectionKind::Usb);
+
+        let matches = reg.lookup(0x046d, 0x547);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].kind, ConnectionKind::Receiver);
+
+        assert!(reg.lookup(0x046d, 0xdead).is_empty());
+        assert!(reg.lookup(0x0000, 0x1111).is_empty());
+    }
+}

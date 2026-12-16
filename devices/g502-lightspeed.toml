@@ -1,0 +1,16 @@
+id = "g502-lightspeed"
+name = "Logitech G502 LIGHTSPEED"
+vendor_id = 0x046d
+usb_pids = [0xc08d]
+wireless_pids = [0x407f]
+receiver_pids = [0xc539, 0xc53a]
+button_count = 11
+onboard_profiles = 5
+has_gshift = true
+dpi = { min = 100, max = 25600, step = 50 }
+polling_rates = [125, 250, 500, 1000]
+rgb_zones = 2
+has_battery = true
+profile_format = 2
+sector_size = 255
+max_macros = 0

@@ -1,0 +1,96 @@
+export component AppWindow inherits Window {
+    title: "LX-Hub";
+    preferred-width: 1180px;
+    preferred-height: 760px;
+    min-width: 800px;
+    min-height: 600px;
+    background: #0b0d12;
+
+    in-out property <int> active-tab: 0;
+    in-out property <string> device-name: "No mouse connected";
+    in-out property <int> current-dpi: 1600;
+
+    HorizontalLayout {
+        // Left navigation rail
+        Rectangle {
+            width: 88px;
+            background: #10131a;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                Text {
+                    text: "LX";
+                    color: #22d3ee;
+                    font-size: 22px;
+                    font-weight: 800;
+                    horizontal-alignment: center;
+                }
+                Rectangle { height: 1px; background: #1e2430; }
+                for label[idx] in ["DPI", "Buttons", "Profiles", "Macros", "Lights", "Diag"] : Rectangle {
+                    height: 44px;
+                    border-radius: 8px;
+                    background: root.active-tab == idx ? #162231 : transparent;
+                    TouchArea {
+                        clicked => { root.active-tab = idx; }
+                    }
+                    Text {
+                        text: label;
+                        color: root.active-tab == idx ? #22d3ee : #94a3b8;
+                        font-size: 12px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // Main content area
+        VerticalLayout {
+            padding: 28px;
+            spacing: 16px;
+            HorizontalLayout {
+                spacing: 12px;
+                Text {
+                    text: root.device-name;
+                    color: #f1f5f9;
+                    font-size: 22px;
+                    font-weight: 700;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Rectangle {
+                    height: 30px;
+                    border-radius: 15px;
+                    background: #141a24;
+                    border-width: 1px;
+                    border-color: #263040;
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        Text {
+                            text: root.current-dpi + " DPI";
+                            color: #22d3ee;
+                            font-size: 13px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                border-radius: 14px;
+                background: #11151e;
+                border-width: 1px;
+                border-color: #1e2533;
+                Text {
+                    text: "LX-Hub Next · Rust + Slint clean-room workspace ready";
+                    color: #94a3b8;
+                    font-size: 15px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,93 @@
+//! Hardware capability reporting for a device.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{DpiRange, PollingRate};
+
+/// What a device can actually do. Consumers must hide UI for capabilities that
+/// are absent rather than faking them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceCapabilities {
+    pub dpi: DpiRange,
+    #[serde(default)]
+    pub polling_rates: Vec<PollingRate>,
+    pub rgb_zones: u8,
+    pub has_battery: bool,
+    pub onboard_profiles: u8,
+    pub button_count: u8,
+    pub has_gshift: bool,
+    pub max_macros: u16,
+}
+
+impl Default for DeviceCapabilities {
+    fn default() -> Self {
+        Self {
+            dpi: DpiRange::default(),
+            polling_rates: vec![
+                PollingRate::Hz125,
+                PollingRate::Hz250,
+                PollingRate::Hz500,
+                PollingRate::Hz1000,
+            ],
+            rgb_zones: 0,
+            has_battery: false,
+            onboard_profiles: 1,
+            button_count: 5,
+            has_gshift: false,
+            max_macros: 0,
+        }
+    }
+}
+
+impl DeviceCapabilities {
+    pub fn supports_rgb(&self) -> bool {
+        self.rgb_zones > 0
+    }
+
+    pub fn supports_battery(&self) -> bool {
+        self.has_battery
+    }
+
+    pub fn supports_rate(&self, rate: PollingRate) -> bool {
+        self.polling_rates.contains(&rate)
+    }
+
+    pub fn dpi_in_range(&self, dpi: u16) -> bool {
+        self.dpi.contains(dpi)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_capabilities_hide_rgb_and_battery() {
+        let caps = DeviceCapabilities::default();
+        assert!(!caps.supports_rgb());
+        assert!(!caps.supports_battery());
+        assert!(caps.supports_rate(PollingRate::Hz1000));
+        assert!(!caps.supports_rate(PollingRate::Hz2000));
+    }
+
+    #[test]
+    fn rgb_and_battery_flags() {
+        let caps = DeviceCapabilities {
+            rgb_zones: 8,
+            has_battery: true,
+            ..DeviceCapabilities::default()
+        };
+        assert!(caps.supports_rgb());
+        assert!(caps.supports_battery());
+    }
+
+    #[test]
+    fn dpi_range_check_delegates() {
+        let caps = DeviceCapabilities {
+            dpi: DpiRange::new(200, 12000, 50),
+            ..DeviceCapabilities::default()
+        };
+        assert!(caps.dpi_in_range(1600));
+        assert!(!caps.dpi_in_range(100));
+    }
+}

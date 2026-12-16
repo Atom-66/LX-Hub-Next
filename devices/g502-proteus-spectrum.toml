@@ -1,0 +1,14 @@
+id = "g502-proteus-spectrum"
+name = "Logitech G502 Proteus Spectrum"
+vendor_id = 0x046d
+usb_pids = [0xc332]
+button_count = 11
+onboard_profiles = 3
+has_gshift = true
+dpi = { min = 200, max = 12000, step = 50 }
+polling_rates = [125, 250, 500, 1000]
+rgb_zones = 2
+has_battery = false
+profile_format = 2
+sector_size = 256
+max_macros = 0

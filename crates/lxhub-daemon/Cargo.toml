@@ -1,0 +1,11 @@
+[package]
+name = "lxhub-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lxhub-core.workspace = true
+lxhub-hidpp.workspace = true
+lxhub-devices.workspace = true
+tracing.workspace = true

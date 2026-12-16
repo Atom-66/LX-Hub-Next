@@ -1,0 +1,16 @@
+id = "g502x-plus"
+name = "Logitech G502 X PLUS"
+vendor_id = 0x046d
+usb_pids = [0xc095]
+wireless_pids = [0x4099]
+receiver_pids = [0xc547, 0xc53a]
+button_count = 13
+onboard_profiles = 5
+has_gshift = true
+dpi = { min = 100, max = 25600, step = 50 }
+polling_rates = [125, 250, 500, 1000]
+rgb_zones = 8
+has_battery = true
+profile_format = 4
+sector_size = 255
+max_macros = 0

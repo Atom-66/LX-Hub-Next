@@ -1,0 +1,18 @@
+# LX-Hub Next — Engineering & DeepSeek Workflow Rules
+
+## Clean-room & Licensing
+- All Rust and Slint source code in this workspace is written from scratch. Never copy/paste source code from external repositories.
+- You MAY use public HID++ 2.0 / 4.2 protocol specifications, hardware notes, USB VID/PID tables, button slot mappings, and onboard memory byte-layout documentation (e.g., Logitech `cpg-docs`, `libratbag`, `Solaar`, `cvuchener/hidpp`, `OpenRGB`, and hardware probes) as technical references for wire-format interoperability.
+- Brand owner & maintainer: ATOM (Atom-66), https://atomicmc.pl, App ID `pl.atomicmc.lxhub`.
+
+## Modularity & Token Efficiency
+- Work on ONE crate at a time (`lxhub-core`, `lxhub-hidpp`, `lxhub-devices`, `lxhub-daemon`, `lxhub-cli`, `lxhub-gui`).
+- Never hardcode mouse-specific constants in `lxhub-hidpp` or `lxhub-gui`; every mouse model belongs in `devices/*.toml` loaded by `lxhub-devices`.
+- Keep files focused (<300 lines each) so context stays small and prompt cache hits stay high.
+- Run `cargo check -p <crate>` and `cargo test -p <crate>` after every logical change before moving on.
+
+## Performance & UI Quality (Slint)
+- Zero polling loops on the UI thread; all HID++ I/O runs on a dedicated worker thread communicating via channels.
+- Dark modern desktop aesthetic (`#0b0d12` void, `#11151e` surface, `#22d3ee` accent, crisp typography, smooth hover/active states, responsive 800x600..3840x2160 layout, HiDPI-native).
+- Never fake hardware capabilities: hide RGB/battery controls when `DeviceCapabilities` reports they are absent.
+- Every UI change must compile cleanly with `cargo check -p lxhub-gui` and support live preview in VS Code Slint extension.
