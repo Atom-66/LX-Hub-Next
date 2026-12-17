@@ -1,3 +1,4 @@
+import { useLanguage } from "../i18n";
 import { useEffect, useState } from "react";
 import { Crosshair, Gauge, Minus, Plus, RotateCw, Timer } from "lucide-react";
 
@@ -18,13 +19,13 @@ import {
 } from "../components/ui";
 import { useApp } from "../store";
 
-const SMARTSHIFT_MODES = [
-  { value: 0, label: "SmartShift" },
-  { value: 1, label: "Free-spin" },
-  { value: 2, label: "Ratchet" },
-];
-
 export function SensitivityPage() {
+  const { t } = useLanguage();
+  const SMARTSHIFT_MODES = [
+    { value: 0, label: "SmartShift" },
+    { value: 1, label: t("Free-spin") },
+    { value: 2, label: t("Ratchet") },
+  ];
   const { state, call } = useApp();
   const { device } = state;
 
@@ -43,8 +44,8 @@ export function SensitivityPage() {
         <Stage>
           <EmptyState
             icon={<Gauge size={22} />}
-            title="No mouse connected"
-            hint="Plug in a Logitech HID++ mouse or pick one from the device list to tune its sensor."
+            title={t("No mouse connected")}
+            hint={t("Plug in a Logitech HID++ mouse or pick one from the device list to tune its sensor.")}
           />
         </Stage>
       </Page>
@@ -77,15 +78,15 @@ export function SensitivityPage() {
       <LeftPanel>
         <SectionTitle
           icon={<Gauge size={18} />}
-          title="Sensitivity"
-          subtitle="Live sensor resolution and USB report rate."
+          title={t("Sensitivity")}
+          subtitle={t("Live sensor resolution and USB report rate.")}
         />
 
         <Card>
           <div className="flex items-center justify-between gap-3">
             <Button
               variant="subtle"
-              aria-label="Decrease DPI"
+              aria-label={t("Decrease DPI")}
               disabled={device.currentDpi <= device.dpiMin}
               onClick={() => nudge(-step)}
               icon={<Minus size={16} />}
@@ -100,22 +101,22 @@ export function SensitivityPage() {
             </div>
             <Button
               variant="subtle"
-              aria-label="Increase DPI"
+              aria-label={t("Increase DPI")}
               disabled={device.currentDpi >= device.dpiMax}
               onClick={() => nudge(step)}
               icon={<Plus size={16} />}
             />
           </div>
           <p className="mt-4 text-center text-[11px] text-inkFaint">
-            Range {device.dpiMin}–{device.dpiMax} · step {step}
+            {t("Range {min}–{max} · step {step}", { min: device.dpiMin, max: device.dpiMax, step })}
           </p>
         </Card>
 
         <Card>
           <SectionTitle
             icon={<Timer size={17} />}
-            title="Report rate"
-            subtitle="How often the sensor reports to the host."
+            title={t("Report rate")}
+            subtitle={t("How often the sensor reports to the host.")}
           />
           <Segmented
             value={device.currentRate}
@@ -128,8 +129,8 @@ export function SensitivityPage() {
           <Card>
             <SectionTitle
               icon={<RotateCw size={17} />}
-              title="SmartShift wheel"
-              subtitle="Adaptive ratchet, free-spin, or locked ratchet for the scroll wheel."
+              title={t("SmartShift wheel")}
+              subtitle={t("Adaptive ratchet, free-spin, or locked ratchet for the scroll wheel.")}
             />
             <Segmented<number>
               value={device.smartshiftMode}
@@ -140,7 +141,7 @@ export function SensitivityPage() {
             />
             <div className="mt-4">
               <div className="flex items-center justify-between text-[11px] text-inkMuted">
-                <span>Torque threshold</span>
+                <span>{t("Torque threshold")}</span>
                 <span className="font-mono text-inkFaint">{threshold}</span>
               </div>
               <input
@@ -148,13 +149,14 @@ export function SensitivityPage() {
                 min={0}
                 max={50}
                 value={threshold}
+                aria-label={t("Torque threshold")}
                 onChange={(event) => setThreshold(Number(event.target.value))}
                 onPointerUp={() => commitThreshold(threshold)}
                 onKeyUp={() => commitThreshold(threshold)}
                 className="mt-1.5 w-full accent-accent"
               />
               <p className="mt-2 text-[11px] leading-relaxed text-inkFaint">
-                Higher values engage the ratchet sooner while SmartShift is active.
+                {t("Higher values engage the ratchet sooner while SmartShift is active.")}
               </p>
             </div>
             {device.hasHiResWheel ? (
@@ -162,10 +164,10 @@ export function SensitivityPage() {
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <div className="text-sm font-medium text-ink">
-                      High-resolution scroll
+                      {t("High-resolution scroll")}
                     </div>
                     <p className="mt-0.5 text-xs text-inkFaint">
-                      Report finer wheel steps to the host.
+                      {t("Report finer wheel steps to the host.")}
                     </p>
                   </div>
                   <Switch
@@ -173,16 +175,16 @@ export function SensitivityPage() {
                     onChange={(next) =>
                       void call(api.setWheelMode(next, device.wheelInverted))
                     }
-                    label="High-resolution scroll"
+                    label={t("High-resolution scroll")}
                   />
                 </div>
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <div className="text-sm font-medium text-ink">
-                      Invert scroll direction
+                      {t("Invert scroll direction")}
                     </div>
                     <p className="mt-0.5 text-xs text-inkFaint">
-                      Flip the wheel's vertical direction.
+                      {t("Flip the wheel's vertical direction.")}
                     </p>
                   </div>
                   <Switch
@@ -190,7 +192,7 @@ export function SensitivityPage() {
                     onChange={(next) =>
                       void call(api.setWheelMode(device.wheelHiRes, next))
                     }
-                    label="Invert scroll direction"
+                    label={t("Invert scroll direction")}
                   />
                 </div>
               </div>
@@ -201,8 +203,8 @@ export function SensitivityPage() {
         <Card>
           <SectionTitle
             icon={<Crosshair size={17} />}
-            title="DPI stages"
-            subtitle="Pick which onboard stage the DPI button cycles from."
+            title={t("DPI stages")}
+            subtitle={t("Pick which onboard stage the DPI button cycles from.")}
           />
           <div className="flex flex-col gap-2">
             {device.dpiStages.map((stage) => (
@@ -217,12 +219,12 @@ export function SensitivityPage() {
                     : "border-line bg-panel/50 text-inkMuted hover:border-lineStrong hover:text-ink",
                 )}
               >
-                <span>Stage {stage.index + 1}</span>
+                <span>{t("Stage {number}", { number: stage.index + 1 })}</span>
                 <span className="font-mono text-xs">{stage.dpi} DPI</span>
               </button>
             ))}
             {device.dpiStages.length === 0 ? (
-              <p className="text-xs text-inkFaint">This device exposes no onboard DPI stages.</p>
+              <p className="text-xs text-inkFaint">{t("This device exposes no onboard DPI stages.")}</p>
             ) : null}
           </div>
         </Card>
@@ -232,8 +234,8 @@ export function SensitivityPage() {
         <div className="flex flex-1 flex-col justify-center gap-6 px-10 py-8">
           <SectionTitle
             icon={<Crosshair size={18} />}
-            title="DPI track"
-            subtitle="Drag a node to edit its saved value, or drag the playhead to set live DPI. The scale is logarithmic."
+            title={t("DPI track")}
+            subtitle={t("Drag a node to edit its saved value, or drag the playhead to set live DPI. The scale is logarithmic.")}
           />
           <DpiTrack
             min={device.dpiMin}
@@ -247,9 +249,9 @@ export function SensitivityPage() {
             onEditStage={(stage, dpi) => void call(api.editStageDpi(stage, dpi))}
           />
           <div className="grid grid-cols-3 gap-3">
-            <Metric label="Active stage" value={`Stage ${device.activeStage + 1}`} />
-            <Metric label="Stages" value={`${device.dpiStages.length}`} />
-            <Metric label="Report rate" value={`${device.currentRate} Hz`} />
+            <Metric label={t("Active stage")} value={t("Stage {number}", { number: device.activeStage + 1 })} />
+            <Metric label={t("Stages")} value={`${device.dpiStages.length}`} />
+            <Metric label={t("Report rate")} value={`${device.currentRate} Hz`} />
             {device.hasSmartshift ? (
               <Metric label="SmartShift" value={smartshiftLabel} />
             ) : null}

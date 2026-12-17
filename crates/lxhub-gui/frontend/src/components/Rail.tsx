@@ -1,3 +1,4 @@
+import { useLanguage } from "../i18n";
 import {
   Activity,
   Gamepad2,
@@ -23,20 +24,6 @@ interface RailItem {
   icon: LucideIcon;
 }
 
-const ITEMS: RailItem[] = [
-  { tab: "sensitivity", label: "Sensitivity", icon: Gauge },
-  { tab: "assignments", label: "Buttons", icon: Mouse },
-  { tab: "profiles", label: "Profiles", icon: Layers },
-  { tab: "lighting", label: "Lighting", icon: Lightbulb },
-  { tab: "gameMode", label: "Game Mode", icon: Gamepad2 },
-  { tab: "gkeys", label: "G-Keys", icon: KeyRound },
-  { tab: "equalizer", label: "Equalizer", icon: SlidersHorizontal },
-  { tab: "microphone", label: "Mic", icon: Mic },
-  { tab: "diagnostics", label: "Diagnostics", icon: Activity },
-  { tab: "settings", label: "Devices", icon: Settings },
-  { tab: "about", label: "About", icon: Info },
-];
-
 export function Rail({
   active,
   onSelect,
@@ -46,6 +33,20 @@ export function Rail({
   onSelect: (tab: Tab) => void;
   device: SnapshotView | null;
 }) {
+  const { t } = useLanguage();
+  const ITEMS: RailItem[] = [
+    { tab: "sensitivity", label: t("Sensitivity"), icon: Gauge },
+    { tab: "assignments", label: t("Buttons"), icon: Mouse },
+    { tab: "profiles", label: t("Profiles"), icon: Layers },
+    { tab: "lighting", label: t("Lighting"), icon: Lightbulb },
+    { tab: "gameMode", label: t("Game Mode"), icon: Gamepad2 },
+    { tab: "gkeys", label: t("G-Keys"), icon: KeyRound },
+    { tab: "equalizer", label: t("Equalizer"), icon: SlidersHorizontal },
+    { tab: "microphone", label: t("Mic"), icon: Mic },
+    { tab: "diagnostics", label: t("Diagnostics"), icon: Activity },
+    { tab: "settings", label: t("Devices"), icon: Settings },
+    { tab: "about", label: t("About"), icon: Info },
+  ];
   const visible = visibleTabs(device);
   return (
     <nav className="flex w-[72px] shrink-0 flex-col items-center gap-1.5 border-r border-line bg-panel/70 py-4">

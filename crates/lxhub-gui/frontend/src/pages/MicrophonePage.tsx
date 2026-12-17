@@ -1,3 +1,4 @@
+import { useLanguage } from "../i18n";
 import { useEffect, useState } from "react";
 import { Mic, MicOff, Moon, Volume2 } from "lucide-react";
 
@@ -15,16 +16,16 @@ import {
 } from "../components/ui";
 import { useApp } from "../store";
 
-const SLEEP_OPTIONS = [
-  { value: 0, label: "Never" },
-  { value: 5, label: "5 min" },
-  { value: 10, label: "10 min" },
-  { value: 15, label: "15 min" },
-  { value: 30, label: "30 min" },
-  { value: 60, label: "60 min" },
-];
-
 export function MicrophonePage() {
+  const { deviceText, t } = useLanguage();
+  const SLEEP_OPTIONS = [
+    { value: 0, label: t("Never") },
+    { value: 5, label: "5 min" },
+    { value: 10, label: "10 min" },
+    { value: 15, label: "15 min" },
+    { value: 30, label: "30 min" },
+    { value: 60, label: "60 min" },
+  ];
   const { state, call } = useApp();
   const { device } = state;
   const [gainDraft, setGainDraft] = useState(100);
@@ -51,8 +52,8 @@ export function MicrophonePage() {
         <Stage>
           <EmptyState
             icon={<Mic size={22} />}
-            title="No microphone controls"
-            hint="Select a headset or microphone in the device switcher to adjust gain and mute."
+            title={t("No microphone controls")}
+            hint={t("Select a headset or microphone in the device switcher to adjust gain and mute.")}
           />
         </Stage>
       </Page>
@@ -75,27 +76,27 @@ export function MicrophonePage() {
       <LeftPanel>
         <SectionTitle
           icon={<Mic size={18} />}
-          title="Microphone"
-          subtitle="Capture gain, mute state, and headset monitoring."
+          title={t("Microphone")}
+          subtitle={t("Capture gain, mute state, and headset monitoring.")}
         />
 
         {hasMic ? (
           <Card>
             <SectionTitle
               icon={audio.micMuted ? <MicOff size={16} /> : <Mic size={16} />}
-              title="Mute"
-              subtitle="Mutes the capture source through the system mixer."
+              title={t("Mute")}
+              subtitle={t("Mutes the capture source through the system mixer.")}
               right={
                 <Switch
                   checked={audio.micMuted}
                   onChange={(next) => void call(api.setMicMute(next))}
-                  label="Microphone mute"
+                  label={t("Microphone mute")}
                 />
               }
             />
             <div className="mt-2">
               <div className="flex items-center justify-between text-[11px] text-inkMuted">
-                <span>Input gain</span>
+                <span>{t("Input gain")}</span>
                 <span className="font-mono text-inkFaint">{gainDraft}%</span>
               </div>
               <input
@@ -104,7 +105,7 @@ export function MicrophonePage() {
                 max={100}
                 step={1}
                 value={gainDraft}
-                aria-label="Microphone gain"
+                aria-label={t("Microphone gain")}
                 onChange={(event) => setGainDraft(Number(event.target.value))}
                 onPointerUp={commitGain}
                 onKeyUp={commitGain}
@@ -118,11 +119,11 @@ export function MicrophonePage() {
           <Card>
             <SectionTitle
               icon={<Volume2 size={16} />}
-              title="Sidetone"
-              subtitle="Mic monitoring level in the headset speakers."
+              title={t("Sidetone")}
+              subtitle={t("Mic monitoring level in the headset speakers.")}
             />
             <div className="flex items-center justify-between text-[11px] text-inkMuted">
-              <span>Monitoring</span>
+              <span>{t("Monitoring")}</span>
               <span className="font-mono text-inkFaint">{sidetoneDraft}%</span>
             </div>
             <input
@@ -131,7 +132,7 @@ export function MicrophonePage() {
               max={100}
               step={1}
               value={sidetoneDraft}
-              aria-label="Sidetone level"
+              aria-label={t("Sidetone level")}
               onChange={(event) => setSidetoneDraft(Number(event.target.value))}
               onPointerUp={commitSidetone}
               onKeyUp={commitSidetone}
@@ -144,8 +145,8 @@ export function MicrophonePage() {
           <Card>
             <SectionTitle
               icon={<Moon size={16} />}
-              title="Auto-sleep"
-              subtitle="Turn the headset off after this much inactivity."
+              title={t("Auto-sleep")}
+              subtitle={t("Turn the headset off after this much inactivity.")}
             />
             <Segmented<number>
               value={audio.autoSleepMinutes}
@@ -160,27 +161,27 @@ export function MicrophonePage() {
         <div className="flex flex-1 flex-col justify-center gap-6 px-10 py-8">
           <SectionTitle
             icon={<Mic size={18} />}
-            title="Capture overview"
-            subtitle="Live audio state for the active device."
+            title={t("Capture overview")}
+            subtitle={t("Live audio state for the active device.")}
           />
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             {hasMic ? (
               <>
-                <Metric label="Gain" value={`${audio.micGain}%`} />
-                <Metric label="Mute" value={audio.micMuted ? "Muted" : "Live"} />
+                <Metric label={t("Gain")} value={`${audio.micGain}%`} />
+                <Metric label={t("Mute")} value={audio.micMuted ? t("Muted") : t("Live")} />
               </>
             ) : null}
             {audio.hasSidetone ? (
-              <Metric label="Sidetone" value={`${audio.sidetone}%`} />
+              <Metric label={t("Sidetone")} value={`${audio.sidetone}%`} />
             ) : null}
             {audio.hasAutoSleep ? (
               <Metric
-                label="Auto-sleep"
-                value={audio.autoSleepMinutes === 0 ? "Never" : `${audio.autoSleepMinutes} min`}
+                label={t("Auto-sleep")}
+                value={audio.autoSleepMinutes === 0 ? t("Never") : `${audio.autoSleepMinutes} min`}
               />
             ) : null}
             {device.hasBattery && device.batteryText ? (
-              <Metric label="Battery" value={device.batteryText} />
+              <Metric label={t("Battery")} value={deviceText(device.batteryText)} />
             ) : null}
           </div>
         </div>

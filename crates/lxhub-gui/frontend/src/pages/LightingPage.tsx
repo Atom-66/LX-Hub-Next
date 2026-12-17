@@ -1,3 +1,4 @@
+import { useLanguage } from "../i18n";
 import { Activity, Check, Lightbulb, Power, RefreshCw, Sparkles, Zap } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -21,25 +22,6 @@ import { useApp } from "../store";
 import type { Rgb } from "../types";
 import { KeyboardLighting } from "./KeyboardLighting";
 
-const EFFECTS: Array<{ kind: number; label: string }> = [
-  { kind: 0, label: "Off" },
-  { kind: 1, label: "Static" },
-  { kind: 2, label: "Breathing" },
-  { kind: 3, label: "Cycle" },
-  { kind: 4, label: "Wave" },
-];
-
-const PRESETS: Array<{ label: string; color: Rgb }> = [
-  { label: "Cyan", color: { r: 34, g: 211, b: 238 } },
-  { label: "Blue", color: { r: 59, g: 130, b: 246 } },
-  { label: "Violet", color: { r: 139, g: 92, b: 246 } },
-  { label: "Magenta", color: { r: 236, g: 72, b: 153 } },
-  { label: "Red", color: { r: 239, g: 68, b: 68 } },
-  { label: "Amber", color: { r: 245, g: 158, b: 11 } },
-  { label: "Green", color: { r: 34, g: 197, b: 94 } },
-  { label: "White", color: { r: 241, g: 245, b: 249 } },
-];
-
 function effectIcon(kind: number): ReactNode {
   switch (kind) {
     case 0:
@@ -56,6 +38,24 @@ function effectIcon(kind: number): ReactNode {
 }
 
 export function LightingPage() {
+  const { t, language } = useLanguage();
+  const EFFECTS: Array<{ kind: number; label: string }> = [
+    { kind: 0, label: t("Off") },
+    { kind: 1, label: t("Static") },
+    { kind: 2, label: t("Breathing") },
+    { kind: 3, label: t("Cycle") },
+    { kind: 4, label: t("Wave") },
+  ];
+  const PRESETS: Array<{ label: string; color: Rgb }> = [
+    { label: t("Cyan"), color: { r: 34, g: 211, b: 238 } },
+    { label: t("Blue"), color: { r: 59, g: 130, b: 246 } },
+    { label: t("Violet"), color: { r: 139, g: 92, b: 246 } },
+    { label: t("Magenta"), color: { r: 236, g: 72, b: 153 } },
+    { label: t("Red"), color: { r: 239, g: 68, b: 68 } },
+    { label: t("Amber"), color: { r: 245, g: 158, b: 11 } },
+    { label: t("Green"), color: { r: 34, g: 197, b: 94 } },
+    { label: t("White"), color: { r: 241, g: 245, b: 249 } },
+  ];
   const { state, dispatch, call } = useApp();
   const { device, ledZone, effect, color, brightness, breathingPeriod } = state;
 
@@ -69,8 +69,8 @@ export function LightingPage() {
         <Stage>
           <EmptyState
             icon={<Lightbulb size={22} />}
-            title="No RGB lighting"
-            hint="This device does not expose any controllable lighting zones."
+            title={t("No RGB lighting")}
+            hint={t("This device does not expose any controllable lighting zones.")}
           />
         </Stage>
       </Page>
@@ -84,7 +84,7 @@ export function LightingPage() {
   const animated = effect >= 2;
   const zoneOptions = Array.from({ length: device.ledZones }, (_, index) => ({
     value: index,
-    label: `Zone ${index + 1}`,
+    label: t("Zone {number}", { number: index + 1 }),
   }));
 
   const apply = () => {
@@ -99,12 +99,12 @@ export function LightingPage() {
       <LeftPanel>
         <SectionTitle
           icon={<Lightbulb size={18} />}
-          title="Lighting"
-          subtitle="Per-zone RGB effects written straight to the device."
+          title={t("Lighting")}
+          subtitle={t("Per-zone RGB effects written straight to the device.")}
         />
 
         <Card>
-          <SectionTitle icon={<Sparkles size={16} />} title="Zone" />
+          <SectionTitle icon={<Sparkles size={16} />} title={t("Zone")} />
           <Segmented<number>
             value={ledZone}
             options={zoneOptions}
@@ -113,7 +113,7 @@ export function LightingPage() {
         </Card>
 
         <Card>
-          <SectionTitle icon={<Zap size={16} />} title="Effect" />
+          <SectionTitle icon={<Zap size={16} />} title={t("Effect")} />
           <div className="grid grid-cols-2 gap-1.5">
             {EFFECTS.map((entry) => {
               const active = entry.kind === effect;
@@ -140,8 +140,8 @@ export function LightingPage() {
         <Card>
           <SectionTitle
             icon={<Lightbulb size={16} />}
-            title="Color"
-            subtitle="Pick a hue, then dial in saturation and value."
+            title={t("Color")}
+            subtitle={t("Pick a hue, then dial in saturation and value.")}
           />
           <ColorWheel
             color={color}
@@ -168,7 +168,7 @@ export function LightingPage() {
 
           <div className="mt-5">
             <div className="flex items-center justify-between text-[11px] text-inkMuted">
-              <span>Brightness</span>
+              <span>{t("Brightness")}</span>
               <span className="font-mono text-inkFaint">{brightness}%</span>
             </div>
             <input
@@ -176,6 +176,7 @@ export function LightingPage() {
               min={0}
               max={100}
               value={brightness}
+              aria-label={t("Brightness")}
               onChange={(event) =>
                 dispatch({ type: "brightness", payload: Number(event.target.value) })
               }
@@ -186,9 +187,9 @@ export function LightingPage() {
           {periodsUsed ? (
             <div className="mt-4">
               <div className="flex items-center justify-between text-[11px] text-inkMuted">
-                <span>Period</span>
+                <span>{t("Period")}</span>
                 <span className="font-mono text-inkFaint">
-                  {(breathingPeriod / 1000).toFixed(1)} s
+                  {(breathingPeriod / 1000).toLocaleString(language, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s
                 </span>
               </div>
               <input
@@ -197,6 +198,7 @@ export function LightingPage() {
                 max={8000}
                 step={100}
                 value={breathingPeriod}
+                aria-label={t("Period")}
                 onChange={(event) =>
                   dispatch({
                     type: "breathingPeriod",
@@ -214,11 +216,10 @@ export function LightingPage() {
             icon={<Check size={16} />}
             onClick={apply}
           >
-            Apply to zone {ledZone + 1}
+            {t("Apply to zone {number}", { number: ledZone + 1 })}
           </Button>
           <p className="mt-3 text-[11px] leading-relaxed text-inkFaint">
-            Brightness is applied by scaling the RGB color; HID++ on this device
-            exposes no standalone brightness control.
+            {t("Brightness is applied by scaling the RGB color; HID++ on this device exposes no standalone brightness control.")}
           </p>
         </Card>
       </LeftPanel>
@@ -255,7 +256,7 @@ export function LightingPage() {
               style={{ background: scaledCss }}
             />
             <span className="text-sm font-medium text-ink">
-              {EFFECTS.find((entry) => entry.kind === effect)?.label ?? "Off"}
+              {EFFECTS.find((entry) => entry.kind === effect)?.label ?? t("Off")}
             </span>
             <span className="font-mono text-xs text-inkFaint">{scaledHex}</span>
           </div>

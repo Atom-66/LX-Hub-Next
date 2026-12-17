@@ -1,3 +1,4 @@
+import { useLanguage } from "../i18n";
 import {
   BatteryMedium,
   Bluetooth,
@@ -14,12 +15,13 @@ import { useApp } from "../store";
 import { cn, Pill } from "./ui";
 
 export function TopBar() {
+  const { deviceName, profileName, deviceText, t } = useLanguage();
   const { state, dispatch, call } = useApp();
   const { device, devices, busy } = state;
 
   const displayModel = device
-    ? device.modelName.trim() || device.modelId.trim() || device.deviceName
-    : "No device";
+    ? device.modelName.trim() || device.modelId.trim() || deviceName(device.deviceName)
+    : t("No device");
   const mouse = isMouseCategory(device);
 
   return (
@@ -27,11 +29,11 @@ export function TopBar() {
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <h1 className="truncate text-sm font-semibold text-ink">
-            {device?.connected ? device.deviceName : "Waiting for a device"}
+            {device?.connected ? deviceName(device.deviceName) : t("Waiting for a device")}
           </h1>
           {device?.connected ? (
             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-inkFaint">
-              {categoryLabel(device)}
+              {t(categoryLabel(device))}
             </span>
           ) : null}
           {device?.connection ? (
@@ -41,12 +43,12 @@ export function TopBar() {
               ) : (
                 <Usb size={12} />
               )}
-              {device.connection}
+              {deviceText(device.connection)}
             </span>
           ) : null}
         </div>
         <p className="truncate font-mono text-[11px] text-inkFaint">
-          {device?.connected ? displayModel : "Connect a supported Logitech device to begin"}
+          {device?.connected ? displayModel : t("Connect a supported Logitech device to begin")}
         </p>
       </div>
 
@@ -80,7 +82,7 @@ export function TopBar() {
           <>
             {mouse ? (
               <>
-                <Pill icon={<Layers size={12} />}>{device.activeProfileName}</Pill>
+                <Pill icon={<Layers size={12} />}>{profileName(device.activeProfileName)}</Pill>
                 <Pill icon={<Gauge size={12} />} tone="accent">
                   {device.currentDpi} DPI
                 </Pill>
@@ -89,7 +91,7 @@ export function TopBar() {
             ) : null}
             {device.hasBattery && device.batteryText ? (
               <Pill icon={<BatteryMedium size={12} />} tone="success">
-                {device.batteryText}
+                {deviceText(device.batteryText)}
               </Pill>
             ) : null}
           </>
@@ -101,7 +103,7 @@ export function TopBar() {
             void call(api.refreshDevices());
           }}
           className="icon-tile"
-          title="Rescan devices"
+          title={t("Rescan devices")}
         >
           <RefreshCw size={16} className={cn(busy && "animate-spin")} />
         </button>

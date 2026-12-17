@@ -1,3 +1,4 @@
+import { useLanguage } from "../i18n";
 import { Activity, Check, Copy, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -15,8 +16,10 @@ import {
 import { useApp } from "../store";
 
 export function DiagnosticsPage() {
+  const { t, deviceText } = useLanguage();
   const { state, call } = useApp();
   const { diagnostics } = state;
+  const report = diagnostics.text.split("\n").map(deviceText).join("\n");
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
 
@@ -30,7 +33,7 @@ export function DiagnosticsPage() {
   const copy = async () => {
     if (!diagnostics.text) return;
     try {
-      await navigator.clipboard.writeText(diagnostics.text);
+      await navigator.clipboard.writeText(report);
       setCopied(true);
       if (timerRef.current) window.clearTimeout(timerRef.current);
       timerRef.current = window.setTimeout(() => setCopied(false), 1800);
@@ -44,13 +47,13 @@ export function DiagnosticsPage() {
       <LeftPanel>
         <SectionTitle
           icon={<Activity size={18} />}
-          title="Diagnostics"
-          subtitle="A privacy-safe report of HID++ feature support and node discovery."
+          title={t("Diagnostics")}
+          subtitle={t("A privacy-safe report of HID++ feature support and node discovery.")}
         />
         <Card>
           <div className="grid grid-cols-2 gap-3">
-            <Metric label="Lines" value={`${diagnostics.lines}`} />
-            <Metric label="Characters" value={`${diagnostics.text.length}`} />
+            <Metric label={t("Lines")} value={`${diagnostics.lines}`} />
+            <Metric label={t("Characters")} value={`${report.length}`} />
           </div>
           <div className="mt-3 flex flex-col gap-2">
             <Button
@@ -58,7 +61,7 @@ export function DiagnosticsPage() {
               icon={<RefreshCw size={15} />}
               onClick={() => void call(api.refreshDiagnostics())}
             >
-              Generate report
+              {t("Generate report")}
             </Button>
             <Button
               variant="ghost"
@@ -66,12 +69,11 @@ export function DiagnosticsPage() {
               disabled={!diagnostics.text}
               onClick={() => void copy()}
             >
-              {copied ? "Copied" : "Copy report"}
+              {copied ? t("Copied") : t("Copy report")}
             </Button>
           </div>
           <p className="mt-3 text-[11px] leading-relaxed text-inkFaint">
-            The report contains only device descriptors, feature IDs and counts. It never
-            includes serial numbers or user data.
+            {t("The report contains only device descriptors, feature IDs and counts. It never includes serial numbers or user data.")}
           </p>
         </Card>
       </LeftPanel>
@@ -80,19 +82,19 @@ export function DiagnosticsPage() {
         <div className="flex flex-1 flex-col overflow-hidden px-8 py-6">
           <SectionTitle
             icon={<Activity size={18} />}
-            title="Report"
-            subtitle="Raw output of the current session."
+            title={t("Report")}
+            subtitle={t("Raw output of the current session.")}
           />
           {diagnostics.text ? (
             <pre className="min-h-0 flex-1 overflow-auto rounded-2xl border border-line bg-[#080b12]/90 p-4 font-mono text-[11px] leading-relaxed text-inkMuted">
-              {diagnostics.text}
+              {report}
             </pre>
           ) : (
             <div className="flex flex-1 flex-col">
               <EmptyState
                 icon={<Activity size={22} />}
-                title="No report yet"
-                hint="Press Generate report to inspect the active session's HID++ features."
+                title={t("No report yet")}
+                hint={t("Press Generate report to inspect the active session's HID++ features.")}
               />
             </div>
           )}

@@ -1,3 +1,4 @@
+import { useLanguage } from "../i18n";
 import { Check, X } from "lucide-react";
 import { useEffect } from "react";
 
@@ -5,6 +6,7 @@ import { useApp } from "../store";
 import { cn } from "./ui";
 
 export function Toast() {
+  const { t, deviceText } = useLanguage();
   const { state, dispatch } = useApp();
   const { toast } = state;
 
@@ -16,6 +18,7 @@ export function Toast() {
 
   if (!toast) return null;
 
+  const message = deviceText(toast.message);
   return (
     <div className="pointer-events-none fixed bottom-5 right-5 z-50">
       <button
@@ -29,7 +32,7 @@ export function Toast() {
         )}
       >
         {toast.error ? <X size={15} /> : <Check size={15} />}
-        <span className="text-ink">{toast.message}</span>
+        <span className="text-ink">{toast.error ? t("Error: {message}", { message }) : message}</span>
       </button>
     </div>
   );

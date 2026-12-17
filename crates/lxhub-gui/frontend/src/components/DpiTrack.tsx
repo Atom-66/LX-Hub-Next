@@ -1,3 +1,4 @@
+import { useLanguage } from "../i18n";
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import type { DpiStageView } from "../types";
@@ -40,6 +41,7 @@ export function DpiTrack({
   onSelectStage,
   onEditStage,
 }: DpiTrackProps) {
+  const { t } = useLanguage();
   const trackRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const safeStep = Math.max(1, step);
@@ -143,7 +145,7 @@ export function DpiTrack({
               }}
               className="absolute top-[46px] z-10 -translate-x-1/2 -translate-y-1/2 disabled:cursor-not-allowed"
               style={{ left: `${pos(dpi) * 100}%` }}
-              title={`Stage ${stage.index + 1}: ${dpi} DPI`}
+              title={t("Stage {number}: {dpi} DPI", { number: stage.index + 1, dpi })}
             >
               <span
                 className={cn(

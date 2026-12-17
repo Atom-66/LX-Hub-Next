@@ -1,3 +1,4 @@
+import { useLanguage } from "../i18n";
 import { useEffect, useState } from "react";
 import {
   Check,
@@ -27,25 +28,6 @@ import {
 } from "../components/ui";
 import { useApp } from "../store";
 import type { Rgb } from "../types";
-
-const EFFECTS: Array<{ kind: number; label: string }> = [
-  { kind: 0, label: "Off" },
-  { kind: 1, label: "Static" },
-  { kind: 2, label: "Breathing" },
-  { kind: 3, label: "Cycle" },
-  { kind: 4, label: "Wave" },
-];
-
-const PRESETS: Array<{ label: string; color: Rgb }> = [
-  { label: "Cyan", color: { r: 34, g: 211, b: 238 } },
-  { label: "Blue", color: { r: 59, g: 130, b: 246 } },
-  { label: "Violet", color: { r: 139, g: 92, b: 246 } },
-  { label: "Magenta", color: { r: 236, g: 72, b: 153 } },
-  { label: "Red", color: { r: 239, g: 68, b: 68 } },
-  { label: "Amber", color: { r: 245, g: 158, b: 11 } },
-  { label: "Green", color: { r: 34, g: 197, b: 94 } },
-  { label: "White", color: { r: 241, g: 245, b: 249 } },
-];
 
 /** Row weights of a stylised keyboard so the visual scales with the layout. */
 const MAIN_ROWS: number[][] = [
@@ -118,6 +100,24 @@ function KeyboardVisual({ layout, color }: { layout: string; color: Rgb }) {
 }
 
 export function KeyboardLighting() {
+  const { t, language } = useLanguage();
+  const EFFECTS: Array<{ kind: number; label: string }> = [
+    { kind: 0, label: t("Off") },
+    { kind: 1, label: t("Static") },
+    { kind: 2, label: t("Breathing") },
+    { kind: 3, label: t("Cycle") },
+    { kind: 4, label: t("Wave") },
+  ];
+  const PRESETS: Array<{ label: string; color: Rgb }> = [
+    { label: t("Cyan"), color: { r: 34, g: 211, b: 238 } },
+    { label: t("Blue"), color: { r: 59, g: 130, b: 246 } },
+    { label: t("Violet"), color: { r: 139, g: 92, b: 246 } },
+    { label: t("Magenta"), color: { r: 236, g: 72, b: 153 } },
+    { label: t("Red"), color: { r: 239, g: 68, b: 68 } },
+    { label: t("Amber"), color: { r: 245, g: 158, b: 11 } },
+    { label: t("Green"), color: { r: 34, g: 197, b: 94 } },
+    { label: t("White"), color: { r: 241, g: 245, b: 249 } },
+  ];
   const { state, dispatch, call } = useApp();
   const { device, ledZone, effect, color, brightness, breathingPeriod } = state;
   const [brightnessDraft, setBrightnessDraft] = useState(0);
@@ -134,8 +134,8 @@ export function KeyboardLighting() {
         <Stage>
           <EmptyState
             icon={<Lightbulb size={22} />}
-            title="No keyboard lighting"
-            hint="This keyboard does not expose any controllable lighting."
+            title={t("No keyboard lighting")}
+            hint={t("This keyboard does not expose any controllable lighting.")}
           />
         </Stage>
       </Page>
@@ -149,7 +149,7 @@ export function KeyboardLighting() {
   const keyboard = device.keyboard;
   const zoneOptions = Array.from({ length: Math.max(device.ledZones, 1) }, (_, index) => ({
     value: index,
-    label: `Zone ${index + 1}`,
+    label: t("Zone {number}", { number: index + 1 }),
   }));
 
   const commitBrightness = () => {
@@ -167,18 +167,18 @@ export function KeyboardLighting() {
       <LeftPanel>
         <SectionTitle
           icon={<Keyboard size={18} />}
-          title="Keyboard lighting"
-          subtitle="Backlight brightness and per-zone RGB effects."
+          title={t("Keyboard lighting")}
+          subtitle={t("Backlight brightness and per-zone RGB effects.")}
         />
 
         <Card>
           <SectionTitle
             icon={<Gauge size={16} />}
-            title="Backlight"
-            subtitle="Written to the keyboard through HID++ 0x8070."
+            title={t("Backlight")}
+            subtitle={t("Written to the keyboard through HID++ 0x8070.")}
           />
           <div className="flex items-center justify-between text-[11px] text-inkMuted">
-            <span>Brightness</span>
+            <span>{t("Brightness")}</span>
             <span className="font-mono text-inkFaint">{brightnessDraft}%</span>
           </div>
           <input
@@ -187,7 +187,7 @@ export function KeyboardLighting() {
             max={100}
             step={1}
             value={brightnessDraft}
-            aria-label="Keyboard brightness"
+            aria-label={t("Keyboard brightness")}
             onChange={(event) => setBrightnessDraft(Number(event.target.value))}
             onPointerUp={commitBrightness}
             onKeyUp={commitBrightness}
@@ -196,7 +196,7 @@ export function KeyboardLighting() {
         </Card>
 
         <Card>
-          <SectionTitle icon={<Sparkles size={16} />} title="Zone" />
+          <SectionTitle icon={<Sparkles size={16} />} title={t("Zone")} />
           <Segmented<number>
             value={ledZone}
             options={zoneOptions}
@@ -205,7 +205,7 @@ export function KeyboardLighting() {
         </Card>
 
         <Card>
-          <SectionTitle icon={<Zap size={16} />} title="Effect" />
+          <SectionTitle icon={<Zap size={16} />} title={t("Effect")} />
           <div className="grid grid-cols-2 gap-1.5">
             {EFFECTS.map((entry) => {
               const active = entry.kind === effect;
@@ -230,7 +230,7 @@ export function KeyboardLighting() {
         </Card>
 
         <Card>
-          <SectionTitle icon={<Lightbulb size={16} />} title="Color" />
+          <SectionTitle icon={<Lightbulb size={16} />} title={t("Color")} />
           <ColorWheel
             color={color}
             onChange={(next) => dispatch({ type: "color", payload: next })}
@@ -256,9 +256,9 @@ export function KeyboardLighting() {
           {periodsUsed ? (
             <div className="mt-4">
               <div className="flex items-center justify-between text-[11px] text-inkMuted">
-                <span>Period</span>
+                <span>{t("Period")}</span>
                 <span className="font-mono text-inkFaint">
-                  {(breathingPeriod / 1000).toFixed(1)} s
+                  {(breathingPeriod / 1000).toLocaleString(language, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s
                 </span>
               </div>
               <input
@@ -267,6 +267,7 @@ export function KeyboardLighting() {
                 max={8000}
                 step={100}
                 value={breathingPeriod}
+                aria-label={t("Period")}
                 onChange={(event) =>
                   dispatch({
                     type: "breathingPeriod",
@@ -283,7 +284,7 @@ export function KeyboardLighting() {
             icon={<Check size={16} />}
             onClick={apply}
           >
-            Apply to zone {ledZone + 1}
+            {t("Apply to zone {number}", { number: ledZone + 1 })}
           </Button>
         </Card>
       </LeftPanel>
@@ -311,10 +312,10 @@ export function KeyboardLighting() {
               style={{ background: scaledCss }}
             />
             <span className="text-sm font-medium text-ink">
-              {keyboard.layout === "full" ? "Full-size" : "Tenkeyless"}
+              {keyboard.layout === "full" ? t("Full-size") : t("Tenkeyless")}
             </span>
             <span className="font-mono text-xs text-inkFaint">
-              {keyboard.hasPerKeyRgb ? "Per-key RGB" : "Zone RGB"}
+              {keyboard.hasPerKeyRgb ? t("Per-key RGB") : t("Zone RGB")}
             </span>
           </div>
         </div>

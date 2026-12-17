@@ -1,3 +1,4 @@
+import { useLanguage } from "../i18n";
 import { Download, Layers, RefreshCw, Upload } from "lucide-react";
 
 import { api } from "../api";
@@ -15,6 +16,7 @@ import {
 import { useApp } from "../store";
 
 export function ProfilesPage() {
+  const { profileName, deviceText, t } = useLanguage();
   const { state, dispatch, call } = useApp();
   const { device, profiles, activeProfile, backupPath } = state;
 
@@ -24,8 +26,8 @@ export function ProfilesPage() {
         <Stage>
           <EmptyState
             icon={<Layers size={22} />}
-            title="No mouse connected"
-            hint="Connect a mouse to read, activate and back up its onboard profiles."
+            title={t("No mouse connected")}
+            hint={t("Connect a mouse to read, activate and back up its onboard profiles.")}
           />
         </Stage>
       </Page>
@@ -37,26 +39,26 @@ export function ProfilesPage() {
       <LeftPanel>
         <SectionTitle
           icon={<Layers size={18} />}
-          title="Profiles"
-          subtitle="Onboard memory profiles stored on the device itself."
+          title={t("Profiles")}
+          subtitle={t("Onboard memory profiles stored on the device itself.")}
         />
 
         <Card>
           <div className="flex items-center justify-between">
             <div>
               <div className="text-[10px] uppercase tracking-widest text-inkFaint">
-                Active slot
+                {t("Active slot")}
               </div>
               <div className="mt-1 font-mono text-lg font-semibold text-ink">
-                {device.activeProfileName}
+                {profileName(device.activeProfileName)}
               </div>
             </div>
-            <Pill tone="accent">Slot {device.activeProfileSlot + 1}</Pill>
+            <Pill tone="accent">{t("Slot {number}", { number: device.activeProfileSlot + 1 })}</Pill>
           </div>
           <p className="mt-2 text-[11px] text-inkFaint">
             {profiles.length > 0
-              ? `${profiles.length} profile(s) loaded.`
-              : "Profiles are read on demand — press Refresh."}
+              ? t("Profiles loaded: {count}", { count: profiles.length })
+              : t("Profiles are read on demand — press Refresh.")}
           </p>
           <Button
             variant="ghost"
@@ -64,15 +66,15 @@ export function ProfilesPage() {
             icon={<RefreshCw size={15} />}
             onClick={() => void call(api.refreshProfiles())}
           >
-            Refresh profiles
+            {t("Refresh profiles")}
           </Button>
         </Card>
 
         <Card>
           <SectionTitle
             icon={<Download size={16} />}
-            title="Backup & restore"
-            subtitle="A JSON snapshot of every onboard profile."
+            title={t("Backup & restore")}
+            subtitle={t("A JSON snapshot of every onboard profile.")}
           />
           <input
             value={backupPath}
@@ -90,7 +92,7 @@ export function ProfilesPage() {
               disabled={backupPath.trim().length === 0}
               onClick={() => void call(api.backupProfiles(backupPath.trim()))}
             >
-              Backup
+              {t("Backup")}
             </Button>
             <Button
               variant="ghost"
@@ -98,7 +100,7 @@ export function ProfilesPage() {
               disabled={backupPath.trim().length === 0}
               onClick={() => void call(api.restoreProfiles(backupPath.trim()))}
             >
-              Restore
+              {t("Restore")}
             </Button>
           </div>
         </Card>
@@ -108,15 +110,15 @@ export function ProfilesPage() {
         <div className="flex flex-1 flex-col overflow-hidden px-8 py-6">
           <SectionTitle
             icon={<Layers size={18} />}
-            title="Onboard profiles"
-            subtitle="Activate a slot to switch the device to its stored DPI stages, rate and bindings."
+            title={t("Onboard profiles")}
+            subtitle={t("Activate a slot to switch the device to its stored DPI stages, rate and bindings.")}
           />
           {profiles.length === 0 ? (
             <div className="flex flex-1 flex-col">
               <EmptyState
                 icon={<Layers size={22} />}
-                title="No profiles loaded yet"
-                hint="Press Refresh profiles to read the onboard memory from the device."
+                title={t("No profiles loaded yet")}
+                hint={t("Press Refresh profiles to read the onboard memory from the device.")}
               />
             </div>
           ) : (
@@ -134,16 +136,16 @@ export function ProfilesPage() {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="truncate text-sm font-semibold text-ink">
-                        {profile.name}
+                        {profileName(profile.name)}
                       </div>
                       <div className="mt-0.5 font-mono text-[11px] text-inkFaint">
-                        Slot {profile.index + 1}
+                        {t("Slot {number}", { number: profile.index + 1 })}
                       </div>
                     </div>
-                    {profile.active ? <Pill tone="accent">Active</Pill> : null}
+                    {profile.active ? <Pill tone="accent">{t("Active")}</Pill> : null}
                   </div>
                   <p className="mt-2 text-[11px] leading-relaxed text-inkMuted">
-                    {profile.summary}
+                    {deviceText(profile.summary)}
                   </p>
                   <div className="mt-3 flex flex-wrap gap-1.5">
                     {profile.dpiLevels.map((dpi, index) => (
@@ -169,7 +171,7 @@ export function ProfilesPage() {
                       disabled={profile.active}
                       onClick={() => void call(api.activateProfile(profile.index))}
                     >
-                      {profile.active ? "In use" : "Activate"}
+                      {profile.active ? t("In use") : t("Activate")}
                     </Button>
                   </div>
                 </div>

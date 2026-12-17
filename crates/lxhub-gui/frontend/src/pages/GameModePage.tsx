@@ -1,3 +1,4 @@
+import { useLanguage } from "../i18n";
 import { Gamepad2, ShieldCheck, ShieldOff } from "lucide-react";
 
 import { api } from "../api";
@@ -15,6 +16,7 @@ import {
 import { useApp } from "../store";
 
 export function GameModePage() {
+  const { t } = useLanguage();
   const { state, call } = useApp();
   const device = state.device;
   const keyboard = device?.keyboard;
@@ -25,8 +27,8 @@ export function GameModePage() {
         <Stage>
           <EmptyState
             icon={<Gamepad2 size={22} />}
-            title="Game Mode unavailable"
-            hint="This keyboard does not expose HID++ Game Mode (0x4522)."
+            title={t("Game Mode unavailable")}
+            hint={t("This keyboard does not expose HID++ Game Mode (0x4522).")}
           />
         </Stage>
       </Page>
@@ -39,20 +41,20 @@ export function GameModePage() {
       <LeftPanel>
         <SectionTitle
           icon={<Gamepad2 size={18} />}
-          title="Game Mode"
-          subtitle="Blocks accidental Windows/Menu key presses while gaming."
+          title={t("Game Mode")}
+          subtitle={t("Blocks accidental Windows/Menu key presses while gaming.")}
         />
 
         <Card>
           <SectionTitle
             icon={enabled ? <ShieldCheck size={16} /> : <ShieldOff size={16} />}
-            title="Gaming lock"
-            subtitle="Locks the Windows and Menu keys until you switch it off."
+            title={t("Gaming lock")}
+            subtitle={t("Locks the Windows and Menu keys until you switch it off.")}
             right={
               <Switch
                 checked={enabled}
                 onChange={(next) => void call(api.setGameMode(next))}
-                label="Game Mode"
+                label={t("Game Mode")}
               />
             }
           />
@@ -73,17 +75,17 @@ export function GameModePage() {
           </div>
           <div className="text-center">
             <p className="text-lg font-semibold text-ink">
-              {enabled ? "Game Mode on" : "Game Mode off"}
+              {enabled ? t("Game Mode on") : t("Game Mode off")}
             </p>
             <p className="mt-1 text-xs text-inkFaint">
               {enabled
-                ? "Windows and Menu keys are locked."
-                : "Windows and Menu keys behave normally."}
+                ? t("Windows and Menu keys are locked.")
+                : t("Windows and Menu keys behave normally.")}
             </p>
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <Metric label="Status" value={enabled ? "Locked" : "Free"} />
-            <Metric label="Feature" value="0x4522" />
+            <Metric label={t("Status")} value={enabled ? t("Locked") : t("Free")} />
+            <Metric label={t("Feature")} value="0x4522" />
           </div>
         </div>
       </Stage>

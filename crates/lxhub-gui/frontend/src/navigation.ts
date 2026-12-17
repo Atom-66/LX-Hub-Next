@@ -75,7 +75,7 @@ export function defaultTab(device: SnapshotView | null): Tab {
 }
 
 /** Human-readable category label for pills and headers. */
-export function categoryLabel(device: SnapshotView | null): string {
+export function categoryLabel(device: SnapshotView | null) {
   switch (categoryOf(device)) {
     case "mouse":
       return "Mouse";

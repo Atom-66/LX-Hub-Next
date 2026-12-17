@@ -1,3 +1,4 @@
+import { useLanguage } from "../i18n";
 import { useEffect, useState } from "react";
 import { Keyboard, Layers, Mouse } from "lucide-react";
 
@@ -19,11 +20,6 @@ import { keyTokenForCode, layerIndex, modifiersFromEvent } from "../keys";
 import { useApp } from "../store";
 import type { ActionOptionView, Layer } from "../types";
 
-const LAYER_OPTIONS: Array<SegmentedOption<Layer>> = [
-  { value: "primary", label: "Primary" },
-  { value: "gshift", label: "G-Shift" },
-];
-
 /** Buckets picker options by category, preserving backend order. */
 function groupActions(actions: ActionOptionView[]): Array<[string, ActionOptionView[]]> {
   const groups = new Map<string, ActionOptionView[]>();
@@ -39,6 +35,11 @@ function groupActions(actions: ActionOptionView[]): Array<[string, ActionOptionV
 }
 
 export function AssignmentsPage() {
+  const { deviceText, t } = useLanguage();
+  const LAYER_OPTIONS: Array<SegmentedOption<Layer>> = [
+    { value: "primary", label: t("Primary") },
+    { value: "gshift", label: "G-Shift" },
+  ];
   const { state, dispatch, call } = useApp();
   const { device, selectedButton, layer } = state;
   const [recording, setRecording] = useState(false);
@@ -76,8 +77,8 @@ export function AssignmentsPage() {
         <Stage>
           <EmptyState
             icon={<Mouse size={22} />}
-            title="No mouse connected"
-            hint="Connect a mouse to view its physical buttons and remap them."
+            title={t("No mouse connected")}
+            hint={t("Connect a mouse to view its physical buttons and remap them.")}
           />
         </Stage>
       </Page>
@@ -87,7 +88,7 @@ export function AssignmentsPage() {
   const layerButtons = activeLayer === "gshift" ? device.gshiftButtons : device.buttons;
   const selected =
     layerButtons.find((entry) => entry.button === selectedButton) ?? layerButtons[0];
-  const selectedAction = selected?.action ?? "Unassigned";
+  const selectedAction = selected?.action ?? t("Unassigned");
   const groups = groupActions(device.actions);
   const assign = (token: string) => {
     void call(api.assignAction(selectedButton, activeLayerIndex, token));
@@ -98,13 +99,13 @@ export function AssignmentsPage() {
       <LeftPanel>
         <SectionTitle
           icon={<Mouse size={18} />}
-          title="Assignments"
-          subtitle="Select a physical button, then choose the action it fires."
+          title={t("Assignments")}
+          subtitle={t("Select a physical button, then choose the action it fires.")}
         />
 
         {device.hasGshift ? (
           <Card>
-            <SectionTitle icon={<Layers size={16} />} title="Layer" />
+            <SectionTitle icon={<Layers size={16} />} title={t("Layer")} />
             <Segmented<Layer>
               value={activeLayer}
               options={LAYER_OPTIONS}
@@ -112,18 +113,18 @@ export function AssignmentsPage() {
             />
             <p className="mt-3 text-[11px] leading-relaxed text-inkFaint">
               {activeLayer === "gshift"
-                ? "G-Shift bindings fire while the G-Shift button is held."
-                : "Primary bindings apply during normal use."}
+                ? t("G-Shift bindings fire while the G-Shift button is held.")
+                : t("Primary bindings apply during normal use.")}
             </p>
           </Card>
         ) : (
           <p className="rounded-xl border border-line bg-card/60 px-3 py-2.5 text-[11px] leading-relaxed text-inkFaint">
-            This device has no G-Shift layer; every binding lives on the primary layer.
+            {t("This device has no G-Shift layer; every binding lives on the primary layer.")}
           </p>
         )}
 
         <Card>
-          <SectionTitle icon={<Mouse size={16} />} title="Buttons" />
+          <SectionTitle icon={<Mouse size={16} />} title={t("Buttons")} />
           <div className="flex flex-col gap-1.5">
             {layerButtons.map((button) => {
               const active = button.button === selectedButton;
@@ -140,10 +141,10 @@ export function AssignmentsPage() {
                   )}
                 >
                   <span className={cn("font-medium", active ? "text-accent" : "text-ink")}>
-                    {button.label}
+                    {deviceText(button.label)}
                   </span>
                   <span className="truncate font-mono text-[11px] text-inkMuted">
-                    {button.action}
+                    {deviceText(button.action)}
                   </span>
                 </button>
               );
@@ -154,25 +155,25 @@ export function AssignmentsPage() {
         <Card>
           <SectionTitle
             icon={<Layers size={16} />}
-            title={`Action for ${selected?.label ?? "button"}`}
-            subtitle="Tap an action to bind it instantly."
+            title={selected ? t("Action for {button}", { button: deviceText(selected.label) }) : t("Button action")}
+            subtitle={t("Tap an action to bind it instantly.")}
           />
           <div className="flex flex-col gap-3">
             {groups.map(([category, options]) => (
               <div key={category}>
                 <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-inkFaint">
-                  {category}
+                  {deviceText(category)}
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {options.map((option) => (
                     <button
                       key={option.token}
                       type="button"
-                      title={option.label}
+                      title={deviceText(option.label)}
                       onClick={() => assign(option.token)}
                       className="truncate rounded-lg border border-line bg-panel/50 px-2.5 py-1.5 text-left text-xs font-medium text-inkMuted transition-colors hover:border-accent/60 hover:bg-accent/10 hover:text-accent"
                     >
-                      {option.label}
+                      {deviceText(option.label)}
                     </button>
                   ))}
                 </div>
@@ -184,8 +185,8 @@ export function AssignmentsPage() {
         <Card>
           <SectionTitle
             icon={<Keyboard size={16} />}
-            title="Keyboard shortcut"
-            subtitle="Record a key combination to bind on this button."
+            title={t("Keyboard shortcut")}
+            subtitle={t("Record a key combination to bind on this button.")}
           />
           <Button
             type="button"
@@ -194,12 +195,12 @@ export function AssignmentsPage() {
             onClick={() => setRecording((value) => !value)}
             className="w-full"
           >
-            {recording ? "Press a key combination…" : "Record shortcut"}
+            {recording ? t("Press a key combination…") : t("Record shortcut")}
           </Button>
           <p className="mt-2 text-[11px] leading-relaxed text-inkFaint">
             {recording
-              ? "Capturing the next key press. Press Esc to cancel."
-              : "Combinations with Ctrl, Alt, Shift or Super are supported, e.g. Ctrl+Shift+C."}
+              ? t("Capturing the next key press. Press Esc to cancel.")
+              : t("Combinations with Ctrl, Alt, Shift or Super are supported, e.g. Ctrl+Shift+C.")}
           </p>
         </Card>
       </LeftPanel>
@@ -216,12 +217,12 @@ export function AssignmentsPage() {
           />
           <div className="rounded-2xl border border-accent/30 bg-card/80 px-5 py-3 text-center">
             <div className="text-[10px] uppercase tracking-[0.2em] text-inkFaint">
-              {activeLayer === "gshift" ? "G-Shift binding" : "Selected binding"}
+              {activeLayer === "gshift" ? t("G-Shift binding") : t("Selected binding")}
             </div>
             <div className="mt-1 text-sm font-semibold text-ink">
-              {selected?.label ?? `Button ${selectedButton}`}{" "}
+              {selected ? deviceText(selected.label) : t("Button {number}", { number: selectedButton })}{" "}
               <span className="text-inkFaint">→</span>{" "}
-              <span className="text-accent">{selectedAction}</span>
+              <span className="text-accent">{deviceText(selectedAction)}</span>
             </div>
           </div>
         </div>

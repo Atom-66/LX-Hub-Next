@@ -1,18 +1,20 @@
+import { useLanguage } from "../i18n";
 import { Cpu, Heart, Info, ShieldCheck } from "lucide-react";
 
 import { Card, LeftPanel, Page, SectionTitle, Stage } from "../components/ui";
 import { useApp } from "../store";
 
 export function AboutPage() {
+  const { t } = useLanguage();
   const { state } = useApp();
   const info = state.bootstrap;
 
   const rows: Array<{ label: string; value: string }> = [
-    { label: "Application", value: info?.appName ?? "LX-Hub" },
-    { label: "Version", value: info?.appVersion ?? "0.1.0" },
-    { label: "App ID", value: info?.appId ?? "pl.atomicmc.lxhub" },
-    { label: "Maintainer", value: info?.maintainer ?? "ATOM (Atom-66)" },
-    { label: "License", value: info?.license ?? "GPL-3.0-or-later" },
+    { label: t("Application"), value: info?.appName ?? "LX-Hub" },
+    { label: t("Version"), value: info?.appVersion ?? "0.1.0" },
+    { label: t("App ID"), value: info?.appId ?? "pl.atomicmc.lxhub" },
+    { label: t("Maintainer"), value: info?.maintainer ?? "ATOM (Atom-66)" },
+    { label: t("License"), value: info?.license ?? "GPL-3.0-or-later" },
   ];
 
   return (
@@ -20,8 +22,8 @@ export function AboutPage() {
       <LeftPanel>
         <SectionTitle
           icon={<Info size={18} />}
-          title="About"
-          subtitle="Brand, licensing and project links."
+          title={t("About")}
+          subtitle={t("Brand, licensing and project links.")}
         />
         <Card>
           <div className="flex flex-col gap-3">
@@ -36,11 +38,9 @@ export function AboutPage() {
           </div>
         </Card>
         <Card>
-          <SectionTitle icon={<ShieldCheck size={16} />} title="Clean-room" />
+          <SectionTitle icon={<ShieldCheck size={16} />} title={t("Clean-room")} />
           <p className="text-[11px] leading-relaxed text-inkMuted">
-            Every line of LX-Hub is written from scratch. Public HID++ 2.0/4.2 wire-format
-            notes, USB VID/PID tables and onboard-memory layouts are used only for
-            interoperability.
+            {t("Every line of LX-Hub is written from scratch. Public HID++ 2.0/4.2 wire-format notes, USB VID/PID tables and onboard-memory layouts are used only for interoperability.")}
           </p>
         </Card>
       </LeftPanel>
@@ -61,7 +61,7 @@ export function AboutPage() {
           <div className="grid w-full max-w-md grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="rounded-2xl border border-line bg-card/80 px-4 py-3 text-left">
               <div className="text-[10px] uppercase tracking-widest text-inkFaint">
-                Website
+                {t("Website")}
               </div>
               <div className="mt-1 select-all break-all font-mono text-xs text-accent">
                 {info?.siteUrl ?? "https://atomicmc.pl"}
@@ -69,7 +69,7 @@ export function AboutPage() {
             </div>
             <div className="rounded-2xl border border-line bg-card/80 px-4 py-3 text-left">
               <div className="text-[10px] uppercase tracking-widest text-inkFaint">
-                Repository
+                {t("Repository")}
               </div>
               <div className="mt-1 select-all break-all font-mono text-xs text-accent">
                 {info?.repoUrl ?? "https://github.com/Atom-66/LX-Hub"}
@@ -77,10 +77,10 @@ export function AboutPage() {
             </div>
           </div>
           <p className="flex items-center gap-1.5 text-xs text-inkFaint">
-            <Heart size={13} /> Built for Logitech HID++ hardware in Rust + Tauri v2.
+            <Heart size={13} /> {t("Built for Logitech HID++ hardware in Rust + Tauri v2.")}
           </p>
           <p className="flex items-center gap-1.5 text-xs text-inkFaint">
-            <Cpu size={13} /> Clean-room, hardware-agnostic capability probing.
+            <Cpu size={13} /> {t("Clean-room, hardware-agnostic capability probing.")}
           </p>
         </div>
       </Stage>

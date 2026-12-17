@@ -1,3 +1,4 @@
+import { useLanguage } from "../i18n";
 import { KeyRound, MousePointerClick } from "lucide-react";
 
 import { api } from "../api";
@@ -15,6 +16,7 @@ import {
 import { useApp } from "../store";
 
 export function GKeysPage() {
+  const { t } = useLanguage();
   const { state, call } = useApp();
   const device = state.device;
   const keyboard = device?.keyboard;
@@ -25,8 +27,8 @@ export function GKeysPage() {
         <Stage>
           <EmptyState
             icon={<KeyRound size={22} />}
-            title="No G-Keys"
-            hint="This keyboard does not expose dedicated G-keys (0x8010)."
+            title={t("No G-Keys")}
+            hint={t("This keyboard does not expose dedicated G-keys (0x8010).")}
           />
         </Stage>
       </Page>
@@ -46,8 +48,8 @@ export function GKeysPage() {
       <LeftPanel>
         <SectionTitle
           icon={<KeyRound size={18} />}
-          title="G-Keys"
-          subtitle="Dedicated macro keys exposed through HID++ GKey (0x8010)."
+          title={t("G-Keys")}
+          subtitle={t("Dedicated macro keys exposed through HID++ GKey (0x8010).")}
         />
 
         <Card>
@@ -63,7 +65,7 @@ export function GKeysPage() {
                 <Switch
                   checked={entry.pressed}
                   onChange={(next) => void call(api.setGKey(entry.index, next))}
-                  label={`${entry.label} state`}
+                  label={t("{key} state", { key: entry.label })}
                 />
               </div>
             ))}
@@ -92,8 +94,8 @@ export function GKeysPage() {
             ))}
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <Metric label="G-Keys" value={String(count)} />
-            <Metric label="Pressed" value={String(activeCount)} />
+            <Metric label={t("G-Keys")} value={String(count)} />
+            <Metric label={t("Pressed")} value={String(activeCount)} />
           </div>
         </div>
       </Stage>

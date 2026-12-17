@@ -1,3 +1,4 @@
+import { useLanguage } from "../i18n";
 import { useEffect, useId, useState } from "react";
 
 import type { ButtonView, SpotView } from "../types";
@@ -47,6 +48,7 @@ export function MouseSvg({
   photoUrl = null,
   className,
 }: MouseSvgProps) {
+  const { deviceText, t } = useLanguage();
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const bodyId = `mouse-body-${uid}`;
   const glowId = `hotspot-glow-${uid}`;
@@ -74,7 +76,7 @@ export function MouseSvg({
     : "0 0 300 420";
 
   const actionFor = (button: number) =>
-    buttons.find((entry) => entry.button === button)?.action ?? "Unassigned";
+    buttons.find((entry) => entry.button === button)?.action ?? t("Unassigned");
 
   // Precompute neatly spaced Y positions for side thumb callout badges (G6, G5, G4).
   const sideSpots = [...spots.filter(isSideThumb)].sort((a, b) => a.y - b.y);
@@ -112,7 +114,7 @@ export function MouseSvg({
   return (
     <>
       {preloader}
-      <svg viewBox={viewBox} className={className} role="img" aria-label="Mouse layout">
+      <svg viewBox={viewBox} className={className} role="img" aria-label={t("Mouse layout")}>
         <defs>
           <linearGradient id={bodyId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#1b2434" />
@@ -239,7 +241,7 @@ export function MouseSvg({
                         fontWeight={700}
                         fill={active ? "#061018" : "#e2e8f0"}
                       >
-                        {truncate(spot.label, 4)}
+                        {truncate(deviceText(spot.label), 4)}
                       </text>
                     </g>
                   );
@@ -284,7 +286,7 @@ export function MouseSvg({
                         fontWeight={700}
                         fill="#f8fafc"
                       >
-                        {`${hoveredSpot.label} · ${truncate(actionFor(hoveredSpot.button), 14)}`}
+                        {`${deviceText(hoveredSpot.label)} · ${truncate(deviceText(actionFor(hoveredSpot.button)), 14)}`}
                       </text>
                       <text
                         x={rx + 4}
@@ -293,7 +295,7 @@ export function MouseSvg({
                         fontFamily="JetBrains Mono, ui-monospace, monospace"
                         fill="#94a3b8"
                       >
-                        {`Button ${hoveredSpot.button} · Click to edit`}
+                        {t("Button {number} · Click to edit", { number: hoveredSpot.button })}
                       </text>
                     </g>
                   );
@@ -347,7 +349,7 @@ export function MouseSvg({
                         fontWeight={700}
                         fill={active ? "#07090e" : "#cbd5e1"}
                       >
-                        {truncate(spot.label, 4)}
+                        {truncate(deviceText(spot.label), 4)}
                       </text>
                     </g>
                   );

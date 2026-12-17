@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
+import { LanguageProvider } from "./i18n";
 import { AppProvider } from "./store";
 import "./index.css";
 
@@ -12,8 +13,10 @@ if (!container) {
 
 createRoot(container).render(
   <StrictMode>
-    <AppProvider>
-      <App />
-    </AppProvider>
+    <LanguageProvider>
+      <AppProvider>
+        <App />
+      </AppProvider>
+    </LanguageProvider>
   </StrictMode>,
 );
