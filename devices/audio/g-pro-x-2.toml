@@ -10,7 +10,7 @@ has_battery = false
 
 [audio]
 has_eq = true
-eq_bands = 10
+eq_bands = 5
 has_sidetone = false
 has_mic_gain = true
 has_mic_mute = true

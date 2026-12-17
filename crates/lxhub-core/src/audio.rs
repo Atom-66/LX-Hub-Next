@@ -58,11 +58,13 @@ pub fn clamp_eq_db(db: i8) -> i8 {
 
 /// Centre frequency labels for the supported equalizer band counts.
 ///
-/// Unknown band counts return an empty list so the UI can fall back to generic
-/// numbering instead of guessing frequencies.
+/// The 5-band set mirrors Logitech G HUB's headset/DAC equalizer
+/// (`80 Hz`, `240 Hz`, `750 Hz`, `2200 Hz`, `6600 Hz`). Unknown band counts
+/// return an empty list so the UI can fall back to generic numbering instead
+/// of guessing frequencies.
 pub fn eq_band_labels(bands: u8) -> Vec<&'static str> {
     match bands {
-        5 => vec!["80", "250", "1k", "4k", "8k"],
+        5 => vec!["80", "240", "750", "2200", "6600"],
         10 => vec![
             "32", "64", "125", "250", "500", "1k", "2k", "4k", "8k", "16k",
         ],
@@ -134,6 +136,7 @@ mod tests {
     #[test]
     fn band_labels_match_supported_counts() {
         assert_eq!(eq_band_labels(5).len(), 5);
+        assert_eq!(eq_band_labels(5), vec!["80", "240", "750", "2200", "6600"]);
         assert_eq!(eq_band_labels(10).len(), 10);
         assert!(eq_band_labels(7).is_empty());
     }

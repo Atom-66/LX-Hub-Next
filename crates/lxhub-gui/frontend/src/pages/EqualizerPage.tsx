@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { RefreshCw, SlidersHorizontal } from "lucide-react";
 
 import { api } from "../api";
+import { EQ_MAX_DB, EQ_MIN_DB, EqBandSlider } from "../components/EqBandSlider";
 import { ProfileToolbar } from "../components/ProfileToolbar";
 import {
   Button,
@@ -13,15 +14,29 @@ import {
   Page,
   SectionTitle,
   Stage,
+  cn,
 } from "../components/ui";
 import { useApp } from "../store";
-
-const MIN_DB = -12;
-const MAX_DB = 12;
 
 function sameBands(left: number[], right: number[]): boolean {
   if (left.length !== right.length) return false;
   return left.every((value, index) => value === (right[index] ?? 0));
+}
+
+/** dB ruler drawn on the edge of the band bank (`+12 dB` → `0` → `-12 dB`). */
+function DbScale({ align }: { align: "left" | "right" }) {
+  return (
+    <div
+      className={cn(
+        "flex h-56 shrink-0 flex-col justify-between font-mono text-[10px] leading-none text-inkFaint",
+        align === "left" ? "items-end pr-1" : "items-start pl-1",
+      )}
+    >
+      <span>+{EQ_MAX_DB} dB</span>
+      <span>0</span>
+      <span>{EQ_MIN_DB} dB</span>
+    </div>
+  );
 }
 
 export function EqualizerPage() {
@@ -136,7 +151,7 @@ export function EqualizerPage() {
             />
           </div>
           <p className="mt-3 text-[11px] leading-relaxed text-inkFaint">
-            {t("Band gains range from {min} dB to +{max} dB. The curve is written to the PipeWire filter-chain configuration for this device.", { min: MIN_DB, max: MAX_DB })}
+            {t("Band gains range from {min} dB to +{max} dB. The curve is written to the PipeWire filter-chain configuration for this device.", { min: EQ_MIN_DB, max: EQ_MAX_DB })}
           </p>
         </Card>
       </LeftPanel>
@@ -148,33 +163,34 @@ export function EqualizerPage() {
             title={t("Band control")}
             subtitle={t("Drag a band to adjust its gain. Values are committed on release.")}
           />
-          <div className="flex items-end justify-center gap-4 overflow-x-auto rounded-2xl border border-line bg-card/40 px-6 py-8 lg:gap-8">
-            {draft.map((value, index) => (
-              <div key={index} className="flex flex-col items-center gap-2">
-                <span className="font-mono text-[10px] text-inkFaint">
-                  {value > 0 ? `+${value}` : value} dB
-                </span>
-                <input
-                  type="range"
-                  min={MIN_DB}
-                  max={MAX_DB}
-                  step={1}
-                  value={value}
-                  aria-label={t("{band} gain", { band: audio.eqLabels[index] ?? t("Band {number}", { number: index + 1 }) })}
-                  onChange={(event) => {
-                    const next = Number(event.target.value);
-                    setDraft((prev) => prev.map((item, i) => (i === index ? next : item)));
-                  }}
-                  onPointerUp={() => commit(index)}
-                  onKeyUp={() => commit(index)}
-                  className="h-44 w-2 cursor-pointer accent-accent"
-                  style={{ writingMode: "vertical-lr", direction: "rtl" }}
-                />
-                <span className="font-mono text-[10px] text-inkMuted">
-                  {audio.eqLabels[index] ?? t("Band {number}", { number: index + 1 })}
-                </span>
-              </div>
-            ))}
+          <div className="flex items-center justify-center gap-5 overflow-x-auto rounded-2xl border border-line bg-card/40 px-6 py-8 lg:gap-8">
+            <DbScale align="left" />
+            <div className="flex items-start gap-4 lg:gap-8">
+              {draft.map((value, index) => (
+                <div key={index} className="flex flex-col items-center gap-2">
+                  <span
+                    className={cn(
+                      "h-4 w-16 text-center font-mono text-[11px] leading-4",
+                      value === 0 ? "text-inkFaint" : "text-accent",
+                    )}
+                  >
+                    {value > 0 ? `+${value}` : value} dB
+                  </span>
+                  <EqBandSlider
+                    value={value}
+                    label={t("{band} gain", { band: audio.eqLabels[index] ?? t("Band {number}", { number: index + 1 }) })}
+                    onChange={(next) =>
+                      setDraft((prev) => prev.map((item, i) => (i === index ? next : item)))
+                    }
+                    onCommit={() => commit(index)}
+                  />
+                  <span className="h-4 w-16 text-center font-mono text-[10px] leading-4 text-inkMuted">
+                    {audio.eqLabels[index] ?? t("Band {number}", { number: index + 1 })}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <DbScale align="right" />
           </div>
         </div>
       </Stage>

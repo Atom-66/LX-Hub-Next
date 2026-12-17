@@ -197,7 +197,7 @@ mod tests {
 
     #[test]
     fn frequencies_parse_from_labels() {
-        assert_eq!(eq_band_frequencies_hz(5), vec![80, 250, 1000, 4000, 8000]);
+        assert_eq!(eq_band_frequencies_hz(5), vec![80, 240, 750, 2200, 6600]);
         assert_eq!(eq_band_frequencies_hz(10).len(), 10);
         assert!(eq_band_frequencies_hz(7).is_empty());
     }

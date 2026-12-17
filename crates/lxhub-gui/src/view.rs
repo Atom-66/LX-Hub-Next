@@ -927,7 +927,7 @@ mod tests {
         assert_eq!(view.audio.eq_gains, vec![3, -2, 0, 0, 0]);
         assert_eq!(
             view.audio.eq_labels,
-            vec!["80 Hz", "250 Hz", "1 kHz", "4 kHz", "8 kHz"]
+            vec!["80 Hz", "240 Hz", "750 Hz", "2200 Hz", "6600 Hz"]
         );
         assert!(view.audio.has_sidetone);
         assert!(view.audio.has_mic_mute);
