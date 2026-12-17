@@ -18,6 +18,7 @@ mod messages;
 mod report;
 mod session;
 mod session_audio;
+mod session_keyboard;
 mod session_open;
 mod session_ops;
 mod session_probe;
@@ -72,6 +73,9 @@ fn main() {
             ipc::set_mic_mute,
             ipc::set_auto_sleep,
             ipc::refresh_audio,
+            ipc::set_game_mode,
+            ipc::set_g_key,
+            ipc::set_keyboard_brightness,
             ipc::refresh_diagnostics,
             ipc::get_autostart,
             ipc::set_autostart,

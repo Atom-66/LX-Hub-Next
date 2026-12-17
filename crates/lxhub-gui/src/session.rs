@@ -16,6 +16,7 @@ use lxhub_hidpp::{HidppDevice, HidrawTransport, discover_devices};
 
 use crate::audio::AudioControl;
 use crate::messages::DeviceSnapshot;
+use crate::session_keyboard::{open_keyboard, probe_keyboard_capabilities};
 use crate::session_open::{open_audio, open_hidpp};
 use crate::session_probe::{
     pick_sector, profile_name, profile_params, profile_sectors, read_battery, read_firmware,
@@ -81,6 +82,18 @@ impl Session {
             return Ok(open_audio(
                 path,
                 pid,
+                device,
+                capabilities,
+                descriptor.as_ref(),
+                info.as_ref(),
+                connection,
+                model_id,
+                model_name,
+            ));
+        }
+        if category.is_keyboard() {
+            return Ok(open_keyboard(
+                path,
                 device,
                 capabilities,
                 descriptor.as_ref(),
@@ -198,6 +211,11 @@ fn probe_capabilities(
         if device.battery_capabilities().is_ok() {
             caps.has_battery = true;
         }
+        return caps;
+    }
+    if let Some(descriptor) = descriptor.filter(|d| d.category.is_keyboard()) {
+        let mut caps = descriptor.capabilities().unwrap_or_default();
+        probe_keyboard_capabilities(device, &mut caps);
         return caps;
     }
 

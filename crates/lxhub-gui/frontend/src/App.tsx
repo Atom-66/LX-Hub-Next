@@ -5,6 +5,8 @@ import { AboutPage } from "./pages/AboutPage";
 import { AssignmentsPage } from "./pages/AssignmentsPage";
 import { DiagnosticsPage } from "./pages/DiagnosticsPage";
 import { EqualizerPage } from "./pages/EqualizerPage";
+import { GameModePage } from "./pages/GameModePage";
+import { GKeysPage } from "./pages/GKeysPage";
 import { LightingPage } from "./pages/LightingPage";
 import { MicrophonePage } from "./pages/MicrophonePage";
 import { ProfilesPage } from "./pages/ProfilesPage";
@@ -21,6 +23,10 @@ function CurrentPage() {
       return <ProfilesPage />;
     case "lighting":
       return state.device?.hasRgb ? <LightingPage /> : <SensitivityPage />;
+    case "gameMode":
+      return <GameModePage />;
+    case "gkeys":
+      return <GKeysPage />;
     case "equalizer":
       return <EqualizerPage />;
     case "microphone":

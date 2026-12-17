@@ -1,0 +1,14 @@
+# G213 is a 5-zone membrane board on the non-HID++ GLightsync protocol.
+id = "g213"
+name = "Logitech G213"
+vendor_id = 0x046d
+category = "keyboard"
+usb_pids = [0xc336]
+rgb_zones = 5
+has_battery = false
+
+[keyboard]
+has_per_key_rgb = false
+has_game_mode = false
+g_key_count = 0
+layout = "full"

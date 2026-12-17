@@ -1,0 +1,324 @@
+import { useEffect, useState } from "react";
+import {
+  Check,
+  Gauge,
+  Keyboard,
+  Lightbulb,
+  Power,
+  RefreshCw,
+  Sparkles,
+  Zap,
+} from "lucide-react";
+import type { ReactNode } from "react";
+
+import { api } from "../api";
+import { ColorWheel } from "../components/ColorWheel";
+import { rgbToCss, rgbToHex, scaleBrightness } from "../components/color";
+import {
+  Button,
+  Card,
+  cn,
+  EmptyState,
+  LeftPanel,
+  Page,
+  SectionTitle,
+  Segmented,
+  Stage,
+} from "../components/ui";
+import { useApp } from "../store";
+import type { Rgb } from "../types";
+
+const EFFECTS: Array<{ kind: number; label: string }> = [
+  { kind: 0, label: "Off" },
+  { kind: 1, label: "Static" },
+  { kind: 2, label: "Breathing" },
+  { kind: 3, label: "Cycle" },
+  { kind: 4, label: "Wave" },
+];
+
+const PRESETS: Array<{ label: string; color: Rgb }> = [
+  { label: "Cyan", color: { r: 34, g: 211, b: 238 } },
+  { label: "Blue", color: { r: 59, g: 130, b: 246 } },
+  { label: "Violet", color: { r: 139, g: 92, b: 246 } },
+  { label: "Magenta", color: { r: 236, g: 72, b: 153 } },
+  { label: "Red", color: { r: 239, g: 68, b: 68 } },
+  { label: "Amber", color: { r: 245, g: 158, b: 11 } },
+  { label: "Green", color: { r: 34, g: 197, b: 94 } },
+  { label: "White", color: { r: 241, g: 245, b: 249 } },
+];
+
+/** Row weights of a stylised keyboard so the visual scales with the layout. */
+const MAIN_ROWS: number[][] = [
+  [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2],
+  [1.5, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.5],
+  [1.8, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2.2],
+  [2.2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2.8],
+  [1.2, 1.2, 1.2, 6, 1.2, 1.2, 1.2, 1.2],
+];
+const NUMPAD_ROWS: number[][] = [
+  [1, 1, 1, 1],
+  [1, 1, 1, 1],
+  [1, 1, 1, 1],
+  [1, 1, 1, 1],
+  [1, 2, 1],
+];
+
+function effectIcon(kind: number): ReactNode {
+  switch (kind) {
+    case 0:
+      return <Power size={16} />;
+    case 1:
+      return <Zap size={16} />;
+    case 2:
+      return <Sparkles size={16} />;
+    case 3:
+      return <RefreshCw size={16} />;
+    default:
+      return <Gauge size={16} />;
+  }
+}
+
+function KeyGrid({ rows, tint }: { rows: number[][]; tint: Rgb }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      {rows.map((row, rowIndex) => (
+        <div key={rowIndex} className="flex gap-1.5">
+          {row.map((weight, keyIndex) => (
+            <div
+              key={keyIndex}
+              style={{
+                flexGrow: weight,
+                flexBasis: 0,
+                background: rgbToCss(tint, 0.16),
+                borderColor: rgbToCss(tint, 0.55),
+              }}
+              className="h-7 rounded-md border"
+            />
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function KeyboardVisual({ layout, color }: { layout: string; color: Rgb }) {
+  const full = layout === "full";
+  return (
+    <div className="flex w-full max-w-[520px] gap-2 rounded-2xl border border-line bg-card/70 p-3 shadow-card">
+      <div className="flex-1">
+        <KeyGrid rows={MAIN_ROWS} tint={color} />
+      </div>
+      {full ? (
+        <div className="w-[22%]">
+          <KeyGrid rows={NUMPAD_ROWS} tint={color} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function KeyboardLighting() {
+  const { state, dispatch, call } = useApp();
+  const { device, ledZone, effect, color, brightness, breathingPeriod } = state;
+  const [brightnessDraft, setBrightnessDraft] = useState(0);
+
+  const devicePath = device?.path;
+  const deviceBrightness = device?.keyboard.brightness ?? 0;
+  useEffect(() => {
+    setBrightnessDraft(deviceBrightness);
+  }, [devicePath, deviceBrightness]);
+
+  if (!device || !device.connected || !device.hasRgb) {
+    return (
+      <Page>
+        <Stage>
+          <EmptyState
+            icon={<Lightbulb size={22} />}
+            title="No keyboard lighting"
+            hint="This keyboard does not expose any controllable lighting."
+          />
+        </Stage>
+      </Page>
+    );
+  }
+
+  const scaled = scaleBrightness(color, brightness);
+  const scaledCss = rgbToCss(scaled);
+  const periodsUsed = effect >= 2;
+  const animated = effect >= 2;
+  const keyboard = device.keyboard;
+  const zoneOptions = Array.from({ length: Math.max(device.ledZones, 1) }, (_, index) => ({
+    value: index,
+    label: `Zone ${index + 1}`,
+  }));
+
+  const commitBrightness = () => {
+    if (brightnessDraft !== keyboard.brightness) {
+      void call(api.setKeyboardBrightness(brightnessDraft));
+    }
+  };
+  const apply = () => {
+    const period = periodsUsed ? breathingPeriod : 0;
+    void call(api.applyLighting(ledZone, effect, scaled.r, scaled.g, scaled.b, period));
+  };
+
+  return (
+    <Page>
+      <LeftPanel>
+        <SectionTitle
+          icon={<Keyboard size={18} />}
+          title="Keyboard lighting"
+          subtitle="Backlight brightness and per-zone RGB effects."
+        />
+
+        <Card>
+          <SectionTitle
+            icon={<Gauge size={16} />}
+            title="Backlight"
+            subtitle="Written to the keyboard through HID++ 0x8070."
+          />
+          <div className="flex items-center justify-between text-[11px] text-inkMuted">
+            <span>Brightness</span>
+            <span className="font-mono text-inkFaint">{brightnessDraft}%</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={brightnessDraft}
+            aria-label="Keyboard brightness"
+            onChange={(event) => setBrightnessDraft(Number(event.target.value))}
+            onPointerUp={commitBrightness}
+            onKeyUp={commitBrightness}
+            className="mt-1.5 w-full accent-accent"
+          />
+        </Card>
+
+        <Card>
+          <SectionTitle icon={<Sparkles size={16} />} title="Zone" />
+          <Segmented<number>
+            value={ledZone}
+            options={zoneOptions}
+            onChange={(value) => dispatch({ type: "ledZone", payload: value })}
+          />
+        </Card>
+
+        <Card>
+          <SectionTitle icon={<Zap size={16} />} title="Effect" />
+          <div className="grid grid-cols-2 gap-1.5">
+            {EFFECTS.map((entry) => {
+              const active = entry.kind === effect;
+              return (
+                <button
+                  key={entry.kind}
+                  type="button"
+                  onClick={() => dispatch({ type: "effect", payload: entry.kind })}
+                  className={cn(
+                    "flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors",
+                    active
+                      ? "border-accent/70 bg-accent/15 text-accent"
+                      : "border-line bg-panel/50 text-inkMuted hover:border-lineStrong hover:text-ink",
+                  )}
+                >
+                  {effectIcon(entry.kind)}
+                  {entry.label}
+                </button>
+              );
+            })}
+          </div>
+        </Card>
+
+        <Card>
+          <SectionTitle icon={<Lightbulb size={16} />} title="Color" />
+          <ColorWheel
+            color={color}
+            onChange={(next) => dispatch({ type: "color", payload: next })}
+          />
+          <div className="mt-4 grid grid-cols-4 gap-2">
+            {PRESETS.map((preset) => {
+              const selected = rgbToHex(preset.color) === rgbToHex(color);
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  title={preset.label}
+                  onClick={() => dispatch({ type: "color", payload: preset.color })}
+                  className={cn(
+                    "h-8 rounded-lg border-2 transition-transform hover:scale-105",
+                    selected ? "border-white" : "border-white/10",
+                  )}
+                  style={{ background: rgbToCss(preset.color) }}
+                />
+              );
+            })}
+          </div>
+          {periodsUsed ? (
+            <div className="mt-4">
+              <div className="flex items-center justify-between text-[11px] text-inkMuted">
+                <span>Period</span>
+                <span className="font-mono text-inkFaint">
+                  {(breathingPeriod / 1000).toFixed(1)} s
+                </span>
+              </div>
+              <input
+                type="range"
+                min={500}
+                max={8000}
+                step={100}
+                value={breathingPeriod}
+                onChange={(event) =>
+                  dispatch({
+                    type: "breathingPeriod",
+                    payload: Number(event.target.value),
+                  })
+                }
+                className="mt-1.5 w-full accent-accent"
+              />
+            </div>
+          ) : null}
+          <Button
+            variant="primary"
+            className="mt-5 w-full"
+            icon={<Check size={16} />}
+            onClick={apply}
+          >
+            Apply to zone {ledZone + 1}
+          </Button>
+        </Card>
+      </LeftPanel>
+
+      <Stage>
+        <div className="flex flex-1 flex-col items-center justify-center gap-6 px-8 py-8">
+          <div className="relative grid w-full place-items-center">
+            <div
+              className={cn(
+                "pointer-events-none absolute h-[360px] w-[460px] rounded-full blur-3xl transition-colors",
+                animated && "animate-glow-pulse",
+              )}
+              style={{
+                background: effect === 0 ? "transparent" : rgbToCss(scaled, 0.26),
+              }}
+            />
+            <KeyboardVisual
+              layout={keyboard.layout}
+              color={effect === 0 ? { r: 42, g: 52, b: 70 } : scaled}
+            />
+          </div>
+          <div className="flex items-center gap-3 rounded-2xl border border-line bg-card/80 px-5 py-3">
+            <span
+              className="h-4 w-4 rounded-full border border-white/20"
+              style={{ background: scaledCss }}
+            />
+            <span className="text-sm font-medium text-ink">
+              {keyboard.layout === "full" ? "Full-size" : "Tenkeyless"}
+            </span>
+            <span className="font-mono text-xs text-inkFaint">
+              {keyboard.hasPerKeyRgb ? "Per-key RGB" : "Zone RGB"}
+            </span>
+          </div>
+        </div>
+      </Stage>
+    </Page>
+  );
+}

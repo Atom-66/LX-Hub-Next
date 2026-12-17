@@ -7,14 +7,18 @@ use std::path::Path;
 use lxhub_daemon::{DeviceAcl, render_rules};
 use lxhub_devices::DeviceRegistry;
 
-/// Loads the same registry the `gen_udev` example uses (devices/ + devices/audio/),
-/// deterministically ignoring the `LXHUB_DEVICES_DIR` override.
+/// Loads the same registry the `gen_udev` example uses (devices/ + devices/audio/
+/// + devices/keyboards/), deterministically ignoring the `LXHUB_DEVICES_DIR`
+/// override.
 fn registry() -> DeviceRegistry {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../devices");
     let mut registry = DeviceRegistry::load_dir(&root).expect("devices/ dir loads");
     registry
         .extend_from_dir(root.join("audio"))
         .expect("devices/audio/ dir loads");
+    registry
+        .extend_from_dir(root.join("keyboards"))
+        .expect("devices/keyboards/ dir loads");
     registry
 }
 
@@ -58,4 +62,18 @@ fn rendered_rules_cover_the_six_audio_pids() {
         );
     }
     assert!(text.contains("KERNEL==\"uinput\", SUBSYSTEM==\"misc\", GROUP=\"input\", MODE=\"0660\""));
+}
+
+#[test]
+fn rendered_rules_cover_the_keyboard_pids() {
+    let registry = registry();
+    let text = render_rules(&DeviceAcl::default(), registry.devices());
+    let pids = rendered_pids(&text);
+
+    for pid in ["c336", "c339", "c33c", "c33e", "c33f", "c342", "c343", "c541", "c545"] {
+        assert!(
+            pids.contains(&pid),
+            "rendered hidraw rule is missing keyboard PID {pid}"
+        );
+    }
 }

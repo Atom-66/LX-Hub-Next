@@ -21,13 +21,16 @@ fn main() {
         .map(PathBuf::from)
         .unwrap_or_else(|| manifest.join("../../udev"));
 
-    // Mirror `DeviceRegistry::load_default()` (devices/ + devices/audio/) while
-    // ignoring the LXHUB_DEVICES_DIR override so the checked-in file is always
-    // generated from this repository's descriptors.
+    // Mirror `DeviceRegistry::load_default()` (devices/ + devices/audio/ +
+    // devices/keyboards/) while ignoring the LXHUB_DEVICES_DIR override so the
+    // checked-in file is always generated from this repository's descriptors.
     let mut registry = DeviceRegistry::load_dir(&root).expect("load devices/ descriptors");
     registry
         .extend_from_dir(root.join("audio"))
         .expect("load devices/audio/ descriptors");
+    registry
+        .extend_from_dir(root.join("keyboards"))
+        .expect("load devices/keyboards/ descriptors");
 
     let path = write_rules(&target, &DeviceAcl::default(), registry.devices())
         .expect("write udev rules");

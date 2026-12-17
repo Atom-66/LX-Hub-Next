@@ -27,7 +27,9 @@ pub(crate) fn open_hidpp(
         });
     match opened {
         Ok(device) => Ok(Some(device)),
-        Err(_) if category.is_audio() => Ok(None),
+        // Audio devices may operate through the system mixer, and keyboards
+        // degrade to descriptor-only when they expose no HID++ node (e.g. G213).
+        Err(_) if category.is_audio() || category.is_keyboard() => Ok(None),
         Err(err) => Err(err),
     }
 }

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AudioCapabilities, DeviceCategory, DpiRange, PollingRate};
+use crate::{AudioCapabilities, DeviceCategory, DpiRange, KeyboardCapabilities, PollingRate};
 
 /// What a device can actually do. Consumers must hide UI for capabilities that
 /// are absent rather than faking them.
@@ -26,6 +26,9 @@ pub struct DeviceCapabilities {
     /// Audio-only controls for headsets and microphones; `None` for mice.
     #[serde(default)]
     pub audio: Option<AudioCapabilities>,
+    /// Keyboard-only controls for gaming keyboards; `None` for mice/audio.
+    #[serde(default)]
+    pub keyboard: Option<KeyboardCapabilities>,
 }
 
 impl Default for DeviceCapabilities {
@@ -47,6 +50,7 @@ impl Default for DeviceCapabilities {
             has_smartshift: false,
             max_macros: 0,
             audio: None,
+            keyboard: None,
         }
     }
 }
@@ -80,6 +84,16 @@ impl DeviceCapabilities {
     /// Audio capability report, if the device is an audio device.
     pub fn audio(&self) -> Option<&AudioCapabilities> {
         self.audio.as_ref()
+    }
+
+    /// Whether this device carries keyboard controls.
+    pub fn supports_keyboard(&self) -> bool {
+        self.category.is_keyboard() || self.keyboard.is_some()
+    }
+
+    /// Keyboard capability report, if the device is a keyboard.
+    pub fn keyboard(&self) -> Option<&KeyboardCapabilities> {
+        self.keyboard.as_ref()
     }
 }
 

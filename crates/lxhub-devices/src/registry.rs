@@ -127,7 +127,8 @@ impl DeviceRegistry {
 
     /// Loads the default descriptor directories. Honors `LXHUB_DEVICES_DIR`
     /// (a single directory); otherwise loads the workspace `devices/` directory
-    /// and, when present, the `devices/audio/` subdirectory.
+    /// and, when present, the `devices/audio/` and `devices/keyboards/`
+    /// subdirectories.
     pub fn load_default() -> Result<Self, DeviceError> {
         if let Ok(dir) = std::env::var("LXHUB_DEVICES_DIR") {
             return Self::load_dir(dir);
@@ -137,6 +138,10 @@ impl DeviceRegistry {
         let audio = root.join("audio");
         if audio.is_dir() {
             registry.extend_from_dir(&audio)?;
+        }
+        let keyboards = root.join("keyboards");
+        if keyboards.is_dir() {
+            registry.extend_from_dir(&keyboards)?;
         }
         Ok(registry)
     }
@@ -192,6 +197,7 @@ mod tests {
             max_macros: 0,
             visual: None,
             audio: None,
+            keyboard: None,
         }
     }
 

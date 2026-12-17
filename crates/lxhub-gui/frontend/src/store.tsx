@@ -81,7 +81,7 @@ function applySnapshot(state: AppState, snapshot: SnapshotView): AppState {
   const next: AppState = { ...state, device: snapshot, busy: false };
   // Hide unsupported surfaces rather than showing dead controls.
   if (!snapshot.hasRgb && next.tab === "lighting") {
-    next.tab = "sensitivity";
+    next.tab = defaultTab(snapshot);
   }
   // Category-aware navigation: never leave the user on a page the category
   // does not expose (e.g. a headset after switching from a mouse).

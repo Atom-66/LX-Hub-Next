@@ -15,11 +15,17 @@ use crate::session::Session;
 use crate::session_probe::profile_name;
 
 impl Session {
-    /// Returns the HID++ handle, or a user-facing error for mixer-only devices.
+    /// Returns the HID++ handle, or a user-facing error for devices that expose
+    /// no HID++ interface (mixer-only audio devices, GLightsync keyboards).
     pub(crate) fn hidpp(&mut self) -> Result<&mut HidppDevice<HidrawTransport>, String> {
-        self.device
-            .as_mut()
-            .ok_or_else(|| "this device is controlled through the system audio mixer".to_string())
+        let category = self.snapshot.capabilities.category;
+        self.device.as_mut().ok_or_else(|| {
+            if category.is_keyboard() {
+                "this keyboard exposes no HID++ interface".to_string()
+            } else {
+                "this device is controlled through the system audio mixer".to_string()
+            }
+        })
     }
 
     pub fn set_dpi(&mut self, dpi: u16) -> Result<(), String> {
@@ -283,6 +289,55 @@ impl Session {
                 .set_zone_effect(zone, &effect, true)
                 .map_err(|err| err.to_string())?;
         }
+        Ok(())
+    }
+
+    pub fn set_game_mode(&mut self, enabled: bool) -> Result<(), String> {
+        if !self
+            .snapshot
+            .capabilities
+            .keyboard()
+            .is_some_and(|keyboard| keyboard.supports_game_mode())
+        {
+            return Err("this keyboard has no Game Mode".into());
+        }
+        self.hidpp()?
+            .set_game_mode(enabled)
+            .map_err(|err| err.to_string())?;
+        self.snapshot.game_mode = enabled;
+        Ok(())
+    }
+
+    pub fn set_g_key(&mut self, key: u8, pressed: bool) -> Result<(), String> {
+        let g_key_count = self
+            .snapshot
+            .capabilities
+            .keyboard()
+            .map(|keyboard| keyboard.g_key_count)
+            .unwrap_or(0);
+        if key >= g_key_count {
+            return Err(format!("G-key index {key} is out of range"));
+        }
+        self.hidpp()?
+            .set_g_key_state(key, pressed)
+            .map_err(|err| err.to_string())?;
+        let slot = usize::from(key);
+        if self.snapshot.g_key_states.len() <= slot {
+            self.snapshot.g_key_states.resize(slot + 1, false);
+        }
+        self.snapshot.g_key_states[slot] = pressed;
+        Ok(())
+    }
+
+    pub fn set_keyboard_brightness(&mut self, brightness: u8) -> Result<(), String> {
+        if !self.snapshot.capabilities.supports_rgb() {
+            return Err("this keyboard has no lighting controller".into());
+        }
+        let clamped = brightness.min(100);
+        self.hidpp()?
+            .set_led_brightness(clamped)
+            .map_err(|err| err.to_string())?;
+        self.snapshot.keyboard_brightness = clamped;
         Ok(())
     }
 }

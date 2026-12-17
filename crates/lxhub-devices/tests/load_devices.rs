@@ -174,9 +174,53 @@ fn known_audio_pids_resolve_to_audio_devices() {
 }
 
 #[test]
-fn combined_mouse_and_audio_registries_have_unique_pids() {
+fn keyboard_descriptors_load_and_resolve_capabilities() {
+    let reg = DeviceRegistry::load_dir(devices_dir().join("keyboards"))
+        .expect("devices/keyboards dir should load");
+    assert!(reg.len() >= 6, "expected keyboard descriptors");
+
+    for device in reg.devices() {
+        assert!(device.category.is_keyboard(), "{} should be a keyboard", device.id);
+        let caps = device.capabilities().expect("capabilities should resolve");
+        assert!(caps.supports_keyboard(), "{} should report keyboard support", device.id);
+        let keyboard = caps
+            .keyboard()
+            .expect("keyboard capabilities should be present");
+        assert_eq!(caps.button_count, 0);
+        assert!(matches!(keyboard.layout.as_str(), "full" | "tkl"));
+    }
+}
+
+#[test]
+fn known_keyboard_pids_resolve_to_keyboards() {
+    let reg = DeviceRegistry::load_dir(devices_dir().join("keyboards")).unwrap();
+
+    let g915 = reg.lookup(0x046d, 0xc33e);
+    assert_eq!(g915.len(), 1);
+    assert_eq!(g915[0].device.id, "g915-lightspeed");
+    let kb = g915[0].device.capabilities().unwrap().keyboard().copied().unwrap();
+    assert_eq!(kb.g_key_count, 5);
+    assert!(kb.supports_game_mode());
+    assert!(kb.has_per_key_rgb);
+
+    // The G915 LIGHTSPEED dongle resolves to the same keyboard.
+    let dongle = reg.lookup(0x046d, 0xc541);
+    assert_eq!(dongle.len(), 1);
+    assert_eq!(dongle[0].device.id, "g915-lightspeed");
+
+    let g213 = reg.lookup(0x046d, 0xc336);
+    assert_eq!(g213.len(), 1);
+    assert_eq!(g213[0].device.id, "g213");
+    let kb = g213[0].device.capabilities().unwrap().keyboard().copied().unwrap();
+    assert!(!kb.supports_game_mode());
+    assert!(!kb.has_per_key_rgb);
+}
+
+#[test]
+fn combined_mouse_audio_and_keyboard_registries_have_unique_pids() {
     let mut reg = DeviceRegistry::load_dir(devices_dir()).unwrap();
     reg.extend_from_dir(devices_dir().join("audio")).unwrap();
+    reg.extend_from_dir(devices_dir().join("keyboards")).unwrap();
 
     let mut seen: std::collections::HashMap<u16, String> = std::collections::HashMap::new();
     for device in reg.devices() {

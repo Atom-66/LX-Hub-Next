@@ -76,6 +76,17 @@ export interface AudioView {
   autoSleepMinutes: number;
 }
 
+export interface KeyboardView {
+  hasPerKeyRgb: boolean;
+  hasGameMode: boolean;
+  gameMode: boolean;
+  gKeyCount: number;
+  /** Per-G-key pressed states, always length-matched to `gKeyCount`. */
+  gKeyStates: boolean[];
+  layout: string;
+  brightness: number;
+}
+
 export type DeviceCategoryKind = "mouse" | "headset" | "microphone" | "keyboard";
 
 export interface SnapshotView {
@@ -121,6 +132,7 @@ export interface SnapshotView {
   photoUrl: string | null;
   actions: ActionOptionView[];
   audio: AudioView;
+  keyboard: KeyboardView;
 }
 
 export interface BootstrapView {
@@ -153,6 +165,8 @@ export type Tab =
   | "assignments"
   | "profiles"
   | "lighting"
+  | "gameMode"
+  | "gkeys"
   | "equalizer"
   | "microphone"
   | "diagnostics"

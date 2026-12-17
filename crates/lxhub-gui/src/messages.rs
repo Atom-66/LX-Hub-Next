@@ -68,6 +68,12 @@ pub enum Command {
     SetAutoSleep(u8),
     /// Re-probe audio state (battery / mixer) for the active device.
     RefreshAudio,
+    /// Enable or disable keyboard Game Mode (blocks Windows/Menu keys while gaming).
+    SetGameMode(bool),
+    /// Press or release one G-key (0-based index) as a software hotkey.
+    SetGKey { key: u8, pressed: bool },
+    /// Set keyboard backlight brightness, 0..=100.
+    SetKeyboardBrightness(u8),
     /// Build a privacy-safe diagnostics report from the current session.
     BuildDiagnostics,
     /// Stop the worker loop.
@@ -150,6 +156,12 @@ pub struct DeviceSnapshot {
     pub mic_muted: bool,
     /// Inactivity auto-sleep timer in minutes (0 = never).
     pub auto_sleep_minutes: u8,
+    /// Whether keyboard Game Mode is currently enabled.
+    pub game_mode: bool,
+    /// Per-G-key pressed states, length-matched to the advertised G-key count.
+    pub g_key_states: Vec<bool>,
+    /// Current keyboard backlight brightness, 0..=100.
+    pub keyboard_brightness: u8,
 }
 
 impl Default for DeviceSnapshot {
@@ -184,6 +196,9 @@ impl Default for DeviceSnapshot {
             mic_gain: 100,
             mic_muted: false,
             auto_sleep_minutes: 0,
+            game_mode: false,
+            g_key_states: Vec::new(),
+            keyboard_brightness: 0,
         }
     }
 }
@@ -202,6 +217,9 @@ mod tests {
         assert!(snap.eq_gains.is_empty());
         assert_eq!(snap.mic_gain, 100);
         assert!(!snap.mic_muted);
+        assert!(!snap.game_mode);
+        assert!(snap.g_key_states.is_empty());
+        assert_eq!(snap.keyboard_brightness, 0);
     }
 
     #[test]

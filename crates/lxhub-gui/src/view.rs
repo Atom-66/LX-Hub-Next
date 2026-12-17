@@ -112,6 +112,26 @@ pub struct AudioView {
     pub auto_sleep_minutes: u8,
 }
 
+/// Keyboard controls projected from descriptor capabilities and live keyboard state.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyboardView {
+    /// Whether the board exposes per-key RGB lighting.
+    pub has_per_key_rgb: bool,
+    /// Whether Game Mode (feature 0x4522) is available.
+    pub has_game_mode: bool,
+    /// Whether Game Mode is currently enabled.
+    pub game_mode: bool,
+    /// Number of dedicated G-keys; 0 hides the G-keys surface.
+    pub g_key_count: u8,
+    /// Per-G-key pressed states, always length-matched to `g_key_count`.
+    pub g_key_states: Vec<bool>,
+    /// Physical layout family (`full` or `tkl`).
+    pub layout: String,
+    /// Current backlight brightness, 0..=100.
+    pub brightness: u8,
+}
+
 /// A complete snapshot driving every capability-gated control.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -153,6 +173,7 @@ pub struct SnapshotView {
     pub photo_url: Option<String>,
     pub actions: Vec<ActionOptionView>,
     pub audio: AudioView,
+    pub keyboard: KeyboardView,
 }
 
 /// Static brand / capability metadata fetched once on startup.
@@ -336,6 +357,7 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
         .collect();
 
     let audio = audio_view(snapshot);
+    let keyboard = keyboard_view(snapshot);
 
     SnapshotView {
         connected: true,
@@ -374,6 +396,7 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
         photo_url: snapshot.photo_url.clone(),
         actions,
         audio,
+        keyboard,
     }
 }
 
@@ -398,6 +421,31 @@ fn audio_view(snapshot: &DeviceSnapshot) -> AudioView {
         mic_gain: snapshot.mic_gain,
         mic_muted: snapshot.mic_muted,
         auto_sleep_minutes: snapshot.auto_sleep_minutes,
+    }
+}
+
+/// Projects keyboard capabilities and live state into length-matched G-key states.
+fn keyboard_view(snapshot: &DeviceSnapshot) -> KeyboardView {
+    let caps = snapshot
+        .capabilities
+        .keyboard()
+        .copied()
+        .unwrap_or_default();
+    let g_key_count = if caps.supports_g_keys() {
+        caps.g_key_count
+    } else {
+        0
+    };
+    let mut g_key_states = snapshot.g_key_states.clone();
+    g_key_states.resize(usize::from(g_key_count), false);
+    KeyboardView {
+        has_per_key_rgb: caps.has_per_key_rgb,
+        has_game_mode: caps.supports_game_mode(),
+        game_mode: snapshot.game_mode,
+        g_key_count,
+        g_key_states,
+        layout: caps.layout.as_str().to_string(),
+        brightness: snapshot.keyboard_brightness.min(100),
     }
 }
 
@@ -736,5 +784,37 @@ mod tests {
         assert_eq!(json["category"], "headset");
         assert_eq!(json["audio"]["eqGains"][0], 3);
         assert_eq!(json["audio"]["micMuted"], true);
+    }
+
+    #[test]
+    fn snapshot_view_projects_keyboard_controls() {
+        let mut snapshot = test_snapshot();
+        snapshot.capabilities.category = lxhub_core::DeviceCategory::Keyboard;
+        snapshot.capabilities.keyboard = Some(lxhub_core::KeyboardCapabilities {
+            has_per_key_rgb: true,
+            has_game_mode: true,
+            g_key_count: 5,
+            layout: lxhub_core::KeyboardLayout::Full,
+        });
+        snapshot.game_mode = true;
+        snapshot.g_key_states = vec![true, false];
+        snapshot.keyboard_brightness = 60;
+        let view = snapshot_view(&snapshot);
+        assert_eq!(view.category, "keyboard");
+        assert!(view.keyboard.has_per_key_rgb);
+        assert!(view.keyboard.has_game_mode);
+        assert!(view.keyboard.game_mode);
+        assert_eq!(view.keyboard.g_key_count, 5);
+        assert_eq!(
+            view.keyboard.g_key_states,
+            vec![true, false, false, false, false]
+        );
+        assert_eq!(view.keyboard.layout, "full");
+        assert_eq!(view.keyboard.brightness, 60);
+
+        let json = serde_json::to_value(from_event(Event::Snapshot(snapshot))).unwrap();
+        assert_eq!(json["keyboard"]["gKeyCount"], 5);
+        assert_eq!(json["keyboard"]["hasGameMode"], true);
+        assert_eq!(json["keyboard"]["brightness"], 60);
     }
 }

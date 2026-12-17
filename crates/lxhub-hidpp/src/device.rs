@@ -9,7 +9,10 @@ use crate::features::color_led::{ColorLedEffects, LedInfo};
 use crate::features::device_name::{DeviceName, DeviceType};
 use crate::features::dpi::{AdjustableDpi, SensorDpi};
 use crate::features::fw_version::{DeviceFwVersion, FirmwareInfo};
+use crate::features::game_mode::{GameMode, GameModeState};
+use crate::features::g_keys::{GKey, GKeyCapabilities};
 use crate::features::hi_res_wheel::{HiResWheel, HiResWheelCapabilities, HiResWheelMode};
+use crate::features::m_keys::{MKey, MKeyCapabilities};
 use crate::features::onboard::{OnboardProfiles, PROFILE_DIRECTORY_SECTOR, ProfilesDesc};
 use crate::features::report_rate::ReportRate;
 use crate::features::rgb_effects::{RgbClusterInfo, RgbEffectInfo, RgbEffects, RgbEffectsInfo};
@@ -98,6 +101,56 @@ impl<T: Transport> HidppDevice<T> {
         persist: bool,
     ) -> Result<(), HidppError> {
         ColorLedEffects::set_zone_effect(&mut self.client, zone, effect, persist)
+    }
+
+    /// Reads the current LED brightness (0..=100) via feature 0x8070.
+    pub fn led_brightness(&mut self) -> Result<u8, HidppError> {
+        ColorLedEffects::get_brightness(&mut self.client)
+    }
+
+    /// Sets the LED brightness (0..=100) via feature 0x8070.
+    pub fn set_led_brightness(&mut self, brightness: u8) -> Result<(), HidppError> {
+        ColorLedEffects::set_brightness(&mut self.client, brightness)
+    }
+
+    /// Reads Game Mode state via feature 0x4522.
+    pub fn game_mode(&mut self) -> Result<GameModeState, HidppError> {
+        GameMode::get(&mut self.client)
+    }
+
+    /// Writes Game Mode state via feature 0x4522.
+    pub fn set_game_mode(&mut self, enabled: bool) -> Result<(), HidppError> {
+        GameMode::set(&mut self.client, enabled)
+    }
+
+    /// Reads the G-key count/flags via feature 0x8010.
+    pub fn g_key_capabilities(&mut self) -> Result<GKeyCapabilities, HidppError> {
+        GKey::capabilities(&mut self.client)
+    }
+
+    /// Reads one G-key state (0-based index).
+    pub fn g_key_state(&mut self, key: u8) -> Result<bool, HidppError> {
+        GKey::key_state(&mut self.client, key)
+    }
+
+    /// Writes one G-key state (0-based index).
+    pub fn set_g_key_state(&mut self, key: u8, pressed: bool) -> Result<(), HidppError> {
+        GKey::set_key_state(&mut self.client, key, pressed)
+    }
+
+    /// Reads the M-key count/flags via feature 0x8020.
+    pub fn m_key_capabilities(&mut self) -> Result<MKeyCapabilities, HidppError> {
+        MKey::capabilities(&mut self.client)
+    }
+
+    /// Reads one M-key state (0-based index).
+    pub fn m_key_state(&mut self, key: u8) -> Result<bool, HidppError> {
+        MKey::key_state(&mut self.client, key)
+    }
+
+    /// Writes one M-key state (0-based index).
+    pub fn set_m_key_state(&mut self, key: u8, pressed: bool) -> Result<(), HidppError> {
+        MKey::set_key_state(&mut self.client, key, pressed)
     }
 
     pub fn rgb_effects_info(&mut self) -> Result<RgbEffectsInfo, HidppError> {

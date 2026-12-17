@@ -1,0 +1,14 @@
+id = "g815"
+name = "Logitech G815 LIGHTSPEED"
+vendor_id = 0x046d
+category = "keyboard"
+usb_pids = [0xc33f]
+# Fallback 0x8070 zone count until runtime probing refines it.
+rgb_zones = 2
+has_battery = false
+
+[keyboard]
+has_per_key_rgb = true
+has_game_mode = true
+g_key_count = 5
+layout = "full"

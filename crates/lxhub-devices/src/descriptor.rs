@@ -1,6 +1,8 @@
 //! The declarative TOML device descriptor and its validation logic.
 
-use lxhub_core::{AudioCapabilities, DeviceCapabilities, DeviceCategory, DpiRange, PollingRate};
+use lxhub_core::{
+    AudioCapabilities, DeviceCapabilities, DeviceCategory, DpiRange, KeyboardCapabilities, PollingRate,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::DeviceError;
@@ -123,6 +125,9 @@ pub struct DeviceDescriptor {
     /// Audio-only controls for headsets and microphones.
     #[serde(default)]
     pub audio: Option<AudioCapabilities>,
+    /// Keyboard-only controls for gaming keyboards.
+    #[serde(default)]
+    pub keyboard: Option<KeyboardCapabilities>,
 }
 
 /// Backwards-compatible alias for call sites written before multi-category
@@ -192,6 +197,11 @@ impl DeviceDescriptor {
                 message: "audio descriptors must define an [audio] section".to_string(),
             })?;
             self.validate_audio_fields(audio)?;
+        } else if self.category.is_keyboard() {
+            self.require(
+                self.keyboard.is_some(),
+                "keyboard descriptors must define a [keyboard] section",
+            )?;
         }
 
         if let Some(visual) = &self.visual {
@@ -257,6 +267,7 @@ impl DeviceDescriptor {
             has_smartshift: self.has_smartshift,
             max_macros: self.max_macros,
             audio: self.audio,
+            keyboard: self.keyboard,
         })
     }
 
@@ -333,6 +344,7 @@ mod tests {
             max_macros: 0,
             visual: None,
             audio: None,
+            keyboard: None,
         }
     }
 
@@ -365,6 +377,38 @@ mod tests {
                 has_mic_mute: true,
                 has_auto_sleep: true,
                 has_surround: false,
+            }),
+            keyboard: None,
+        }
+    }
+
+    fn keyboard_descriptor() -> DeviceDescriptor {
+        DeviceDescriptor {
+            id: "test-keyboard".to_string(),
+            name: "Test Keyboard".to_string(),
+            vendor_id: 0x046d,
+            category: DeviceCategory::Keyboard,
+            usb_pids: vec![0xc33f],
+            wireless_pids: vec![],
+            receiver_pids: vec![],
+            button_count: 0,
+            onboard_profiles: 1,
+            has_gshift: false,
+            has_smartshift: false,
+            dpi: DpiRange::default(),
+            polling_rates: vec![],
+            rgb_zones: 2,
+            has_battery: false,
+            profile_format: 4,
+            sector_size: 255,
+            max_macros: 0,
+            visual: None,
+            audio: None,
+            keyboard: Some(KeyboardCapabilities {
+                has_per_key_rgb: true,
+                has_game_mode: true,
+                g_key_count: 5,
+                layout: lxhub_core::KeyboardLayout::Full,
             }),
         }
     }
@@ -585,5 +629,50 @@ polling_rates = [125, 1000]
         assert_eq!(parsed.category, DeviceCategory::Mouse);
         assert!(parsed.audio.is_none());
         assert!(parsed.visual.is_none());
+        assert!(parsed.keyboard.is_none());
+    }
+
+    #[test]
+    fn keyboard_descriptor_validates_without_mouse_fields() {
+        let d = keyboard_descriptor();
+        assert!(d.validate().is_ok());
+        let caps = d.capabilities().unwrap();
+        assert_eq!(caps.category, DeviceCategory::Keyboard);
+        assert!(caps.supports_keyboard());
+        assert!(caps.polling_rates.is_empty());
+        let keyboard = caps.keyboard().expect("keyboard capabilities should resolve");
+        assert!(keyboard.has_per_key_rgb);
+        assert!(keyboard.supports_game_mode());
+        assert_eq!(keyboard.g_key_count, 5);
+    }
+
+    #[test]
+    fn keyboard_without_keyboard_section_fails() {
+        let mut d = keyboard_descriptor();
+        d.keyboard = None;
+        assert!(d.validate().is_err());
+    }
+
+    #[test]
+    fn keyboard_layout_parses_from_toml() {
+        let toml = r#"
+id = "kb"
+name = "KB"
+vendor_id = 0x046d
+category = "keyboard"
+usb_pids = [0xc342]
+
+[keyboard]
+has_per_key_rgb = true
+has_game_mode = true
+g_key_count = 0
+layout = "tkl"
+"#;
+        let parsed: DeviceDescriptor = toml::from_str(toml).unwrap();
+        assert!(parsed.validate().is_ok());
+        let kb = parsed.keyboard.unwrap();
+        assert_eq!(kb.layout, lxhub_core::KeyboardLayout::Tkl);
+        assert!(kb.has_game_mode);
+        assert_eq!(kb.g_key_count, 0);
     }
 }

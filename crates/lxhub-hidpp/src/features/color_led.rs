@@ -23,6 +23,8 @@ const FN_GET_INFO: u8 = 0;
 const FN_GET_ZONE_INFO: u8 = 1;
 const FN_GET_ZONE_EFFECT_INFO: u8 = 2;
 const FN_SET_ZONE_EFFECT: u8 = 3;
+const FN_GET_BRIGHTNESS: u8 = 4;
+const FN_SET_BRIGHTNESS: u8 = 5;
 const FN_SET_SW_CONTROL: u8 = 8;
 
 /// Extended capability bit advertising `getZoneEffect`/effect slots.
@@ -137,6 +139,23 @@ impl ColorLedEffects {
         client.request_feature(FEATURE_ID, FN_SET_SW_CONTROL, &[u8::from(enabled)])?;
         Ok(())
     }
+
+    /// `getBrightness()` – current LED brightness as a 0..=100 percentage.
+    pub fn get_brightness<T: Transport>(client: &mut HidppClient<T>) -> Result<u8, HidppError> {
+        let reply = client.request_feature(FEATURE_ID, FN_GET_BRIGHTNESS, &[])?;
+        let params = reply.params();
+        require_params(params, 1, "ColorLedEffects.getBrightness")?;
+        Ok(params[0].min(100))
+    }
+
+    /// `setBrightness(value)` – sets LED brightness (0..=100).
+    pub fn set_brightness<T: Transport>(
+        client: &mut HidppClient<T>,
+        brightness: u8,
+    ) -> Result<(), HidppError> {
+        client.request_feature(FEATURE_ID, FN_SET_BRIGHTNESS, &[brightness.min(100)])?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -207,5 +226,19 @@ mod tests {
         assert_eq!(client.transport().last_written().unwrap().params()[0], 1);
         ColorLedEffects::set_sw_control(&mut client, false).unwrap();
         assert_eq!(client.transport().last_written().unwrap().params()[0], 0);
+    }
+
+    #[test]
+    fn brightness_round_trips_and_clamps() {
+        let mut client = client(|req| match req.function_id() {
+            FN_GET_BRIGHTNESS => req.reply(&[65]),
+            FN_SET_BRIGHTNESS => req.reply(&[]),
+            _ => Err(HidppError::InvalidData("unexpected function".into())),
+        });
+        assert_eq!(ColorLedEffects::get_brightness(&mut client).unwrap(), 65);
+        ColorLedEffects::set_brightness(&mut client, 150).unwrap();
+        let request = client.transport().last_written().unwrap();
+        assert_eq!(request.function_id(), FN_SET_BRIGHTNESS);
+        assert_eq!(request.params()[0], 100);
     }
 }

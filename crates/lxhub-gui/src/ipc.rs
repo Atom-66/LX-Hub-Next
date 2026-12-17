@@ -282,3 +282,28 @@ pub async fn set_auto_sleep(minutes: u8, state: State<'_, WorkerChannel>) -> Res
 pub async fn refresh_audio(state: State<'_, WorkerChannel>) -> Result<(), String> {
     state.send(Command::RefreshAudio)
 }
+
+/// Enable or disable keyboard Game Mode (blocks the Windows/Menu keys).
+#[tauri::command]
+pub async fn set_game_mode(enabled: bool, state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::SetGameMode(enabled))
+}
+
+/// Press or release one G-key (0-based index) as a software hotkey.
+#[tauri::command]
+pub async fn set_g_key(
+    key: u8,
+    pressed: bool,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::SetGKey { key, pressed })
+}
+
+/// Set keyboard backlight brightness, 0..=100.
+#[tauri::command]
+pub async fn set_keyboard_brightness(
+    brightness: u8,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::SetKeyboardBrightness(brightness.min(100)))
+}

@@ -76,6 +76,17 @@ export const api = {
   /** Re-probes audio state (battery / mixer) for the active device. */
   refreshAudio: () => invoke<void>("refresh_audio"),
 
+  /** Enables or disables keyboard Game Mode (blocks the Windows/Menu keys). */
+  setGameMode: (enabled: boolean) => invoke<void>("set_game_mode", { enabled }),
+
+  /** Presses or releases one G-key (0-based index) as a software hotkey. */
+  setGKey: (key: number, pressed: boolean) =>
+    invoke<void>("set_g_key", { key, pressed }),
+
+  /** Sets keyboard backlight brightness, 0..=100. */
+  setKeyboardBrightness: (brightness: number) =>
+    invoke<void>("set_keyboard_brightness", { brightness }),
+
   refreshDiagnostics: () => invoke<void>("refresh_diagnostics"),
 
   getAutostart: () => invoke<AutostartView>("get_autostart"),

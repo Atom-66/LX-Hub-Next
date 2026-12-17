@@ -1,7 +1,9 @@
 import {
   Activity,
+  Gamepad2,
   Gauge,
   Info,
+  KeyRound,
   Layers,
   Lightbulb,
   Mic,
@@ -26,6 +28,8 @@ const ITEMS: RailItem[] = [
   { tab: "assignments", label: "Buttons", icon: Mouse },
   { tab: "profiles", label: "Profiles", icon: Layers },
   { tab: "lighting", label: "Lighting", icon: Lightbulb },
+  { tab: "gameMode", label: "Game Mode", icon: Gamepad2 },
+  { tab: "gkeys", label: "G-Keys", icon: KeyRound },
   { tab: "equalizer", label: "Equalizer", icon: SlidersHorizontal },
   { tab: "microphone", label: "Mic", icon: Mic },
   { tab: "diagnostics", label: "Diagnostics", icon: Activity },

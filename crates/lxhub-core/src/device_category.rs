@@ -32,6 +32,11 @@ impl DeviceCategory {
     pub const fn is_audio(self) -> bool {
         matches!(self, DeviceCategory::Headset | DeviceCategory::Microphone)
     }
+
+    /// Whether this category is a keyboard.
+    pub const fn is_keyboard(self) -> bool {
+        matches!(self, DeviceCategory::Keyboard)
+    }
 }
 
 #[cfg(test)]
@@ -49,6 +54,13 @@ mod tests {
         assert!(DeviceCategory::Headset.is_audio());
         assert!(DeviceCategory::Microphone.is_audio());
         assert!(!DeviceCategory::Keyboard.is_audio());
+    }
+
+    #[test]
+    fn keyboard_category_reports_keyboard() {
+        assert!(DeviceCategory::Keyboard.is_keyboard());
+        assert!(!DeviceCategory::Mouse.is_keyboard());
+        assert!(!DeviceCategory::Headset.is_keyboard());
     }
 
     #[test]

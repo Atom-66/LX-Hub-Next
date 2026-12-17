@@ -16,8 +16,10 @@ import {
   Segmented,
   Stage,
 } from "../components/ui";
+import { isKeyboardCategory } from "../navigation";
 import { useApp } from "../store";
 import type { Rgb } from "../types";
+import { KeyboardLighting } from "./KeyboardLighting";
 
 const EFFECTS: Array<{ kind: number; label: string }> = [
   { kind: 0, label: "Off" },
@@ -56,6 +58,10 @@ function effectIcon(kind: number): ReactNode {
 export function LightingPage() {
   const { state, dispatch, call } = useApp();
   const { device, ledZone, effect, color, brightness, breathingPeriod } = state;
+
+  if (isKeyboardCategory(device)) {
+    return <KeyboardLighting />;
+  }
 
   if (!device || !device.connected || !device.hasRgb) {
     return (

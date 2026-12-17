@@ -131,6 +131,14 @@ impl Worker {
                     session.set_auto_sleep(minutes)
                 }),
             Command::RefreshAudio => self.refresh_audio(),
+            Command::SetGameMode(enabled) => {
+                self.with_session(None, |session| session.set_game_mode(enabled))
+            }
+            Command::SetGKey { key, pressed } => {
+                self.with_session(None, |session| session.set_g_key(key, pressed))
+            }
+            Command::SetKeyboardBrightness(brightness) => self
+                .with_session(None, |session| session.set_keyboard_brightness(brightness)),
             Command::RefreshProfiles => self.refresh_profiles(),
             Command::Backup(path) => self.backup(&path),
             Command::Restore(path) => self.restore(&path),
@@ -191,9 +199,21 @@ impl Worker {
 
 impl Worker {
     fn refresh_devices(&mut self) {
+        let discovered = discover_devices();
+        // Product IDs that expose at least one HID++ node. A device with both a
+        // plain HID node and a HID++ node keeps the HID++ node; non-HID++ nodes
+        // are still kept when none exist (e.g. the G213, the Blue Yeti).
+        let hidpp_pairs: std::collections::HashSet<(u16, u16)> = discovered
+            .iter()
+            .filter(|info| info.vendor_id == LOGITECH_VID && info.is_hidpp)
+            .map(|info| (info.vendor_id, info.product_id))
+            .collect();
         let mut entries = Vec::new();
-        for info in discover_devices() {
+        for info in discovered {
             if info.vendor_id != LOGITECH_VID {
+                continue;
+            }
+            if !info.is_hidpp && hidpp_pairs.contains(&(info.vendor_id, info.product_id)) {
                 continue;
             }
             let path = info.path.display().to_string();

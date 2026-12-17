@@ -116,7 +116,10 @@ If a descriptor is malformed, `cargo test -p lxhub-devices` prints the exact val
 
 ## 7. Update the udev rule
 
-The packaged `udev/70-lx-hub.rules` is generated strictly from the descriptors. After adding a mouse, regenerate it so the new PID is covered. The generator lives in `crates/lxhub-daemon/src/udev.rs`; the checked-in file must include the new PID.
+The packaged `udev/70-lx-hub.rules` is generated strictly from the descriptors under `devices/` and `devices/audio/`. After adding a mouse, regenerate it so the new PID is covered:
+
+```bash
+cargo run -p lxhub-daemon --example gen_udev.
 
 ## 8. Submit a pull request
 

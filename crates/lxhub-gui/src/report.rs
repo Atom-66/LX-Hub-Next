@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use crate::messages::DeviceSnapshot;
 
 /// HID++ features reported in diagnostics, in display order.
-pub const KNOWN_FEATURES: [(u16, &str); 11] = [
+pub const KNOWN_FEATURES: [(u16, &str); 15] = [
     (0x0003, "DeviceFwVersion"),
     (0x0005, "DeviceName"),
     (0x1004, "UnifiedBattery"),
@@ -16,9 +16,13 @@ pub const KNOWN_FEATURES: [(u16, &str); 11] = [
     (0x2111, "SmartShiftEnhanced"),
     (0x2121, "HiResWheel"),
     (0x2201, "AdjustableDpi"),
+    (0x4522, "GameMode"),
+    (0x8010, "GKey"),
+    (0x8020, "MKey"),
     (0x8060, "AdjustableReportRate"),
     (0x8070, "ColorLedEffects"),
     (0x8071, "RgbEffects"),
+    (0x8081, "PerKeyIllumination"),
     (0x8100, "OnboardProfiles"),
 ];
 
@@ -92,6 +96,16 @@ fn write_device(out: &mut String, dev: &DeviceSnapshot, input: &ReportInput) {
         caps.has_gshift,
         caps.has_smartshift
     );
+    if let Some(keyboard) = caps.keyboard() {
+        let _ = writeln!(
+            out,
+            "Keyboard                : layout={}, per_key_rgb={}, game_mode={}, g_keys={}",
+            keyboard.layout.as_str(),
+            keyboard.has_per_key_rgb,
+            keyboard.has_game_mode,
+            keyboard.g_key_count
+        );
+    }
     let _ = writeln!(
         out,
         "DPI range               : {}..{} step {}",
