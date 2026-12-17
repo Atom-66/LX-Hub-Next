@@ -201,7 +201,7 @@ export function Stage({
   );
 }
 
-export function Metric({ label, value }: { label: string; value: string }) {
+export function Metric({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="rounded-xl border border-line bg-card/70 px-4 py-3">
       <div className="text-[10px] uppercase tracking-widest text-inkFaint">{label}</div>

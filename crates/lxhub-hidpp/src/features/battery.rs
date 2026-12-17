@@ -100,11 +100,43 @@ pub struct BatteryStatus {
     pub external_power: u8,
 }
 
+impl BatteryStatus {
+    pub fn reading(self, caps: BatteryCapabilities) -> lxhub_core::BatteryReading {
+        use lxhub_core::BatteryStatus as Status;
+        let status = match self.charge_state {
+            ChargeState::Charging | ChargeState::ChargingSlow => Status::Charging,
+            ChargeState::Full => Status::Full,
+            ChargeState::Discharging if self.level == BatteryLevel::Critical => Status::Critical,
+            ChargeState::Discharging => Status::Discharging,
+            ChargeState::Error | ChargeState::Unknown(_) => Status::Unknown,
+        };
+        lxhub_core::BatteryReading {
+            percent: (caps.supports_percentage() && self.state_of_charge != 0)
+                .then_some(self.state_of_charge.min(100)),
+            status,
+        }
+    }
+}
+
 /// Handler namespace for feature 0x1004.
 pub struct UnifiedBattery;
 
 impl UnifiedBattery {
     pub const FEATURE_ID: u16 = FEATURE_ID;
+
+    pub fn reading<T: Transport>(
+        client: &mut HidppClient<T>,
+        cached: &mut Option<BatteryCapabilities>,
+    ) -> Option<lxhub_core::BatteryReading> {
+        if !client.features().contains(UnifiedBattery::FEATURE_ID) {
+            return None;
+        }
+        let caps = match *cached {
+            Some(caps) => caps,
+            None => *cached.insert(UnifiedBattery::capabilities(client).ok()?),
+        };
+        Some(UnifiedBattery::status(client).ok()?.reading(caps))
+    }
 
     pub fn capabilities<T: Transport>(
         client: &mut HidppClient<T>,
@@ -134,6 +166,35 @@ mod tests {
     use crate::client::HidppClient;
     use crate::framing::{DEVICE_INDEX_DIRECT, Report};
     use crate::transport::MockTransport;
+
+    #[test]
+    fn wired_device_without_battery_needs_no_io() {
+        let transport = MockTransport::new(|_| panic!("unexpected battery request"));
+        let mut client = HidppClient::new(transport, DEVICE_INDEX_DIRECT);
+        assert_eq!(UnifiedBattery::reading(&mut client, &mut None), None);
+    }
+
+    #[test]
+    fn readings_follow_charge_transitions_and_percentage_capabilities() {
+        use lxhub_core::BatteryStatus as Status;
+        let mut caps = BatteryCapabilities { supported_levels: 0, flags: FLAG_STATE_OF_CHARGE };
+        let mut raw = BatteryStatus {
+            state_of_charge: 145, level: BatteryLevel::Critical,
+            charge_state: ChargeState::Discharging, external_power: 0,
+        };
+        assert_eq!(raw.reading(caps).percent, Some(100));
+        assert_eq!(raw.reading(caps).status, Status::Critical);
+        for (byte, status) in [(1, Status::Charging), (2, Status::Charging), (3, Status::Full), (4, Status::Unknown)] {
+            raw.charge_state = ChargeState::from_byte(byte);
+            assert_eq!(raw.reading(caps).status, status);
+        }
+        raw.state_of_charge = 0;
+        assert_eq!(raw.reading(caps).percent, None);
+        caps.flags = 0;
+        raw.state_of_charge = 74;
+        assert_eq!(raw.reading(caps).percent, None);
+    }
+
 
     fn client<F>(handler: F) -> HidppClient<MockTransport>
     where

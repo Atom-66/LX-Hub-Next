@@ -1,6 +1,6 @@
+import { BatteryBadge } from "./BatteryBadge";
 import { useLanguage } from "../i18n";
 import {
-  BatteryMedium,
   Bluetooth,
   Gauge,
   Layers,
@@ -89,11 +89,7 @@ export function TopBar() {
                 <Pill icon={<Timer size={12} />}>{device.currentRate} Hz</Pill>
               </>
             ) : null}
-            {device.hasBattery && device.batteryText ? (
-              <Pill icon={<BatteryMedium size={12} />} tone="success">
-                {deviceText(device.batteryText)}
-              </Pill>
-            ) : null}
+            <BatteryBadge battery={device.battery} fallback={device.batteryText} />
           </>
         ) : null}
         <button

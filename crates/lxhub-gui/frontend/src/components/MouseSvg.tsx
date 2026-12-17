@@ -1,9 +1,36 @@
 import { useLanguage } from "../i18n";
-import { useEffect, useId, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useState, type ReactNode } from "react";
 
 import type { ButtonView, SpotView } from "../types";
 
-interface MouseSvgProps {
+const CalibrationOverlay = import.meta.env.DEV ? lazy(() => import("./CalibrationOverlay")) : null;
+
+const useCalibration = import.meta.env.DEV ? useDevCalibration : () => null;
+
+function useDevCalibration(showHotspots: boolean) {
+  const [calibration, setCalibration] = useState(() => new URLSearchParams(location.search).get("calibrate") === "1");
+
+  useEffect(() => {
+    if (!showHotspots) return;
+    function toggle(event: KeyboardEvent) {
+      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "e") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat) {
+          setCalibration(value => !value);
+        }
+      }
+    }
+    window.addEventListener("keydown", toggle, true);
+    return () => window.removeEventListener("keydown", toggle, true);
+  }, [showHotspots]);
+
+  return { enabled: calibration, close: () => setCalibration(false) };
+}
+
+export interface MouseSvgProps {
+  offlinePlaceholder?: ReactNode;
+  modelId?: string;
   spots: SpotView[];
   buttons: ButtonView[];
   selected: number;
@@ -38,7 +65,23 @@ function truncate(text: string, max: number): string {
  * buttons), plus a crisp floating hover tooltip. Falls back to a generic vector
  * mouse when offline or when no photo is configured.
  */
-export function MouseSvg({
+export function MouseSvg(props: MouseSvgProps) {
+  const calibration = useCalibration(props.showHotspots ?? true);
+  if (CalibrationOverlay && calibration?.enabled && props.showHotspots !== false) {
+    return <Suspense fallback={null}><CalibrationOverlay stage={props} onClose={calibration.close} /></Suspense>;
+  }
+  return props.offlinePlaceholder ?? <MouseStage {...props} />;
+}
+
+export interface CalibrationGeometry {
+  mouseH: number;
+  leftPad: number;
+  rightPad: number;
+  sideBadgeY: Map<number, number>;
+}
+
+export function MouseStage({
+  renderCalibration,
   spots,
   buttons,
   selected,
@@ -47,7 +90,7 @@ export function MouseSvg({
   showHotspots = true,
   photoUrl = null,
   className,
-}: MouseSvgProps) {
+}: MouseSvgProps & { renderCalibration?: (geometry: CalibrationGeometry) => ReactNode }) {
   const { deviceText, t } = useLanguage();
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const bodyId = `mouse-body-${uid}`;
@@ -57,6 +100,8 @@ export function MouseSvg({
   const [aspect, setAspect] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
   const [hovered, setHovered] = useState<number | null>(null);
+
+  const editing = import.meta.env.DEV && !!renderCalibration;
 
   useEffect(() => {
     setAspect(null);
@@ -69,9 +114,9 @@ export function MouseSvg({
   const mouseH = MOUSE_W / aspectRatio;
 
   const hasSideThumb = showHotspots && spots.some(isSideThumb);
-  const leftPad = usePhoto && hasSideThumb ? LEFT_GUTTER : 4;
+  const leftPad = editing || (usePhoto && hasSideThumb) ? LEFT_GUTTER : 4;
   const rightPad = usePhoto ? RIGHT_GUTTER : 0;
-  const viewBox = usePhoto
+  const viewBox = editing || usePhoto
     ? `${-leftPad} -4 ${MOUSE_W + leftPad + rightPad} ${mouseH + 8}`
     : "0 0 300 420";
 
@@ -150,7 +195,7 @@ export function MouseSvg({
               filter={`url(#${shadowId})`}
             />
 
-            {showHotspots ? (
+            {showHotspots && !editing ? (
               <>
                 {spots.map((spot) => {
                   const ax = spot.x;
@@ -171,10 +216,6 @@ export function MouseSvg({
                   const hasCallout = side || calloutLength > BADGE_R * 1.15;
                   const calloutUnitX = calloutLength > 0 ? calloutDx / calloutLength : 0;
                   const calloutUnitY = calloutLength > 0 ? calloutDy / calloutLength : 0;
-                  const polygonPoints = spot.polygon
-                    .map(([px, py]) => `${(px / 100) * MOUSE_W},${(py / 100) * mouseH}`)
-                    .join(" ");
-
                   return (
                     <g
                       key={`spot-${spot.button}`}
@@ -183,20 +224,6 @@ export function MouseSvg({
                       onMouseLeave={() => setHovered((cur) => (cur === spot.button ? null : cur))}
                       className="cursor-pointer"
                     >
-                      {spot.polygon.length >= 3 ? (
-                        <polygon
-                          points={polygonPoints}
-                          fill={tint}
-                          fillOpacity={active ? 0.38 : isHov ? 0.28 : 0}
-                          stroke={tint}
-                          strokeOpacity={lit ? 1 : 0}
-                          strokeWidth={active ? 1.8 : isHov ? 1.4 : 0}
-                          strokeLinejoin="round"
-                          filter={active ? `url(#${glowId})` : undefined}
-                          pointerEvents="all"
-                        />
-                      ) : null}
-
                       {hasCallout ? (
                         <>
                           <line
@@ -229,7 +256,6 @@ export function MouseSvg({
                         fillOpacity={active ? 0.96 : 0.88}
                         stroke={lit ? tint : "#475569"}
                         strokeWidth={lit ? 1.15 : 0.75}
-                        filter={active ? `url(#${glowId})` : undefined}
                       />
                       <text
                         x={bx}
@@ -305,19 +331,21 @@ export function MouseSvg({
           </>
         ) : (
           <>
-            <ellipse cx="150" cy="402" rx="92" ry="12" fill="#000" opacity="0.45" />
-            <path
-              d="M150 16 C206 16 248 62 252 132 C256 204 254 302 234 356 C220 398 190 408 150 408 C110 408 80 398 66 356 C46 302 44 204 48 132 C52 62 94 16 150 16 Z"
-              fill={`url(#${bodyId})`}
-              stroke={tint}
-              strokeOpacity="0.35"
-              strokeWidth="2"
-            />
-            <line x1="150" y1="22" x2="150" y2="154" stroke="#070a10" strokeWidth="3" strokeLinecap="round" />
-            <path d="M64 150 Q150 174 236 150" fill="none" stroke="#070a10" strokeWidth="3" />
-            <rect x="138" y="92" width="24" height="56" rx="10" fill="#070a10" stroke={tint} strokeOpacity="0.45" strokeWidth="1.5" />
+            <g transform={editing ? "scale(0.3333333333)" : undefined}>
+              <ellipse cx="150" cy="402" rx="92" ry="12" fill="#000" opacity="0.45" />
+              <path
+                d="M150 16 C206 16 248 62 252 132 C256 204 254 302 234 356 C220 398 190 408 150 408 C110 408 80 398 66 356 C46 302 44 204 48 132 C52 62 94 16 150 16 Z"
+                fill={`url(#${bodyId})`}
+                stroke={tint}
+                strokeOpacity="0.35"
+                strokeWidth="2"
+              />
+              <line x1="150" y1="22" x2="150" y2="154" stroke="#070a10" strokeWidth="3" strokeLinecap="round" />
+              <path d="M64 150 Q150 174 236 150" fill="none" stroke="#070a10" strokeWidth="3" />
+              <rect x="138" y="92" width="24" height="56" rx="10" fill="#070a10" stroke={tint} strokeOpacity="0.45" strokeWidth="1.5" />
+            </g>
 
-            {showHotspots
+            {showHotspots && !editing
               ? spots.map((spot) => {
                   const active = spot.button === selected;
                   const cx = (spot.x / 100) * 300;
@@ -357,6 +385,7 @@ export function MouseSvg({
               : null}
           </>
         )}
+        {import.meta.env.DEV && renderCalibration?.({ mouseH, leftPad, rightPad, sideBadgeY })}
       </svg>
     </>
   );

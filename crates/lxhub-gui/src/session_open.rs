@@ -74,6 +74,7 @@ pub(crate) fn open_audio(
     };
     audio.apply_snapshot(&mut snapshot);
     Session {
+        battery_caps: None,
         device,
         snapshot,
         profile_format: 0,

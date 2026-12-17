@@ -89,6 +89,7 @@ pub enum Event {
     Devices(Vec<DeviceEntry>),
     /// Full device state snapshot; drives every capability-gated control.
     Snapshot(DeviceSnapshot),
+    Disconnected,
     /// Onboard profiles read from the device, plus the active slot index.
     Profiles { profiles: Vec<Profile>, active: u8 },
     /// Privacy-safe diagnostics text.
@@ -126,6 +127,7 @@ pub struct DeviceSnapshot {
     pub active_stage: u8,
     pub active_profile_slot: u8,
     pub active_profile_name: String,
+    pub battery: Option<lxhub_core::BatteryReading>,
     pub battery_text: String,
     pub led_zones: u8,
     pub dpi_stages: Vec<DpiLevel>,
@@ -179,6 +181,7 @@ impl Default for DeviceSnapshot {
             active_stage: 0,
             active_profile_slot: 0,
             active_profile_name: String::new(),
+            battery: None,
             battery_text: String::new(),
             led_zones: 0,
             dpi_stages: Vec::new(),

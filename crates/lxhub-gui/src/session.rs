@@ -19,7 +19,7 @@ use crate::messages::DeviceSnapshot;
 use crate::session_keyboard::{open_keyboard, probe_keyboard_capabilities};
 use crate::session_open::{open_audio, open_hidpp};
 use crate::session_probe::{
-    pick_sector, profile_name, profile_params, profile_sectors, read_battery, read_firmware,
+    pick_sector, profile_name, profile_params, profile_sectors, read_firmware,
     read_smartshift, read_wheel_mode,
 };
 
@@ -27,6 +27,7 @@ use crate::session_probe::{
 pub struct Session {
     /// HID++ handle; `None` for mixer-only devices (e.g. a HID++-less mic).
     pub device: Option<HidppDevice<HidrawTransport>>,
+    pub(crate) battery_caps: Option<lxhub_hidpp::features::BatteryCapabilities>,
     pub snapshot: DeviceSnapshot,
     pub profile_format: u8,
     pub sector_size: u16,
@@ -43,6 +44,33 @@ impl Session {
     /// Opens a hidraw node, performs category-appropriate discovery, and probes
     /// capabilities.
     pub fn open(path: &str, registry: Option<&DeviceRegistry>) -> Result<Self, String> {
+        let mut session = Self::open_device(path, registry)?;
+        session.refresh_battery();
+        Ok(session)
+    }
+
+    pub fn refresh_battery(&mut self) -> bool {
+        let Some(device) = self.device.as_mut() else {
+            return false;
+        };
+        let battery = lxhub_hidpp::features::UnifiedBattery::reading(
+            device.client_mut(),
+            &mut self.battery_caps,
+        );
+        if self.snapshot.battery == battery {
+            return false;
+        }
+        self.snapshot.battery = battery;
+        if self.audio.is_none() {
+            self.snapshot.battery_text = battery.map(|b| match b.percent {
+                Some(percent) => format!("{percent}% · {:?}", b.status),
+                None => format!("{:?}", b.status),
+            }.to_lowercase()).unwrap_or_default();
+        }
+        true
+    }
+
+    fn open_device(path: &str, registry: Option<&DeviceRegistry>) -> Result<Self, String> {
         let info = discover_devices()
             .into_iter()
             .find(|node| node.path.display().to_string() == path);
@@ -122,7 +150,6 @@ impl Session {
         let sensor = dev.sensor_dpi(0).ok();
         let current_dpi = sensor.map(|value| value.current).unwrap_or(800);
         let current_rate = dev.report_rate().unwrap_or(PollingRate::Hz1000);
-        let battery_text = read_battery(dev, &capabilities);
 
         let (profile_format, sector_size, profile_count) = profile_params(dev, descriptor.as_ref());
         let sectors = profile_sectors(dev, sector_size, profile_count);
@@ -157,7 +184,6 @@ impl Session {
             active_stage: 0,
             active_profile_slot: active_slot,
             active_profile_name: String::new(),
-            battery_text,
             led_zones,
             dpi_stages: Vec::new(),
             buttons: Vec::new(),
@@ -185,6 +211,7 @@ impl Session {
         }
 
         Ok(Self {
+            battery_caps: None,
             device,
             snapshot,
             profile_format,
@@ -208,7 +235,7 @@ fn probe_capabilities(
     // otherwise advertise surfaces the headset does not implement.
     if let Some(descriptor) = descriptor.filter(|d| d.category.is_audio()) {
         let mut caps = descriptor.capabilities().unwrap_or_default();
-        if device.battery_capabilities().is_ok() {
+        if device.has_feature(lxhub_hidpp::features::UnifiedBattery::FEATURE_ID) {
             caps.has_battery = true;
         }
         return caps;
@@ -236,7 +263,7 @@ fn probe_capabilities(
             Err(_) => 0,
         }
     };
-    caps.has_battery = device.battery_capabilities().is_ok();
+    caps.has_battery = device.has_feature(lxhub_hidpp::features::UnifiedBattery::FEATURE_ID);
     caps.has_smartshift = device.has_feature(SmartShift::FEATURE_ID)
         || device.has_feature(SmartShiftEnhanced::FEATURE_ID)
         || device.has_feature(HiResWheel::FEATURE_ID);

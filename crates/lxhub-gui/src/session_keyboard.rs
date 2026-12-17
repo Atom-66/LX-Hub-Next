@@ -11,7 +11,7 @@ use lxhub_hidpp::{HidppDevice, HidrawDeviceInfo, HidrawTransport};
 
 use crate::messages::DeviceSnapshot;
 use crate::session::Session;
-use crate::session_probe::{read_battery, read_firmware};
+use crate::session_probe::read_firmware;
 
 /// Feature 0x8081 – PerKeyIllumination (per-key RGB lighting).
 pub(crate) const FEATURE_PER_KEY_ILLUMINATION: u16 = 0x8081;
@@ -43,7 +43,7 @@ pub(crate) fn probe_keyboard_capabilities(
     } else {
         None
     };
-    let has_battery = device.battery_capabilities().is_ok();
+    let has_battery = device.has_feature(lxhub_hidpp::features::UnifiedBattery::FEATURE_ID);
 
     if let Some(zones) = rgb_zones {
         caps.rgb_zones = zones;
@@ -120,10 +120,6 @@ pub(crate) fn open_keyboard(
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "Unknown keyboard".into());
     let firmware = device.as_mut().map(read_firmware).unwrap_or_default();
-    let battery_text = device
-        .as_mut()
-        .map(|dev| read_battery(dev, &capabilities))
-        .unwrap_or_default();
     let mut snapshot = DeviceSnapshot {
         path: path.to_string(),
         device_name,
@@ -132,7 +128,6 @@ pub(crate) fn open_keyboard(
         connection,
         firmware,
         capabilities,
-        battery_text,
         led_zones,
         ..DeviceSnapshot::default()
     };
@@ -140,6 +135,7 @@ pub(crate) fn open_keyboard(
         apply_keyboard_state(dev, &mut snapshot);
     }
     Session {
+        battery_caps: None,
         device,
         snapshot,
         profile_format: 0,

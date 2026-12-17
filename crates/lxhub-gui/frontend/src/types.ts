@@ -89,6 +89,12 @@ export interface KeyboardView {
 
 export type DeviceCategoryKind = "mouse" | "headset" | "microphone" | "keyboard";
 
+export interface BatteryView {
+  percent: number | null;
+  status: string;
+  isCharging: boolean;
+}
+
 export interface SnapshotView {
   connected: boolean;
   path: string;
@@ -100,6 +106,7 @@ export interface SnapshotView {
   /** Product category driving category-aware navigation. */
   category: DeviceCategoryKind | string;
   hasBattery: boolean;
+  battery: BatteryView | null;
   batteryText: string;
   hasRgb: boolean;
   hasGshift: boolean;
@@ -153,6 +160,7 @@ export interface AutostartView {
 }
 
 export type UiEvent =
+  | { type: "disconnected" }
   | { type: "busy"; busy: boolean }
   | { type: "devices"; devices: DeviceView[] }
   | ({ type: "snapshot" } & SnapshotView)

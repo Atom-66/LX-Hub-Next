@@ -132,6 +132,14 @@ pub struct KeyboardView {
     pub brightness: u8,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatteryView {
+    pub percent: Option<u8>,
+    pub status: lxhub_core::BatteryStatus,
+    pub is_charging: bool,
+}
+
 /// A complete snapshot driving every capability-gated control.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -146,6 +154,7 @@ pub struct SnapshotView {
     /// Product category (`mouse`, `headset`, `microphone`, `keyboard`).
     pub category: String,
     pub has_battery: bool,
+    pub battery: Option<BatteryView>,
     pub battery_text: String,
     pub has_rgb: bool,
     pub has_gshift: bool,
@@ -235,6 +244,7 @@ pub enum UiEvent {
         devices: Vec<DeviceView>,
     },
     Snapshot(SnapshotView),
+    Disconnected,
     Profiles {
         profiles: Vec<ProfileView>,
         active: u8,
@@ -268,6 +278,7 @@ pub fn from_event(event: Event) -> UiEvent {
             UiEvent::Diagnostics { text, lines }
         }
         Event::Toast { message, error } => UiEvent::Toast { message, error },
+        Event::Disconnected => UiEvent::Disconnected,
         Event::Snapshot(snapshot) => UiEvent::Snapshot(snapshot_view(&snapshot)),
     }
 }
@@ -369,6 +380,11 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
         firmware: snapshot.firmware.clone(),
         category: caps.category.as_str().to_string(),
         has_battery: caps.supports_battery(),
+        battery: snapshot.battery.map(|b| BatteryView {
+            percent: b.percent,
+            status: b.status,
+            is_charging: b.is_charging(),
+        }),
         battery_text: snapshot.battery_text.clone(),
         has_rgb: caps.supports_rgb(),
         has_gshift: caps.has_gshift,

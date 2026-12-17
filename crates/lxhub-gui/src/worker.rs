@@ -50,11 +50,32 @@ impl Worker {
     }
 
     fn run(mut self, rx: Receiver<Command>) {
+        use std::sync::mpsc::RecvTimeoutError;
+        use std::time::{Duration, Instant};
+        let interval = Duration::from_secs(60);
+        let mut deadline = Instant::now() + interval;
         loop {
-            match rx.recv() {
+            match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Err(RecvTimeoutError::Timeout) => {
+                    self.poll_battery();
+                    deadline = Instant::now() + interval;
+                }
+                Ok(command @ (Command::SelectDevice(_) | Command::RefreshDevices)) => {
+                    self.handle(command);
+                    deadline = Instant::now() + interval;
+                }
                 Ok(Command::Shutdown) | Err(_) => break,
                 Ok(command) => self.handle(command),
             }
+        }
+    }
+
+    fn poll_battery(&mut self) {
+        if let Some(session) = &mut self.session
+            && session.refresh_battery()
+        {
+            let snapshot = session.snapshot.clone();
+            self.emit(Event::Snapshot(snapshot));
         }
     }
 
@@ -255,6 +276,10 @@ impl Worker {
             });
         }
 
+        if self.session.as_ref().is_some_and(|s| !entries.iter().any(|e| e.path == s.snapshot.path)) {
+            self.session = None;
+            self.emit(Event::Disconnected);
+        }
         let auto = if self.session.is_none() {
             entries
                 .iter()
@@ -269,6 +294,8 @@ impl Worker {
 
         if let Some(path) = auto {
             self.open_device(&path);
+        } else if self.session.is_some() {
+            self.poll_battery();
         } else if empty && self.session.is_none() {
             self.toast("No supported Logitech device found", true);
         }
@@ -305,6 +332,7 @@ impl Worker {
             }
             Err(err) => {
                 self.session = None;
+                self.emit(Event::Disconnected);
                 self.toast(err, true);
             }
         }

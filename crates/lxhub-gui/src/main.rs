@@ -13,6 +13,8 @@ mod actions;
 mod audio;
 mod autostart;
 mod backup;
+#[cfg(debug_assertions)]
+mod calibration;
 mod ipc;
 mod messages;
 mod report;
@@ -50,6 +52,10 @@ fn main() {
         .manage(ipc::WorkerChannel::new(tx_cmd.clone()))
         .manage(flags.clone())
         .invoke_handler(tauri::generate_handler![
+            #[cfg(debug_assertions)]
+            calibration::list_calibration_models,
+            #[cfg(debug_assertions)]
+            calibration::save_calibration_spots,
             ipc::get_bootstrap,
             ipc::refresh_devices,
             ipc::select_device,
@@ -97,6 +103,11 @@ fn main() {
 
             let handle = app.handle().clone();
             let emitter: worker::Emitter = Box::new(move |event: Event| {
+                match &event {
+                    Event::Snapshot(snapshot) => tray::update_tooltip(&handle, Some(snapshot)),
+                    Event::Disconnected => tray::update_tooltip(&handle, None),
+                    _ => {}
+                }
                 let payload = view::from_event(event);
                 let _ = handle.emit("lxhub://event", payload);
             });

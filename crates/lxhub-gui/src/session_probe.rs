@@ -3,7 +3,6 @@
 
 use lxhub_core::{DeviceCapabilities, Profile};
 use lxhub_devices::MouseDescriptor;
-use lxhub_hidpp::features::battery::ChargeState;
 use lxhub_hidpp::features::hi_res_wheel::HiResWheelMode;
 use lxhub_hidpp::features::onboard::OnboardProfiles;
 use lxhub_hidpp::features::smart_shift::SmartShiftState;
@@ -27,39 +26,6 @@ pub(crate) fn read_wheel_mode(
         return None;
     }
     device.hi_res_wheel_mode().ok()
-}
-
-pub(crate) fn read_battery(
-    device: &mut HidppDevice<HidrawTransport>,
-    caps: &DeviceCapabilities,
-) -> String {
-    if !caps.has_battery {
-        return String::new();
-    }
-    let capabilities = match device.battery_capabilities() {
-        Ok(capabilities) => capabilities,
-        Err(_) => return String::new(),
-    };
-    let status = match device.battery_status() {
-        Ok(status) => status,
-        Err(err) => return format!("unavailable ({err})"),
-    };
-    let percent = (capabilities.supports_percentage() && status.state_of_charge > 0)
-        .then_some(status.state_of_charge);
-    let state = match status.charge_state {
-        ChargeState::Discharging => "",
-        ChargeState::Charging => "charging",
-        ChargeState::ChargingSlow => "charging slowly",
-        ChargeState::Full => "full",
-        ChargeState::Error => "error",
-        ChargeState::Unknown(_) => "",
-    };
-    match percent {
-        Some(percent) if state.is_empty() => format!("{percent}%"),
-        Some(percent) => format!("{percent}% · {state}"),
-        None if !state.is_empty() => state.to_string(),
-        None => format!("{:?}", status.level),
-    }
 }
 
 pub(crate) fn read_firmware(device: &mut HidppDevice<HidrawTransport>) -> String {

@@ -1,6 +1,7 @@
+import { BatteryBadge } from "../components/BatteryBadge";
 import { useLanguage } from "../i18n";
 import { useEffect, useState } from "react";
-import { Cpu, Power, RefreshCw, Usb } from "lucide-react";
+import { Cpu, Globe, Power, RefreshCw, Usb } from "lucide-react";
 
 import { api } from "../api";
 import {
@@ -13,6 +14,7 @@ import {
   Page,
   Pill,
   SectionTitle,
+  Segmented,
   Stage,
   Switch,
 } from "../components/ui";
@@ -73,19 +75,6 @@ export function SettingsPage() {
           title={t("Devices")}
           subtitle={t("Discovered Logitech HID++ nodes on this machine.")}
         />
-        <Card>
-          <label className="flex items-center justify-between gap-3 text-sm text-ink">
-            {t("Language")}
-            <select
-              className="rounded-lg border border-line bg-panel px-3 py-2"
-              value={language}
-              onChange={event => setLanguage(event.target.value === "pl" ? "pl" : "en")}
-            >
-              <option value="en" lang="en">English</option>
-              <option value="pl" lang="pl">Polski</option>
-            </select>
-          </label>
-        </Card>
         <Button
           variant="ghost"
           icon={<RefreshCw size={15} />}
@@ -142,6 +131,23 @@ export function SettingsPage() {
               })}
             </div>
           )}
+        </Card>
+
+        <Card>
+          <SectionTitle
+            icon={<Globe size={16} />}
+            title={t("Language")}
+            subtitle={language === "pl" ? "Wybierz język interfejsu LX-Hub." : "Choose the LX-Hub interface language."}
+          />
+          <Segmented<typeof language>
+            className="grid grid-cols-2"
+            value={language}
+            options={[
+              { value: "en", label: "English" },
+              { value: "pl", label: "Polski" },
+            ]}
+            onChange={setLanguage}
+          />
         </Card>
 
         <Card>
@@ -258,8 +264,8 @@ export function SettingsPage() {
                   />
                 </>
               )}
-              {device.hasBattery ? (
-                <Metric label={t("Battery")} value={deviceText(device.batteryText) || "—"} />
+              {device.battery || device.batteryText ? (
+                <Metric label={t("Battery")} value={<BatteryBadge battery={device.battery} fallback={device.batteryText} />} />
               ) : null}
             </div>
           ) : (

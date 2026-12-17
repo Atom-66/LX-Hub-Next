@@ -107,6 +107,8 @@ function applyEvent(state: AppState, event: UiEvent): AppState {
   switch (event.type) {
     case "busy":
       return { ...state, busy: event.busy };
+    case "disconnected":
+      return { ...state, device: null };
     case "devices":
       return { ...state, devices: event.devices };
     case "snapshot":

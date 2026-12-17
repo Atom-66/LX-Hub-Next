@@ -72,14 +72,17 @@ export function AssignmentsPage() {
   }, [recording, call, selectedButton, activeLayerIndex]);
 
   if (!device || !device.connected) {
+    const empty = <EmptyState
+      icon={<Mouse size={22} />}
+      title={t("No mouse connected")}
+      hint={t("Connect a mouse to view its physical buttons and remap them.")}
+    />;
     return (
       <Page>
         <Stage>
-          <EmptyState
-            icon={<Mouse size={22} />}
-            title={t("No mouse connected")}
-            hint={t("Connect a mouse to view its physical buttons and remap them.")}
-          />
+          {import.meta.env.DEV
+            ? <MouseSvg offlinePlaceholder={empty} spots={[]} buttons={[]} selected={0} onSelect={() => {}} className="h-full w-full" />
+            : empty}
         </Stage>
       </Page>
     );
@@ -212,6 +215,7 @@ export function AssignmentsPage() {
             buttons={layerButtons}
             selected={selectedButton}
             onSelect={(button) => dispatch({ type: "selectButton", payload: button })}
+            modelId={import.meta.env.DEV ? device.modelId : undefined}
             photoUrl={device.photoUrl}
             className="h-[380px] w-auto max-w-full"
           />

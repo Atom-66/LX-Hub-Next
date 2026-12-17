@@ -5,9 +5,9 @@
 //! the platform reports tray click events (not on Linux without `linux-ksni`).
 
 use tauri::{
+    AppHandle, Manager, Runtime,
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, Runtime,
 };
 
 const TRAY_ID: &str = "lxhub-tray";
@@ -28,11 +28,13 @@ pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
         .menu(&menu)
         .tooltip("LX-Hub")
         .show_menu_on_left_click(false)
-        .on_menu_event(|app: &AppHandle<R>, event: MenuEvent| match event.id().as_ref() {
-            SHOW_ID => show_main_window(app),
-            QUIT_ID => app.exit(0),
-            _ => {}
-        })
+        .on_menu_event(
+            |app: &AppHandle<R>, event: MenuEvent| match event.id().as_ref() {
+                SHOW_ID => show_main_window(app),
+                QUIT_ID => app.exit(0),
+                _ => {}
+            },
+        )
         .on_tray_icon_event(|tray: &TrayIcon<R>, event: TrayIconEvent| {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
@@ -58,5 +60,51 @@ fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+    }
+}
+
+fn tooltip(snapshot: Option<&crate::messages::DeviceSnapshot>) -> String {
+    if let Some(device) = snapshot
+        && matches!(device.connection.as_str(), "wireless" | "receiver")
+        && let Some(battery) = device.battery
+        && let Some(percent) = battery.percent
+    {
+        let prefix = if battery.is_charging() { "⚡ " } else { "" };
+        return format!("LX-Hub — {}: {prefix}{percent}%", device.device_name);
+    }
+    "LX-Hub".into()
+}
+
+pub fn update_tooltip<R: Runtime>(
+    app: &AppHandle<R>,
+    snapshot: Option<&crate::messages::DeviceSnapshot>,
+) {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_tooltip(Some(tooltip(snapshot)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lxhub_core::{BatteryReading, BatteryStatus};
+
+    #[test]
+    fn tooltip_tracks_active_wireless_battery() {
+        let mut device = crate::messages::DeviceSnapshot::default();
+        assert!(device.battery.is_none());
+        assert_eq!(tooltip(None), "LX-Hub");
+        assert_eq!(tooltip(Some(&device)), "LX-Hub");
+        device.connection = "receiver".into();
+        device.device_name = "G502 X".into();
+        device.battery = Some(BatteryReading {
+            percent: Some(74),
+            status: BatteryStatus::Discharging,
+        });
+        assert_eq!(tooltip(Some(&device)), "LX-Hub — G502 X: 74%");
+        device.battery.as_mut().unwrap().status = BatteryStatus::Charging;
+        assert_eq!(tooltip(Some(&device)), "LX-Hub — G502 X: ⚡ 74%");
+        device.battery.as_mut().unwrap().percent = None;
+        assert_eq!(tooltip(Some(&device)), "LX-Hub");
     }
 }

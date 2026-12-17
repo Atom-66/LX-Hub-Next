@@ -1,6 +1,7 @@
 //! Central brand metadata and hardware-agnostic domain types for LX-Hub.
 
 mod audio;
+mod battery;
 mod button;
 mod capabilities;
 mod device_category;
@@ -11,6 +12,7 @@ mod profile;
 mod report_rate;
 
 pub use audio::*;
+pub use battery::*;
 pub use button::*;
 pub use capabilities::*;
 pub use device_category::*;
