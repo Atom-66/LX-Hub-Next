@@ -11,6 +11,8 @@ use lxhub_devices::ButtonSpotDef;
 
 use crate::actions::{action_label, assignable_actions, button_spots};
 use crate::automation::{AutomationRule, AutomationSnapshot, RuleTarget};
+use crate::macro_service::{MacroEvent, MacroState};
+use crate::macros::MacroStep;
 use crate::messages::{DeviceEntry, DeviceSnapshot, Event};
 
 /// One discovered device node shown in the top-bar switcher.
@@ -328,10 +330,40 @@ pub enum UiEvent {
         lines: usize,
     },
     Automation(AutomationView),
+    Macros {
+        state: MacroState,
+    },
+    MacroCapture {
+        steps: Vec<MacroStep>,
+        skipped: u32,
+    },
+    ButtonSpy {
+        button: Option<u8>,
+        code: u16,
+        pressed: bool,
+    },
     Toast {
         message: String,
         error: bool,
     },
+}
+
+/// Projects a macro-subsystem event into the shared frontend event envelope.
+pub fn from_macro_event(event: MacroEvent) -> UiEvent {
+    match event {
+        MacroEvent::State(state) => UiEvent::Macros { state },
+        MacroEvent::Capture { steps, skipped } => UiEvent::MacroCapture { steps, skipped },
+        MacroEvent::ButtonSpy {
+            button,
+            code,
+            pressed,
+        } => UiEvent::ButtonSpy {
+            button,
+            code,
+            pressed,
+        },
+        MacroEvent::Toast { message, error } => UiEvent::Toast { message, error },
+    }
 }
 
 /// Projects one worker [`Event`] into its serializable frontend counterpart.
@@ -962,6 +994,56 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn macro_events_keep_camel_case_steps_and_step_kinds() {
+        use crate::macro_service::{MacroInputStatus, MacroState, MacroUinputStatus};
+        use crate::macros::{MacroDefinition, MacroMode};
+        use lxhub_core::{Key, KeyModifiers, KeyboardBinding};
+
+        let state = MacroState {
+            macros: vec![MacroDefinition {
+                id: "m1".into(),
+                name: "Type".into(),
+                mode: MacroMode::Once,
+                steps: vec![MacroStep::Key {
+                    binding: KeyboardBinding::new(KeyModifiers::NONE, Key::A),
+                    delay_ms: 25,
+                }],
+            }],
+            recording: false,
+            spy_enabled: true,
+            input: MacroInputStatus {
+                available: true,
+                devices: 1,
+                denied: 0,
+                permission_denied: false,
+                message: None,
+            },
+            uinput: MacroUinputStatus {
+                available: false,
+                message: Some("denied".into()),
+            },
+            error: None,
+            library_locked: false,
+        };
+        let json = serde_json::to_value(from_macro_event(MacroEvent::State(state))).unwrap();
+        assert_eq!(json["type"], "macros");
+        assert_eq!(json["state"]["spyEnabled"], true);
+        assert_eq!(json["state"]["uinput"]["available"], false);
+        assert_eq!(json["state"]["macros"][0]["steps"][0]["kind"], "key");
+        assert_eq!(json["state"]["macros"][0]["steps"][0]["delayMs"], 25);
+
+        let spy = serde_json::to_value(from_macro_event(MacroEvent::ButtonSpy {
+            button: Some(2),
+            code: 0x111,
+            pressed: true,
+        }))
+        .unwrap();
+        assert_eq!(spy["type"], "buttonSpy");
+        assert_eq!(spy["button"], 2);
+        assert_eq!(spy["pressed"], true);
     }
 
     #[test]

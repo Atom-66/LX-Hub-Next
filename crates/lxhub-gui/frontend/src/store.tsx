@@ -17,6 +17,8 @@ import type {
   BootstrapView,
   DeviceView,
   Layer,
+  MacroCapture,
+  MacroState,
   ProfileView,
   Rgb,
   SnapshotView,
@@ -32,6 +34,9 @@ export interface AppState {
   activeProfile: number;
   diagnostics: { text: string; lines: number };
   automation: AutomationView | null;
+  macros: MacroState | null;
+  macroCapture: MacroCapture | null;
+  spyButtons: number[];
   busy: boolean;
   toast: { message: string; error: boolean; id: number } | null;
   tab: Tab;
@@ -57,6 +62,7 @@ export type Action =
   | { type: "brightness"; payload: number }
   | { type: "breathingPeriod"; payload: number }
   | { type: "backupPath"; payload: string }
+  | { type: "clearMacroCapture" }
   | { type: "dismissToast" };
 
 const initialState: AppState = {
@@ -67,6 +73,9 @@ const initialState: AppState = {
   activeProfile: 0,
   diagnostics: { text: "", lines: 0 },
   automation: null,
+  macros: null,
+  macroCapture: null,
+  spyButtons: [],
   busy: false,
   toast: null,
   tab: "sensitivity",
@@ -122,6 +131,33 @@ function applyEvent(state: AppState, event: UiEvent): AppState {
       return { ...state, diagnostics: { text: event.text, lines: event.lines } };
     case "automation":
       return { ...state, automation: event };
+    case "macros":
+      return {
+        ...state,
+        macros: event.state,
+        spyButtons: event.state.spyEnabled ? state.spyButtons : [],
+      };
+    case "macroCapture":
+      return {
+        ...state,
+        macroCapture: {
+          steps: event.steps,
+          skipped: event.skipped,
+          id: Date.now(),
+        },
+      };
+    case "buttonSpy":
+      if (event.button === null) {
+        return state;
+      }
+      return {
+        ...state,
+        spyButtons: event.pressed
+          ? state.spyButtons.includes(event.button)
+            ? state.spyButtons
+            : [...state.spyButtons, event.button]
+          : state.spyButtons.filter((button) => button !== event.button),
+      };
     case "toast":
       return {
         ...state,
@@ -154,6 +190,8 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, breathingPeriod: action.payload };
     case "backupPath":
       return { ...state, backupPath: action.payload };
+    case "clearMacroCapture":
+      return { ...state, macroCapture: null };
     case "dismissToast":
       return { ...state, toast: null };
   }

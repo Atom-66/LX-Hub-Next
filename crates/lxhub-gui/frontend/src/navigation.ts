@@ -32,7 +32,7 @@ export function visibleTabs(device: SnapshotView | null): Tab[] {
   const tabs: Tab[] = [];
 
   if (category === "mouse") {
-    tabs.push("sensitivity", "assignments");
+    tabs.push("sensitivity", "assignments", "macros");
     if (!device?.connected || device.hasOnboardProfiles) {
       tabs.push("profiles");
     }

@@ -13,13 +13,13 @@ pub fn hid_usage_to_evdev(usage: u16) -> Option<u16> {
     match usage {
         0x04..=0x1D => Some(LETTER_EVDEV[(usage - 0x04) as usize]),
         0x1E..=0x27 => Some(usage - 0x1E + 2),
-        0x28 => Some(11),
-        0x29 => Some(28),
-        0x2A => Some(1),
-        0x2B => Some(14),
-        0x2C => Some(15),
-        0x2D => Some(57),
-        0x2E => Some(12),
+        0x28 => Some(28),
+        0x29 => Some(1),
+        0x2A => Some(14),
+        0x2B => Some(15),
+        0x2C => Some(57),
+        0x2D => Some(12),
+        0x2E => Some(13),
         0x2F => Some(26),
         0x30 => Some(27),
         0x31 => Some(43),
@@ -76,5 +76,17 @@ mod tests {
         assert_eq!(hid_usage_to_evdev(0xE3), Some(125)); // LeftGui
         assert_eq!(hid_usage_to_evdev(0x00), None);
         assert_eq!(hid_usage_to_evdev(0xFFFF), None);
+    }
+
+    #[test]
+    fn text_layout_usages_follow_the_hid_page() {
+        assert_eq!(hid_usage_to_evdev(0x28), Some(28)); // Enter
+        assert_eq!(hid_usage_to_evdev(0x29), Some(1)); // Escape
+        assert_eq!(hid_usage_to_evdev(0x2A), Some(14)); // Backspace
+        assert_eq!(hid_usage_to_evdev(0x2B), Some(15)); // Tab
+        assert_eq!(hid_usage_to_evdev(0x2C), Some(57)); // Space
+        assert_eq!(hid_usage_to_evdev(0x2D), Some(12)); // -
+        assert_eq!(hid_usage_to_evdev(0x2E), Some(13)); // =
+        assert_eq!(hid_usage_to_evdev(0x38), Some(53)); // /
     }
 }

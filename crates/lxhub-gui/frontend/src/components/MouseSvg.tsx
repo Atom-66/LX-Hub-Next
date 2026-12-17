@@ -41,6 +41,8 @@ export interface MouseSvgProps {
   showHotspots?: boolean;
   /** Product photo URL declared by the model; falls back to the vector mouse. */
   photoUrl?: string | null;
+  /** Physical button slots currently reported pressed by Button Spy. */
+  spyButtons?: number[];
   className?: string;
 }
 
@@ -89,6 +91,7 @@ export function MouseStage({
   tint = "#22d3ee",
   showHotspots = true,
   photoUrl = null,
+  spyButtons = [],
   className,
 }: MouseSvgProps & { renderCalibration?: (geometry: CalibrationGeometry) => ReactNode }) {
   const { deviceText, t } = useLanguage();
@@ -209,7 +212,8 @@ export function MouseStage({
                       : ay;
                   const active = spot.button === selected;
                   const isHov = spot.button === hovered;
-                  const lit = active || isHov;
+                  const spied = spyButtons.includes(spot.button);
+                  const lit = active || isHov || spied;
                   const calloutDx = ax - bx;
                   const calloutDy = ay - by;
                   const calloutLength = Math.hypot(calloutDx, calloutDy);
@@ -223,6 +227,7 @@ export function MouseStage({
                       onMouseEnter={() => setHovered(spot.button)}
                       onMouseLeave={() => setHovered((cur) => (cur === spot.button ? null : cur))}
                       className="cursor-pointer"
+                      filter={spied ? `url(#${glowId})` : undefined}
                     >
                       {hasCallout ? (
                         <>
@@ -247,13 +252,24 @@ export function MouseStage({
                       {/* Larger transparent hit target */}
                       <circle cx={bx} cy={by} r={BADGE_R * 1.6} fill="transparent" />
 
+                      {spied ? (
+                        <circle
+                          cx={bx}
+                          cy={by}
+                          r={BADGE_R * 1.32}
+                          fill="none"
+                          stroke="#f8fafc"
+                          strokeWidth={0.85}
+                          strokeOpacity={0.95}
+                        />
+                      ) : null}
                       {/* Crisp circular badge */}
                       <circle
                         cx={bx}
                         cy={by}
                         r={BADGE_R}
-                        fill={active ? tint : isHov ? "#162638" : "#0b0f17"}
-                        fillOpacity={active ? 0.96 : 0.88}
+                        fill={spied ? "#f8fafc" : active ? tint : isHov ? "#162638" : "#0b0f17"}
+                        fillOpacity={active || spied ? 0.96 : 0.88}
                         stroke={lit ? tint : "#475569"}
                         strokeWidth={lit ? 1.15 : 0.75}
                       />
@@ -265,7 +281,7 @@ export function MouseStage({
                         fontSize={spot.label.length > 2 ? 3.1 : 3.6}
                         fontFamily="Inter, ui-sans-serif, system-ui, sans-serif"
                         fontWeight={700}
-                        fill={active ? "#061018" : "#e2e8f0"}
+                        fill={active || spied ? "#061018" : "#e2e8f0"}
                       >
                         {truncate(deviceText(spot.label), 4)}
                       </text>
@@ -348,6 +364,7 @@ export function MouseStage({
             {showHotspots && !editing
               ? spots.map((spot) => {
                   const active = spot.button === selected;
+                  const spied = spyButtons.includes(spot.button);
                   const cx = (spot.x / 100) * 300;
                   const cy = (spot.y / 100) * 420;
                   return (
@@ -355,17 +372,27 @@ export function MouseStage({
                       key={spot.button}
                       onClick={() => onSelect(spot.button)}
                       className="cursor-pointer"
-                      filter={active ? `url(#${glowId})` : undefined}
+                      filter={active || spied ? `url(#${glowId})` : undefined}
                     >
+                      {spied ? (
+                        <circle
+                          cx={cx}
+                          cy={cy}
+                          r={21}
+                          fill="none"
+                          stroke="#f8fafc"
+                          strokeWidth={2.4}
+                        />
+                      ) : null}
                       <circle
                         cx={cx}
                         cy={cy}
                         r={16}
-                        fill={active ? tint : "#141925"}
-                        fillOpacity={active ? 0.92 : 0.85}
-                        stroke={active ? "#ffffff" : tint}
-                        strokeOpacity={active ? 0.95 : 0.4}
-                        strokeWidth={active ? 2 : 1.2}
+                        fill={spied ? "#f8fafc" : active ? tint : "#141925"}
+                        fillOpacity={active || spied ? 0.92 : 0.85}
+                        stroke={active || spied ? "#ffffff" : tint}
+                        strokeOpacity={active || spied ? 0.95 : 0.4}
+                        strokeWidth={active || spied ? 2 : 1.2}
                       />
                       <text
                         x={cx}
@@ -375,7 +402,7 @@ export function MouseStage({
                         fontSize={10}
                         fontFamily="JetBrains Mono, ui-monospace, monospace"
                         fontWeight={700}
-                        fill={active ? "#07090e" : "#cbd5e1"}
+                        fill={active || spied ? "#07090e" : "#cbd5e1"}
                       >
                         {truncate(deviceText(spot.label), 4)}
                       </text>

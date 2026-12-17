@@ -239,6 +239,88 @@ export interface AutomationView {
   error: string | null;
 }
 
+export type MacroMode = "once" | "repeat" | "toggle" | "sequence";
+
+export type MacroMouseButton =
+  | "left"
+  | "right"
+  | "middle"
+  | "back"
+  | "forward"
+  | "scroll_up"
+  | "scroll_down"
+  | "scroll_left"
+  | "scroll_right";
+
+export type MacroKey = string | { raw: number };
+
+export interface MacroStepKey {
+  kind: "key";
+  binding: {
+    modifiers: KeyModifiers;
+    key: MacroKey;
+  };
+  delayMs: number;
+}
+
+export interface MacroStepButton {
+  kind: "button";
+  action: MacroMouseButton;
+  delayMs: number;
+}
+
+export interface MacroStepText {
+  kind: "text";
+  text: string;
+  delayMs: number;
+}
+
+export type MacroStep = MacroStepKey | MacroStepButton | MacroStepText;
+
+export interface MacroDefinition {
+  id: string;
+  name: string;
+  mode: MacroMode;
+  steps: MacroStep[];
+}
+
+export interface MacroDraft {
+  /** Empty string creates a new macro. */
+  id: string;
+  name: string;
+  mode: MacroMode;
+  steps: MacroStep[];
+}
+
+export interface MacroInputStatus {
+  available: boolean;
+  devices: number;
+  denied: number;
+  permissionDenied: boolean;
+  message: string | null;
+}
+
+export interface MacroUinputStatus {
+  available: boolean;
+  message: string | null;
+}
+
+export interface MacroState {
+  macros: MacroDefinition[];
+  recording: boolean;
+  spyEnabled: boolean;
+  input: MacroInputStatus;
+  uinput: MacroUinputStatus;
+  error: string | null;
+  libraryLocked: boolean;
+}
+
+export interface MacroCapture {
+  steps: MacroStep[];
+  skipped: number;
+  id: number;
+}
+
 export type UiEvent =
   | { type: "disconnected" }
   | { type: "busy"; busy: boolean }
@@ -247,11 +329,15 @@ export type UiEvent =
   | { type: "profiles"; profiles: ProfileView[]; active: number }
   | { type: "diagnostics"; text: string; lines: number }
   | ({ type: "automation" } & AutomationView)
+  | { type: "macros"; state: MacroState }
+  | { type: "macroCapture"; steps: MacroStep[]; skipped: number }
+  | { type: "buttonSpy"; button: number | null; code: number; pressed: boolean }
   | { type: "toast"; message: string; error: boolean };
 
 export type Tab =
   | "sensitivity"
   | "assignments"
+  | "macros"
   | "profiles"
   | "lighting"
   | "gameMode"

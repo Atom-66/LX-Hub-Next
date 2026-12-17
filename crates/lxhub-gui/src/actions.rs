@@ -70,6 +70,9 @@ pub fn assignable_actions() -> &'static [ActionOption] {
 
 /// Parses an action token back into a domain [`ButtonAction`].
 pub fn token_to_action(token: &str) -> Option<ButtonAction> {
+    if let Some(id) = token.strip_prefix("macro:") {
+        return (!id.trim().is_empty()).then(|| ButtonAction::Macro(id.to_string()));
+    }
     match token {
         "disabled" => return Some(ButtonAction::Disabled),
         "gshift" => return Some(ButtonAction::GShift),
@@ -264,6 +267,12 @@ mod tests {
             assert!(!action_label(&action).is_empty(), "empty label for {}", option.token);
         }
         assert_eq!(token_to_action("disabled"), Some(ButtonAction::Disabled));
+        assert_eq!(
+            token_to_action("macro:rapid-fire"),
+            Some(ButtonAction::Macro("rapid-fire".into()))
+        );
+        assert_eq!(token_to_action("macro:"), None);
+        assert_eq!(token_to_action("macro:   "), None);
         assert_eq!(token_to_action("nope.unknown"), None);
         assert_eq!(token_to_action("garbage"), None);
     }

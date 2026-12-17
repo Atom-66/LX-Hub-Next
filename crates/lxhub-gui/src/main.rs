@@ -17,6 +17,8 @@ mod backup;
 #[cfg(debug_assertions)]
 mod calibration;
 mod ipc;
+mod macro_service;
+mod macros;
 mod messages;
 mod report;
 mod session;
@@ -31,10 +33,11 @@ mod view;
 mod worker;
 
 use std::sync::atomic::Ordering;
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 
 use tauri::{Emitter, Manager};
 
+use crate::macro_service::MacroCommand;
 use crate::messages::{Command, Event};
 
 /// Whether LX-Hub was launched to start minimized in the tray (`--hidden`).
@@ -47,6 +50,9 @@ fn start_hidden() -> bool {
 fn main() {
     let (tx_cmd, rx_cmd) = mpsc::channel::<Command>();
     let shutdown_tx = tx_cmd.clone();
+    let macro_shutdown_tx: Arc<Mutex<Option<macro_service::MacroSender>>> =
+        Arc::new(Mutex::new(None));
+    let macro_shutdown_setup = macro_shutdown_tx.clone();
     let flags = Arc::new(ipc::RuntimeFlags::default());
     let hidden = start_hidden();
 
@@ -106,6 +112,12 @@ fn main() {
             ipc::refresh_diagnostics,
             ipc::get_autostart,
             ipc::set_autostart,
+            ipc::list_macros,
+            ipc::save_macro,
+            ipc::delete_macro,
+            ipc::start_macro_recording,
+            ipc::stop_macro_recording,
+            ipc::set_button_spy_enabled,
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -123,6 +135,7 @@ fn main() {
             flags.tray_available.store(tray_ok, Ordering::Relaxed);
 
             let handle = app.handle().clone();
+            let macro_handle = handle.clone();
             let emitter: worker::Emitter = Box::new(move |event: Event| {
                 match &event {
                     Event::Snapshot(snapshot) => tray::update_tooltip(&handle, Some(snapshot)),
@@ -135,6 +148,16 @@ fn main() {
             let _worker = worker::spawn_worker(rx_cmd, tx_cmd.clone(), emitter);
             // Kick off initial discovery once the worker is running.
             let _ = tx_cmd.send(Command::RefreshDevices);
+
+            let macro_emitter: macro_service::MacroEmitter = Box::new(move |event| {
+                let payload = view::from_macro_event(event);
+                let _ = macro_handle.emit("lxhub://event", payload);
+            });
+            let (macro_sender, _macro_worker) = macro_service::spawn_macro_service(macro_emitter);
+            if let Ok(mut slot) = macro_shutdown_setup.lock() {
+                *slot = Some(macro_sender.clone());
+            }
+            app.manage(ipc::MacroChannel::new(macro_sender));
 
             // Show the window unless we were launched hidden *and* the tray exists;
             // a hidden launch without a tray would otherwise strand the user.
@@ -151,6 +174,11 @@ fn main() {
     app.run(move |_handle, event| {
         if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
             let _ = shutdown_tx.send(Command::Shutdown);
+            if let Ok(slot) = macro_shutdown_tx.lock()
+                && let Some(sender) = slot.as_ref()
+            {
+                let _ = sender.send(MacroCommand::Shutdown);
+            }
         }
     });
 }

@@ -2,6 +2,10 @@
 //!
 //! Event type/code values follow the public Linux `input-event-codes.h` ABI.
 
+use std::io::Read;
+#[cfg(target_os = "linux")]
+use std::os::unix::io::AsRawFd;
+
 use lxhub_core::{ButtonAction, Key, KeyboardBinding, MediaKey, MouseAction};
 
 use crate::hid::hid_usage_to_evdev;
@@ -246,6 +250,47 @@ fn keyboard_events(binding: KeyboardBinding) -> Vec<InputEvent> {
     events
 }
 
+const NAMED_KEYS: &[Key] = &[
+    Key::A, Key::B, Key::C, Key::D, Key::E, Key::F, Key::G, Key::H, Key::I, Key::J, Key::K,
+    Key::L, Key::M, Key::N, Key::O, Key::P, Key::Q, Key::R, Key::S, Key::T, Key::U, Key::V,
+    Key::W, Key::X, Key::Y, Key::Z, Key::Num0, Key::Num1, Key::Num2, Key::Num3, Key::Num4,
+    Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9, Key::F1, Key::F2, Key::F3,
+    Key::F4, Key::F5, Key::F6, Key::F7, Key::F8, Key::F9, Key::F10, Key::F11, Key::F12,
+    Key::F13, Key::F14, Key::F15, Key::F16, Key::F17, Key::F18, Key::F19, Key::F20,
+    Key::F21, Key::F22, Key::F23, Key::F24, Key::Space, Key::Enter, Key::Backspace,
+    Key::Escape, Key::Tab, Key::CapsLock, Key::LeftCtrl, Key::RightCtrl, Key::LeftShift,
+    Key::RightShift, Key::LeftAlt, Key::RightAlt, Key::LeftGui, Key::RightGui, Key::ArrowUp,
+    Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight, Key::Home, Key::End, Key::PageUp,
+    Key::PageDown, Key::Insert, Key::Delete, Key::PrintScreen, Key::ScrollLock, Key::Pause,
+];
+
+/// Converts a Linux evdev keycode back into a `Key`, preferring a named
+/// variant and falling back to the HID usage accepted by `Key::Raw`.
+pub fn evdev_to_key(code: u16) -> Option<Key> {
+    if let Some(key) = NAMED_KEYS
+        .iter()
+        .copied()
+        .find(|key| key_to_evdev(*key) == Some(code))
+    {
+        return Some(key);
+    }
+    (0x04..=0xE7u16)
+        .find(|usage| crate::hid::hid_usage_to_evdev(*usage) == Some(code))
+        .map(Key::Raw)
+}
+
+/// Maps a Linux mouse-button code to the matching injectable mouse action.
+pub fn mouse_action_from_evdev(code: u16) -> Option<MouseAction> {
+    Some(match code {
+        BTN_LEFT => MouseAction::Left,
+        BTN_RIGHT => MouseAction::Right,
+        BTN_MIDDLE => MouseAction::Middle,
+        BTN_SIDE => MouseAction::Back,
+        BTN_EXTRA => MouseAction::Forward,
+        _ => return None,
+    })
+}
+
 /// Converts a single (non-macro) action into input events.
 ///
 /// Nested macro references and internal device actions emit no events here.
@@ -256,5 +301,267 @@ pub fn action_events(action: &ButtonAction) -> Vec<InputEvent> {
         ButtonAction::Media(key) => click(media_key_evdev(*key)),
         ButtonAction::Keyboard(binding) => keyboard_events(*binding),
         ButtonAction::Macro(_) => Vec::new(),
+    }
+}
+
+/// One failure while opening an input event node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputDeviceError {
+    pub path: String,
+    pub permission_denied: bool,
+    pub message: String,
+}
+
+/// A passive, timestamped input event read from `/dev/input/event*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapturedInput {
+    pub timestamp_ms: u64,
+    pub kind: CapturedInputKind,
+}
+
+/// The subset of input events the recorder and Button Spy care about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapturedInputKind {
+    Key { code: u16, state: i32 },
+    Relative { code: u16, value: i32 },
+}
+
+/// Open input event devices plus any nodes that could not be opened.
+///
+/// Opening is best-effort and non-blocking. The GUI turns this into capability
+/// status instead of treating an inaccessible `/dev/input` as fatal.
+pub struct InputCapture {
+    devices: Vec<InputDevice>,
+    errors: Vec<InputDeviceError>,
+}
+
+impl InputCapture {
+    /// Number of event devices that were opened successfully.
+    pub fn device_count(&self) -> usize {
+        self.devices.len()
+    }
+
+    /// Nodes that could not be opened.
+    pub fn errors(&self) -> &[InputDeviceError] {
+        &self.errors
+    }
+
+    /// Whether at least one event device is readable.
+    pub fn is_available(&self) -> bool {
+        !self.devices.is_empty()
+    }
+
+    /// Waits up to `timeout_ms` for any device to become readable.
+    pub fn wait(&self, timeout_ms: i32) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        {
+            if self.devices.is_empty() {
+                return Ok(());
+            }
+            let mut fds: Vec<libc::pollfd> = self
+                .devices
+                .iter()
+                .map(|device| libc::pollfd {
+                    fd: device.file.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                })
+                .collect();
+            let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout_ms) };
+            if rc < 0 {
+                let err = std::io::Error::last_os_error();
+                if err.kind() != std::io::ErrorKind::Interrupted {
+                    return Err(format!("poll /dev/input: {err}"));
+                }
+            }
+            return Ok(());
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = timeout_ms;
+            Ok(())
+        }
+    }
+
+    /// Drains currently available records from every open device.
+    pub fn drain(&mut self) -> Result<Vec<CapturedInput>, String> {
+        let mut out = Vec::new();
+        for device in &mut self.devices {
+            let mut buf = [0u8; 24 * 64];
+            loop {
+                match device.file.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => out.extend(decode_input_events(&buf[..n])),
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(err) => {
+                        return Err(format!("read {}: {err}", device.path));
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+struct InputDevice {
+    path: String,
+    file: std::fs::File,
+}
+
+/// Opens every readable `/dev/input/event*` node without grabbing it.
+pub fn open_input_capture() -> InputCapture {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let mut devices = Vec::new();
+        let mut errors = Vec::new();
+        let mut paths = Vec::new();
+        match std::fs::read_dir("/dev/input") {
+            Ok(entries) => {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if name.starts_with("event") {
+                        paths.push(entry.path());
+                    }
+                }
+            }
+            Err(err) => {
+                errors.push(InputDeviceError {
+                    path: "/dev/input".into(),
+                    permission_denied: err.kind() == std::io::ErrorKind::PermissionDenied,
+                    message: format!("open /dev/input: {err}"),
+                });
+            }
+        }
+        paths.sort();
+        for path in paths {
+            let display = path.display().to_string();
+            match std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&path)
+            {
+                Ok(file) => devices.push(InputDevice { path: display, file }),
+                Err(err) => errors.push(InputDeviceError {
+                    path: display,
+                    permission_denied: err.kind() == std::io::ErrorKind::PermissionDenied,
+                    message: err.to_string(),
+                }),
+            }
+        }
+        InputCapture { devices, errors }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        InputCapture {
+            devices: Vec::new(),
+            errors: vec![InputDeviceError {
+                path: "/dev/input".into(),
+                permission_denied: false,
+                message: "input capture is only available on Linux".into(),
+            }],
+        }
+    }
+}
+
+/// Decodes raw `input_event` records into timestamped key/relative events.
+pub fn decode_input_events(bytes: &[u8]) -> Vec<CapturedInput> {
+    #[cfg(target_os = "linux")]
+    {
+        let record = std::mem::size_of::<libc::input_event>();
+        if record == 0 {
+            return Vec::new();
+        }
+        bytes
+            .chunks_exact(record)
+            .filter_map(|chunk| {
+                // SAFETY: `input_event` is plain-old-data and `chunk` is aligned-
+                // independent because it is read unaligned.
+                let ev = unsafe {
+                    std::ptr::read_unaligned(chunk.as_ptr().cast::<libc::input_event>())
+                };
+                let kind = match ev.type_ as u16 {
+                    EV_KEY => CapturedInputKind::Key {
+                        code: ev.code,
+                        state: ev.value,
+                    },
+                    EV_REL if ev.code == REL_WHEEL || ev.code == REL_HWHEEL => {
+                        CapturedInputKind::Relative {
+                            code: ev.code,
+                            value: ev.value,
+                        }
+                    }
+                    _ => return None,
+                };
+                let timestamp_ms = (ev.time.tv_sec.max(0) as u64)
+                    .saturating_mul(1000)
+                    .saturating_add((ev.time.tv_usec.max(0) as u64) / 1000);
+                Some(CapturedInput { timestamp_ms, kind })
+            })
+            .collect()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = bytes;
+        Vec::new()
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod capture_tests {
+    use super::*;
+
+    fn raw_event(ev_type: u16, code: u16, value: i32, sec: i64, usec: i64) -> Vec<u8> {
+        let mut ev: libc::input_event = unsafe { std::mem::zeroed() };
+        ev.type_ = ev_type;
+        ev.code = code;
+        ev.value = value;
+        ev.time.tv_sec = sec;
+        ev.time.tv_usec = usec;
+        unsafe {
+            std::slice::from_raw_parts(
+                (&ev as *const libc::input_event).cast::<u8>(),
+                std::mem::size_of::<libc::input_event>(),
+            )
+            .to_vec()
+        }
+    }
+
+    #[test]
+    fn reverse_lookup_prefers_named_keys_and_mouse_buttons() {
+        assert_eq!(evdev_to_key(30), Some(lxhub_core::Key::A));
+        assert_eq!(evdev_to_key(28), Some(lxhub_core::Key::Enter));
+        assert_eq!(evdev_to_key(0xFFFF), None);
+        assert_eq!(
+            mouse_action_from_evdev(BTN_SIDE),
+            Some(lxhub_core::MouseAction::Back)
+        );
+        assert_eq!(mouse_action_from_evdev(0x130), None);
+    }
+
+    #[test]
+    fn decodes_key_and_relative_records_with_timestamps() {
+        let mut bytes = raw_event(EV_KEY, 30, 1, 12, 345_000);
+        bytes.extend(raw_event(EV_REL, REL_WHEEL, -1, 13, 0));
+        bytes.extend(raw_event(EV_SYN, SYN_REPORT, 0, 13, 0));
+        let decoded = decode_input_events(&bytes);
+        assert_eq!(decoded.len(), 2);
+        assert_eq!(decoded[0].timestamp_ms, 12_345);
+        assert_eq!(
+            decoded[0].kind,
+            CapturedInputKind::Key {
+                code: 30,
+                state: 1
+            }
+        );
+        assert_eq!(
+            decoded[1].kind,
+            CapturedInputKind::Relative {
+                code: REL_WHEEL,
+                value: -1
+            }
+        );
     }
 }

@@ -9,6 +9,7 @@ import { EqualizerPage } from "./pages/EqualizerPage";
 import { GameModePage } from "./pages/GameModePage";
 import { GKeysPage } from "./pages/GKeysPage";
 import { LightingPage } from "./pages/LightingPage";
+import { MacrosPage } from "./pages/MacrosPage";
 import { MicrophonePage } from "./pages/MicrophonePage";
 import { ProfilesPage } from "./pages/ProfilesPage";
 import { SensitivityPage } from "./pages/SensitivityPage";
@@ -21,6 +22,8 @@ function CurrentPage() {
   switch (state.tab) {
     case "assignments":
       return <AssignmentsPage />;
+    case "macros":
+      return <MacrosPage />;
     case "profiles":
       return <ProfilesPage />;
     case "lighting":

@@ -4,6 +4,7 @@ import {
   Gamepad2,
   Gauge,
   Info,
+  Keyboard,
   KeyRound,
   Layers,
   Lightbulb,
@@ -38,6 +39,7 @@ export function Rail({
   const ITEMS: RailItem[] = [
     { tab: "sensitivity", label: t("Sensitivity"), icon: Gauge },
     { tab: "assignments", label: t("Buttons"), icon: Mouse },
+    { tab: "macros", label: t("Macros"), icon: Keyboard },
     { tab: "profiles", label: t("Profiles"), icon: Layers },
     { tab: "lighting", label: t("Lighting"), icon: Lightbulb },
     { tab: "gameMode", label: t("Game Mode"), icon: Gamepad2 },

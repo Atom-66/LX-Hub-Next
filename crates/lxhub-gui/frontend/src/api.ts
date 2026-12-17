@@ -6,6 +6,7 @@ import type {
   BootstrapView,
   KeyModifiers,
   LiveLightingMode,
+  MacroDraft,
   RuleDraft,
   UiEvent,
 } from "./types";
@@ -136,6 +137,14 @@ export const api = {
     invoke<void>("set_live_lighting_mode", { mode }),
   setGsiEnabled: (enabled: boolean) =>
     invoke<void>("set_gsi_enabled", { enabled }),
+
+  listMacros: () => invoke<void>("list_macros"),
+  saveMacro: (draft: MacroDraft) => invoke<void>("save_macro", { draft }),
+  deleteMacro: (id: string) => invoke<void>("delete_macro", { id }),
+  startMacroRecording: () => invoke<void>("start_macro_recording"),
+  stopMacroRecording: () => invoke<void>("stop_macro_recording"),
+  setButtonSpyEnabled: (enabled: boolean) =>
+    invoke<void>("set_button_spy_enabled", { enabled }),
 
   onEvent: (handler: (event: UiEvent) => void): Promise<UnlistenFn> =>
     listen<UiEvent>("lxhub://event", (event) => handler(event.payload)),

@@ -80,6 +80,15 @@ pub struct UinputDevice {
     destroyed: bool,
 }
 
+/// Checks whether `/dev/uinput` can be opened without creating a device.
+pub fn probe_uinput() -> Result<()> {
+    OpenOptions::new()
+        .write(true)
+        .open("/dev/uinput")
+        .map(|_| ())
+        .map_err(|e| DaemonError::Uinput(format!("open /dev/uinput: {e}")))
+}
+
 impl UinputDevice {
     /// Creates a virtual mouse/keyboard device with the given display name.
     pub fn create(name: &str) -> Result<Self> {

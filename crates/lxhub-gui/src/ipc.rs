@@ -14,6 +14,8 @@ use lxhub_core::{Key, KeyModifiers, KeyboardBinding, PollingRate};
 
 use crate::autostart;
 use crate::automation::{LiveLightingMode, RuleDraft};
+use crate::macro_service::{MacroCommand, MacroSender};
+use crate::macros::MacroDraft;
 use crate::messages::Command;
 use crate::view::{AutostartView, BootstrapView};
 
@@ -32,6 +34,21 @@ impl WorkerChannel {
         self.tx
             .send(command)
             .map_err(|_| "HID++ worker is not running".to_string())
+    }
+}
+
+/// Managed sender for the dedicated macro service thread.
+pub struct MacroChannel {
+    sender: MacroSender,
+}
+
+impl MacroChannel {
+    pub fn new(sender: MacroSender) -> Self {
+        Self { sender }
+    }
+
+    fn send(&self, command: MacroCommand) -> Result<(), String> {
+        self.sender.send(command)
     }
 }
 
@@ -444,4 +461,46 @@ pub async fn set_gsi_enabled(
     state: State<'_, WorkerChannel>,
 ) -> Result<(), String> {
     state.send(Command::SetGsiEnabled(enabled))
+}
+
+/// Request the saved macro library and fresh capability status.
+#[tauri::command]
+pub async fn list_macros(state: State<'_, MacroChannel>) -> Result<(), String> {
+    state.send(MacroCommand::List)
+}
+
+/// Create or update one saved macro. An empty draft id creates a new entry.
+#[tauri::command]
+pub async fn save_macro(
+    draft: MacroDraft,
+    state: State<'_, MacroChannel>,
+) -> Result<(), String> {
+    state.send(MacroCommand::SaveMacro(draft))
+}
+
+/// Delete one saved macro by id.
+#[tauri::command]
+pub async fn delete_macro(id: String, state: State<'_, MacroChannel>) -> Result<(), String> {
+    state.send(MacroCommand::DeleteMacro(id))
+}
+
+/// Start passive input recording on the macro service.
+#[tauri::command]
+pub async fn start_macro_recording(state: State<'_, MacroChannel>) -> Result<(), String> {
+    state.send(MacroCommand::StartRecording)
+}
+
+/// Stop passive input recording and emit the captured draft.
+#[tauri::command]
+pub async fn stop_macro_recording(state: State<'_, MacroChannel>) -> Result<(), String> {
+    state.send(MacroCommand::StopRecording)
+}
+
+/// Enable or disable passive mouse-button reporting for Button Spy.
+#[tauri::command]
+pub async fn set_button_spy_enabled(
+    enabled: bool,
+    state: State<'_, MacroChannel>,
+) -> Result<(), String> {
+    state.send(MacroCommand::SetButtonSpyEnabled(enabled))
 }
