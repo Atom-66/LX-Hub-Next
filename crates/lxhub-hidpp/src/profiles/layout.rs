@@ -98,13 +98,28 @@ pub fn encode_sector(
     })?;
     sector[REPORT_RATE_OFFSET] = interval;
 
+    let last = profile.dpi_levels.len().saturating_sub(1);
+    let fallback = usize::from(profile.active_dpi).min(last);
     let active = if profile.dpi_levels.is_empty() {
         0
     } else {
-        profile.active_dpi.min((profile.dpi_levels.len() - 1) as u8)
+        profile
+            .dpi_levels
+            .iter()
+            .position(|level| level.is_default)
+            .unwrap_or(fallback)
     };
-    sector[ACTIVE_DPI_OFFSET] = active;
-    sector[SHIFT_DPI_OFFSET] = active;
+    let sniper = if profile.dpi_levels.is_empty() {
+        0
+    } else {
+        profile
+            .dpi_levels
+            .iter()
+            .position(|level| level.is_sniper)
+            .unwrap_or(active)
+    };
+    sector[ACTIVE_DPI_OFFSET] = active as u8;
+    sector[SHIFT_DPI_OFFSET] = sniper as u8;
     sector[DPI_OFFSET..DPI_OFFSET + MAX_DPI_STAGES * 2].fill(0);
     for (i, level) in profile.dpi_levels.iter().enumerate() {
         let bytes = level.x.to_le_bytes();
@@ -188,6 +203,11 @@ pub fn decode_sector(sector: &[u8], spec: &FormatSpec) -> Result<Profile, HidppE
     }
 
     let active_dpi = usize::from(sector[ACTIVE_DPI_OFFSET]).min(dpi_levels.len() - 1) as u8;
+    let sniper_dpi = usize::from(sector[SHIFT_DPI_OFFSET]).min(dpi_levels.len() - 1);
+    for (index, level) in dpi_levels.iter_mut().enumerate() {
+        level.is_default = index == usize::from(active_dpi);
+        level.is_sniper = index == sniper_dpi;
+    }
 
     let buttons = decode_buttons(sector, BUTTONS_OFFSET);
     let gshift_buttons = decode_buttons(sector, GSHIFT_BUTTONS_OFFSET);

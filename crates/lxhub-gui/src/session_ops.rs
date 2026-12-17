@@ -45,12 +45,10 @@ impl Session {
     pub fn set_active_stage(&mut self, index: u8) -> Result<(), String> {
         OnboardProfiles::set_current_dpi_index(self.hidpp()?.client_mut(), index)
             .map_err(|err| err.to_string())?;
-        let level = if let Some(profile) = &mut self.active_profile {
-            profile.active_dpi = index;
-            profile.dpi_levels.get(usize::from(index)).copied()
-        } else {
-            None
-        };
+        let level = self
+            .active_profile
+            .as_ref()
+            .and_then(|profile| profile.dpi_levels.get(usize::from(index)).copied());
         self.snapshot.active_stage = index;
         if let Some(level) = level {
             self.snapshot.current_dpi = level.x;

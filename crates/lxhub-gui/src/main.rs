@@ -16,10 +16,12 @@ mod automation;
 mod backup;
 #[cfg(debug_assertions)]
 mod calibration;
+mod desktop;
 mod ipc;
 mod macro_service;
 mod macros;
 mod messages;
+mod profile_io;
 mod report;
 mod session;
 mod session_audio;
@@ -29,6 +31,7 @@ mod session_ops;
 mod session_probe;
 mod session_profiles;
 mod tray;
+mod update;
 mod view;
 mod worker;
 
@@ -65,6 +68,8 @@ fn main() {
             #[cfg(debug_assertions)]
             calibration::save_calibration_spots,
             ipc::get_bootstrap,
+            ipc::check_for_updates,
+            ipc::notify_desktop,
             ipc::refresh_devices,
             ipc::select_device,
             ipc::set_dpi,
@@ -79,6 +84,10 @@ fn main() {
             ipc::activate_profile,
             ipc::create_profile,
             ipc::delete_profile,
+            ipc::copy_profile,
+            ipc::export_profile,
+            ipc::import_profile,
+            ipc::init_profile,
             ipc::restore_default_profiles,
             ipc::refresh_profiles,
             ipc::backup_profiles,

@@ -207,6 +207,7 @@ impl Session {
             has_dpi,
             has_report_rate,
             has_onboard_profiles,
+            supports_profile_auto_init: matches!(profile_format, 2..=4),
             wheel_hi_res: wheel_mode.map(|mode| mode.hi_res).unwrap_or(false),
             wheel_inverted: wheel_mode.map(|mode| mode.inverted).unwrap_or(false),
             ..DeviceSnapshot::default()

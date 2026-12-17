@@ -12,6 +12,7 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 
 import { api } from "./api";
 import { defaultTab, isMouseCategory, supportsLighting, visibleTabs } from "./navigation";
+import { readDesktopNotifications } from "./preferences";
 import type {
   AutomationView,
   BootstrapView,
@@ -48,6 +49,7 @@ export interface AppState {
   brightness: number;
   breathingPeriod: number;
   backupPath: string;
+  desktopNotifications: boolean;
 }
 
 export type Action =
@@ -62,6 +64,7 @@ export type Action =
   | { type: "brightness"; payload: number }
   | { type: "breathingPeriod"; payload: number }
   | { type: "backupPath"; payload: string }
+  | { type: "desktopNotifications"; payload: boolean }
   | { type: "clearMacroCapture" }
   | { type: "dismissToast" };
 
@@ -87,6 +90,8 @@ const initialState: AppState = {
   brightness: 100,
   breathingPeriod: 4000,
   backupPath: "lxhub-backup.json",
+  desktopNotifications:
+    typeof window === "undefined" ? false : readDesktopNotifications(window.localStorage),
 };
 
 function applySnapshot(state: AppState, snapshot: SnapshotView): AppState {
@@ -190,6 +195,8 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, breathingPeriod: action.payload };
     case "backupPath":
       return { ...state, backupPath: action.payload };
+    case "desktopNotifications":
+      return { ...state, desktopNotifications: action.payload };
     case "clearMacroCapture":
       return { ...state, macroCapture: null };
     case "dismissToast":

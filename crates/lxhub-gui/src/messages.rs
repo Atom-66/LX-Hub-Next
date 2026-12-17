@@ -49,6 +49,14 @@ pub enum Command {
     CreateProfile(String),
     /// Disable the profile in `slot` (at least one profile always stays active).
     DeleteProfile { slot: u8 },
+    /// Copy one enabled onboard profile into another enabled slot.
+    CopyProfile { source: u8, target: u8 },
+    /// Export one onboard profile as a native portability JSON file.
+    ExportProfile { slot: u8, path: String },
+    /// Import a single-profile file into an enabled onboard slot.
+    ImportProfile { slot: u8, path: String },
+    /// Initialize an empty, disabled, or unreadable slot with factory defaults.
+    InitProfile { slot: u8 },
     /// Restore factory-style defaults into every onboard profile slot.
     RestoreDefaultProfiles,
     /// Read every onboard profile from the device.
@@ -198,6 +206,8 @@ pub struct DeviceSnapshot {
     pub has_report_rate: bool,
     /// Whether the device exposes OnboardProfiles (0x8100); probed live.
     pub has_onboard_profiles: bool,
+    /// Whether empty slots can be auto-initialized from factory defaults.
+    pub supports_profile_auto_init: bool,
     /// Whether high-resolution scrolling is enabled on the HiRes wheel.
     pub wheel_hi_res: bool,
     /// Whether the HiRes wheel scroll direction is inverted.
@@ -253,6 +263,7 @@ impl Default for DeviceSnapshot {
             has_dpi: false,
             has_report_rate: false,
             has_onboard_profiles: false,
+            supports_profile_auto_init: false,
             wheel_hi_res: false,
             wheel_inverted: false,
             eq_gains: Vec::new(),

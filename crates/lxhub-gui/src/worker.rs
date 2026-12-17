@@ -143,6 +143,14 @@ impl Worker {
                 .mutate_profiles("Profile created", |session| session.create_profile(&name)),
             Command::DeleteProfile { slot } => self
                 .mutate_profiles("Profile deleted", |session| session.delete_profile(slot)),
+            Command::CopyProfile { source, target } => self.mutate_profiles("Profile copied", |session| {
+                session.copy_profile(source, target)
+            }),
+            Command::ExportProfile { slot, path } => self
+                .mutate_profiles("Profile exported", |session| session.export_profile(slot, &path)),
+            Command::ImportProfile { slot, path } => self.import_profile(slot, &path),
+            Command::InitProfile { slot } => self
+                .mutate_profiles("Profile initialized", |session| session.init_profile(slot)),
             Command::RestoreDefaultProfiles => self.mutate_profiles(
                 "Default profiles restored",
                 |session| session.restore_default_profiles(),
@@ -377,6 +385,42 @@ impl Worker {
                 self.sync_automation_device();
                 self.emit(Event::Snapshot(snapshot));
                 self.emit(Event::Profiles { profiles, active });
+            }
+            Err(err) => self.toast(err, true),
+        }
+        self.emit(Event::Busy(false));
+    }
+
+    fn import_profile(&mut self, slot: u8, path: &str) {
+        if self.session.is_none() {
+            self.toast("No device connected", true);
+            return;
+        }
+        self.emit(Event::Busy(true));
+        let result = {
+            let session = self.session.as_mut().expect("checked above");
+            session.import_profile(slot, path).map(|notes| {
+                let profiles = session.read_all_profiles().ok();
+                let snapshot = session.snapshot.clone();
+                let active = session.snapshot.active_profile_slot;
+                (notes, profiles, snapshot, active)
+            })
+        };
+        match result {
+            Ok((notes, profiles, snapshot, active)) => {
+                self.sync_automation_device();
+                self.emit(Event::Snapshot(snapshot));
+                if let Some(profiles) = profiles {
+                    self.emit(Event::Profiles { profiles, active });
+                }
+                if notes.is_empty() {
+                    self.toast("Profile imported", false);
+                } else {
+                    self.toast(
+                        "Profile imported without lighting or button bindings",
+                        false,
+                    );
+                }
             }
             Err(err) => self.toast(err, true),
         }

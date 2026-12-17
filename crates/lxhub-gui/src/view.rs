@@ -33,6 +33,8 @@ pub struct DpiStageView {
     pub index: usize,
     pub dpi: u16,
     pub active: bool,
+    pub is_default: bool,
+    pub is_sniper: bool,
 }
 
 /// One selectable polling-rate pill.
@@ -179,6 +181,7 @@ pub struct SnapshotView {
     pub has_smartshift: bool,
     pub has_hi_res_wheel: bool,
     pub has_onboard_profiles: bool,
+    pub supports_profile_auto_init: bool,
     pub has_dpi: bool,
     pub has_report_rate: bool,
     /// Maximum DPI stages the onboard profile format can store.
@@ -493,6 +496,11 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
         snapshot.active_profile_name.clone()
     };
 
+    let default_stage = snapshot
+        .dpi_stages
+        .iter()
+        .position(|level| level.is_default)
+        .unwrap_or(usize::from(snapshot.active_stage));
     let dpi_stages = snapshot
         .dpi_stages
         .iter()
@@ -501,6 +509,8 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
             index,
             dpi: level.x,
             active: index == usize::from(snapshot.active_stage),
+            is_default: index == default_stage,
+            is_sniper: level.is_sniper,
         })
         .collect();
 
@@ -549,6 +559,7 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
         has_smartshift: caps.has_smartshift,
         has_hi_res_wheel: snapshot.has_hi_res_wheel,
         has_onboard_profiles: snapshot.has_onboard_profiles,
+        supports_profile_auto_init: snapshot.supports_profile_auto_init,
         has_dpi: snapshot.has_dpi,
         has_report_rate: snapshot.has_report_rate,
         max_dpi_stages: lxhub_hidpp::profiles::levels::MAX_DPI_LEVELS as u8,
@@ -827,6 +838,34 @@ mod tests {
         let json = serde_json::to_value(from_event(Event::Snapshot(snapshot))).unwrap();
         assert_eq!(json["maxDpiStages"], 5);
         assert_eq!(json["maxProfiles"], 5);
+    }
+
+    #[test]
+    fn snapshot_view_projects_default_and_sniper_flags() {
+        let mut snapshot = test_snapshot();
+        snapshot.dpi_stages = vec![
+            DpiLevel::uniform(400).with_default(),
+            DpiLevel::uniform(1600).with_sniper(),
+            DpiLevel::uniform(3200),
+        ];
+        let view = snapshot_view(&snapshot);
+        assert!(view.dpi_stages[0].is_default);
+        assert!(!view.dpi_stages[0].is_sniper);
+        assert!(!view.dpi_stages[1].is_default);
+        assert!(view.dpi_stages[1].is_sniper);
+        assert!(!view.dpi_stages[2].is_default);
+        let json = serde_json::to_value(from_event(Event::Snapshot(snapshot))).unwrap();
+        assert_eq!(json["dpiStages"][0]["isDefault"], true);
+        assert_eq!(json["dpiStages"][1]["isSniper"], true);
+    }
+
+    #[test]
+    fn snapshot_view_falls_back_to_active_stage_when_default_marker_is_missing() {
+        let snapshot = test_snapshot();
+        let view = snapshot_view(&snapshot);
+        assert!(!view.dpi_stages[0].is_default);
+        assert!(view.dpi_stages[1].is_default);
+        assert!(view.dpi_stages.iter().all(|stage| !stage.is_sniper));
     }
 
     #[test]

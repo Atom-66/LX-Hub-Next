@@ -3,21 +3,49 @@
 use serde::{Deserialize, Serialize};
 
 /// A single DPI stage with independent horizontal and vertical resolution.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// The default/sniper markers are presentation metadata attached to the stage
+/// (the onboard sector stores them as indices). Equality intentionally compares
+/// only the resolution so the markers do not change value comparisons.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct DpiLevel {
     pub x: u16,
     pub y: u16,
+    #[serde(default)]
+    pub is_default: bool,
+    #[serde(default)]
+    pub is_sniper: bool,
 }
+
+impl PartialEq for DpiLevel {
+    fn eq(&self, other: &Self) -> bool {
+        self.x == other.x && self.y == other.y
+    }
+}
+
+impl Eq for DpiLevel {}
 
 impl DpiLevel {
     /// Creates a DPI level with independent X/Y resolutions.
     pub const fn new(x: u16, y: u16) -> Self {
-        Self { x, y }
+        Self { x, y, is_default: false, is_sniper: false }
     }
 
     /// Creates a DPI level where both axes share the same resolution.
     pub const fn uniform(dpi: u16) -> Self {
-        Self { x: dpi, y: dpi }
+        Self { x: dpi, y: dpi, is_default: false, is_sniper: false }
+    }
+
+    /// Marks this stage as the profile's default stage.
+    pub const fn with_default(mut self) -> Self {
+        self.is_default = true;
+        self
+    }
+
+    /// Marks this stage as the profile's sniper (DPI-shift) stage.
+    pub const fn with_sniper(mut self) -> Self {
+        self.is_sniper = true;
+        self
     }
 }
 
@@ -58,13 +86,26 @@ mod tests {
 
     #[test]
     fn dpi_level_uniform_and_split() {
-        assert_eq!(DpiLevel::uniform(1600), DpiLevel { x: 1600, y: 1600 });
-        assert_eq!(DpiLevel::new(1600, 800), DpiLevel { x: 1600, y: 800 });
+        assert_eq!(DpiLevel::uniform(1600), DpiLevel::new(1600, 1600));
+        assert_eq!(DpiLevel::new(1600, 800), DpiLevel::new(1600, 800));
     }
 
     #[test]
     fn dpi_level_default_is_800() {
-        assert_eq!(DpiLevel::default(), DpiLevel { x: 800, y: 800 });
+        assert_eq!(DpiLevel::default(), DpiLevel::new(800, 800));
+    }
+
+    #[test]
+    fn dpi_level_markers_round_trip_and_default_off() {
+        let json = r#"{"x":800,"y":800}"#;
+        let level: DpiLevel = serde_json::from_str(json).unwrap();
+        assert!(!level.is_default);
+        assert!(!level.is_sniper);
+        let marked = level.with_default().with_sniper();
+        let back: DpiLevel =
+            serde_json::from_str(&serde_json::to_string(&marked).unwrap()).unwrap();
+        assert!(back.is_default);
+        assert!(back.is_sniper);
     }
 
     #[test]

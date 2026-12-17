@@ -1,7 +1,7 @@
 import { BatteryBadge } from "../components/BatteryBadge";
 import { useLanguage } from "../i18n";
 import { useEffect, useState } from "react";
-import { Cpu, Globe, Power, RefreshCw, Usb } from "lucide-react";
+import { Bell, Cpu, Globe, Power, RefreshCw, Usb } from "lucide-react";
 
 import { api } from "../api";
 import {
@@ -20,6 +20,8 @@ import {
 } from "../components/ui";
 import { useApp } from "../store";
 import { categoryLabel, isAudioCategory, isMouseCategory } from "../navigation";
+import { saveDesktopNotifications } from "../preferences";
+import { UpdateChecker } from "../components/UpdateChecker";
 import type { AutostartView } from "../types";
 
 export function SettingsPage() {
@@ -177,6 +179,32 @@ export function SettingsPage() {
             />
           </div>
         </Card>
+
+        <Card>
+          <SectionTitle
+            icon={<Bell size={16} />}
+            title={t("Desktop notifications")}
+            subtitle={t("Show a lightweight desktop notification when the active profile or DPI stage changes.")}
+          />
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-ink">{t("Profile and DPI notifications")}</div>
+              <p className="mt-0.5 text-xs leading-relaxed text-inkFaint">
+                {t("Uses the freedesktop notification service when available.")}
+              </p>
+            </div>
+            <Switch
+              checked={state.desktopNotifications}
+              onChange={(next) => {
+                saveDesktopNotifications(window.localStorage, next);
+                dispatch({ type: "desktopNotifications", payload: next });
+              }}
+              label={t("Profile and DPI notifications")}
+            />
+          </div>
+        </Card>
+
+        <UpdateChecker />
       </LeftPanel>
 
       <Stage>

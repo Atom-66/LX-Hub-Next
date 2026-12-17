@@ -2,6 +2,7 @@ import { useLanguage } from "../i18n";
 import { Cpu, Heart, Info, ShieldCheck } from "lucide-react";
 
 import { Card, LeftPanel, Page, SectionTitle, Stage } from "../components/ui";
+import { UpdateChecker } from "../components/UpdateChecker";
 import { useApp } from "../store";
 
 export function AboutPage() {
@@ -37,6 +38,7 @@ export function AboutPage() {
             ))}
           </div>
         </Card>
+        <UpdateChecker />
         <Card>
           <SectionTitle icon={<ShieldCheck size={16} />} title={t("Clean-room")} />
           <p className="text-[11px] leading-relaxed text-inkMuted">

@@ -4,11 +4,14 @@
 //! before any HID++ I/O so invariants (at least one DPI level, at least one
 //! active profile) hold even when the device is unreachable.
 
+use std::fs;
+
 use lxhub_core::Profile;
 use lxhub_hidpp::features::onboard::{OnboardProfiles, ProfileDirectoryEntry};
 use lxhub_hidpp::profiles::levels;
 use lxhub_hidpp::profiles::manage;
 
+use crate::profile_io::{parse_profile_text, write_native_file};
 use crate::session::Session;
 
 /// Picks the slot to activate after `removed` was disabled.
@@ -61,7 +64,9 @@ impl Session {
         self.hidpp()?
             .write_profile(format, sector, size, profile)
             .map_err(|err| err.to_string())?;
-        let active = profile.active_dpi;
+        let active = usize::from(self.snapshot.active_stage)
+            .min(profile.dpi_levels.len().saturating_sub(1));
+        let active = active.min(u8::MAX as usize) as u8;
         OnboardProfiles::set_current_dpi_index(self.hidpp()?.client_mut(), active)
             .map_err(|err| err.to_string())?;
         if let Some(level) = profile.dpi_levels.get(usize::from(active)).copied() {
@@ -102,7 +107,16 @@ impl Session {
                 .as_ref()
                 .ok_or("no active profile is loaded")?;
             let mut next = profile.clone();
+            let old_active = usize::from(self.snapshot.active_stage);
             levels::remove_level(&mut next, usize::from(index)).map_err(|err| err.to_string())?;
+            let new_active = if old_active > usize::from(index) {
+                old_active - 1
+            } else if old_active == usize::from(index) {
+                usize::from(index).min(next.dpi_levels.len().saturating_sub(1))
+            } else {
+                old_active
+            };
+            self.snapshot.active_stage = new_active.min(u8::MAX as usize) as u8;
             next
         };
         self.commit_active_profile(&updated)
@@ -170,6 +184,171 @@ impl Session {
             let target = next_active_slot(&self.directory, index, current)
                 .ok_or("no active profile remains")?;
             self.activate_profile(target)?;
+        }
+        Ok(())
+    }
+
+    /// Copies the enabled profile at `source` into the enabled `target` slot.
+    pub fn copy_profile(&mut self, source: u8, target: u8) -> Result<(), String> {
+        if !self.snapshot.has_onboard_profiles {
+            return Err("this device exposes no onboard profile memory".into());
+        }
+        let format = self.profile_format;
+        let size = self.sector_size;
+        let directory = self.directory.clone();
+        let copied = {
+            let device = self.hidpp()?;
+            manage::copy_profile(
+                device.client_mut(),
+                format,
+                size,
+                &directory,
+                usize::from(source),
+                usize::from(target),
+            )
+            .map_err(|err| err.to_string())?
+        };
+        if usize::from(self.snapshot.active_profile_slot) == usize::from(target) {
+            self.activate_profile(target)?;
+        } else {
+            self.profiles.retain(|profile| profile.index != copied.index);
+        }
+        Ok(())
+    }
+
+    /// Exports one enabled profile as a native portability JSON document.
+    pub fn export_profile(&mut self, slot: u8, path: &str) -> Result<(), String> {
+        if !self.snapshot.has_onboard_profiles {
+            return Err("this device exposes no onboard profile memory".into());
+        }
+        let index = usize::from(slot);
+        if self.directory.get(index).is_some_and(|entry| !entry.enabled) {
+            return Err("this profile slot is disabled".into());
+        }
+        let sector = self
+            .sectors
+            .get(index)
+            .copied()
+            .ok_or("unknown profile slot")?;
+        let format = self.profile_format;
+        let size = self.sector_size;
+        let mut profile = self
+            .hidpp()?
+            .read_profile(format, sector, size)
+            .map_err(|err| err.to_string())?;
+        profile.index = slot;
+        write_native_file(path.trim(), &profile)
+    }
+
+    /// Imports a native or compatible `.g502profile` file into an enabled slot.
+    pub fn import_profile(&mut self, slot: u8, path: &str) -> Result<Vec<String>, String> {
+        if !self.snapshot.has_onboard_profiles {
+            return Err("this device exposes no onboard profile memory".into());
+        }
+        let index = usize::from(slot);
+        let entry = self
+            .directory
+            .get(index)
+            .ok_or("unknown profile slot")?;
+        if !entry.enabled {
+            return Err("this profile slot is disabled".into());
+        }
+        let text = fs::read_to_string(path.trim())
+            .map_err(|err| format!("failed to read {}: {err}", path.trim()))?;
+        let imported = parse_profile_text(&text)?;
+        let mut profile = imported.profile;
+        if profile.dpi_levels.is_empty() {
+            return Err("profile does not contain any DPI stages".into());
+        }
+        if profile.dpi_levels.len() > levels::MAX_DPI_LEVELS {
+            return Err(format!(
+                "profile has {} DPI stages, maximum is {}",
+                profile.dpi_levels.len(),
+                levels::MAX_DPI_LEVELS
+            ));
+        }
+        for level in &profile.dpi_levels {
+            if !self.snapshot.capabilities.dpi_in_range(level.x)
+                || !self.snapshot.capabilities.dpi_in_range(level.y)
+            {
+                return Err(format!(
+                    "DPI {}x{} is outside this device's supported range",
+                    level.x, level.y
+                ));
+            }
+        }
+        if !self.snapshot.capabilities.supports_rate(profile.polling_rate) {
+            return Err(format!(
+                "{} Hz is not supported by this device",
+                profile.polling_rate.as_hz()
+            ));
+        }
+        levels::normalize_markers(&mut profile);
+        profile.index = slot;
+        let sector = entry.sector_id;
+        let format = self.profile_format;
+        let size = self.sector_size;
+        self.hidpp()?
+            .write_profile(format, sector, size, &profile)
+            .map_err(|err| err.to_string())?;
+        if usize::from(self.snapshot.active_profile_slot) == index {
+            self.activate_profile(slot)?;
+        } else {
+            self.profiles.retain(|existing| existing.index != slot);
+        }
+        Ok(imported.notes)
+    }
+
+    /// Initializes a missing, disabled, or unreadable onboard slot with defaults.
+    pub fn init_profile(&mut self, slot: u8) -> Result<(), String> {
+        if !self.snapshot.has_onboard_profiles {
+            return Err("this device exposes no onboard profile memory".into());
+        }
+        if !self.snapshot.supports_profile_auto_init {
+            return Err("automatic profile initialization is not supported by this device".into());
+        }
+        let index = usize::from(slot);
+        let format = self.profile_format;
+        let size = self.sector_size;
+        let count = self.profile_count;
+        let range = self.snapshot.capabilities.dpi;
+        let directory = self.directory.clone();
+        if let Some(entry) = directory.get(index)
+            && entry.enabled
+        {
+            let sector = entry.sector_id;
+            let readable = self
+                .hidpp()
+                .and_then(|device| {
+                    device
+                        .read_profile(format, sector, size)
+                        .map(|_| ())
+                        .map_err(|err| err.to_string())
+                })
+                .is_ok();
+            if readable {
+                return Err(format!(
+                    "profile slot {} already contains a readable profile",
+                    slot + 1
+                ));
+            }
+        }
+        let (next, _) = {
+            let device = self.hidpp()?;
+            manage::initialize_slot(
+                device.client_mut(),
+                format,
+                size,
+                count,
+                &directory,
+                range,
+                index,
+            )
+            .map_err(|err| err.to_string())?
+        };
+        self.apply_directory(next);
+        if usize::from(self.snapshot.active_profile_slot) == index {
+            self.activate_profile(slot)?;
         }
         Ok(())
     }

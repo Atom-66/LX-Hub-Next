@@ -342,6 +342,94 @@ fn restoring_defaults_reenables_slots_and_repopulates_stage_ladders() {
 }
 
 #[test]
+fn default_and_sniper_markers_round_trip_through_sector_indices() {
+    let entries = full_directory();
+    let mut memory = Memory::new(&entries, DpiRange::default());
+    let source = Profile {
+        index: 0,
+        name: "Markers".into(),
+        dpi_levels: vec![
+            DpiLevel::uniform(400).with_default(),
+            DpiLevel::uniform(800),
+            DpiLevel::uniform(1600).with_sniper(),
+        ],
+        active_dpi: 2,
+        ..Profile::default()
+    };
+    let raw = encode_profile(FORMAT, &source, SECTOR_SIZE).unwrap();
+    assert_eq!(raw[1], 0);
+    assert_eq!(raw[2], 2);
+    let decoded = decode_profile(FORMAT, &raw).unwrap();
+    assert!(decoded.dpi_levels[0].is_default);
+    assert!(!decoded.dpi_levels[1].is_default);
+    assert!(!decoded.dpi_levels[1].is_sniper);
+    assert!(decoded.dpi_levels[2].is_sniper);
+    assert_eq!(decoded.active_dpi, 0);
+    memory.put_profile(1, &decoded);
+}
+
+#[test]
+fn copying_a_profile_preserves_markers_and_remaps_the_index() {
+    let entries = full_directory();
+    let memory = Arc::new(Mutex::new(Memory::new(&entries, DpiRange::default())));
+    let source = Profile {
+        index: 0,
+        name: "Aim".into(),
+        dpi_levels: vec![
+            DpiLevel::uniform(400).with_default(),
+            DpiLevel::uniform(1600).with_sniper(),
+            DpiLevel::uniform(3200),
+        ],
+        active_dpi: 0,
+        ..Profile::default()
+    };
+    memory.lock().unwrap().put_profile(1, &source);
+    let mut client = memory_client(Arc::clone(&memory));
+
+    let copied = manage::copy_profile(&mut client, FORMAT, SECTOR_SIZE, &entries, 0, 3).unwrap();
+    assert_eq!(copied.index, 3);
+    assert_eq!(copied.name, "Aim");
+    let memory = memory.lock().unwrap();
+    assert_eq!(memory.directory(), entries);
+    let target = decode_profile(FORMAT, &memory.raw_sector(4)).unwrap();
+    assert_eq!(target.name, "Aim");
+    assert!(target.dpi_levels[0].is_default);
+    assert!(target.dpi_levels[1].is_sniper);
+    assert_eq!(
+        target.dpi_levels.iter().map(|level| level.x).collect::<Vec<_>>(),
+        vec![400, 1600, 3200]
+    );
+    let untouched = decode_profile(FORMAT, &memory.raw_sector(2)).unwrap();
+    assert_ne!(untouched.name, "Aim");
+}
+
+#[test]
+fn initializing_a_disabled_slot_reenables_it_with_factory_defaults() {
+    let entries = full_directory();
+    let memory = Arc::new(Mutex::new(Memory::new(&entries, DpiRange::default())));
+    let mut client = memory_client(Arc::clone(&memory));
+    let disabled = manage::disable_slot(&mut client, &entries, 1, SECTOR_SIZE).unwrap();
+    let (next, profile) = manage::initialize_slot(
+        &mut client,
+        FORMAT,
+        SECTOR_SIZE,
+        PROFILE_COUNT,
+        &disabled,
+        DpiRange::default(),
+        1,
+    )
+    .unwrap();
+    assert!(next[1].enabled);
+    assert_eq!(profile.index, 1);
+    let memory = memory.lock().unwrap();
+    let decoded = decode_profile(FORMAT, &memory.raw_sector(2)).unwrap();
+    assert_eq!(
+        decoded.dpi_levels.iter().map(|level| level.x).collect::<Vec<_>>(),
+        vec![400, 800, 1600, 3200, 6400]
+    );
+}
+
+#[test]
 fn directory_round_trips_the_known_layout() {
     let entries = vec![
         ProfileDirectoryEntry {

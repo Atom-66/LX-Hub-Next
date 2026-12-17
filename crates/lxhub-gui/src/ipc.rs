@@ -14,9 +14,11 @@ use lxhub_core::{Key, KeyModifiers, KeyboardBinding, PollingRate};
 
 use crate::autostart;
 use crate::automation::{LiveLightingMode, RuleDraft};
+use crate::desktop;
 use crate::macro_service::{MacroCommand, MacroSender};
 use crate::macros::MacroDraft;
 use crate::messages::Command;
+use crate::update::{self, UpdateCheckView};
 use crate::view::{AutostartView, BootstrapView};
 
 /// Managed state holding the send half of the worker command channel.
@@ -107,6 +109,22 @@ pub fn set_autostart(
 #[tauri::command]
 pub fn get_bootstrap() -> BootstrapView {
     BootstrapView::new()
+}
+
+/// Checks the GitHub Releases API on explicit request. Never called at startup.
+#[tauri::command]
+pub async fn check_for_updates() -> UpdateCheckView {
+    update::check_for_updates().await
+}
+
+/// Sends one localized freedesktop desktop notification without blocking.
+#[tauri::command]
+pub fn notify_desktop(summary: String, body: String) -> Result<(), String> {
+    if summary.trim().is_empty() {
+        return Err("notification summary is empty".into());
+    }
+    desktop::spawn_notification(summary, body);
+    Ok(())
 }
 
 /// Rescan `/dev/hidraw*` and repopulate the device switcher.
@@ -223,6 +241,42 @@ pub async fn create_profile(name: String, state: State<'_, WorkerChannel>) -> Re
 #[tauri::command]
 pub async fn delete_profile(slot: u8, state: State<'_, WorkerChannel>) -> Result<(), String> {
     state.send(Command::DeleteProfile { slot })
+}
+
+/// Copy one enabled onboard profile into another enabled slot.
+#[tauri::command]
+pub async fn copy_profile(
+    source: u8,
+    target: u8,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::CopyProfile { source, target })
+}
+
+/// Export one onboard profile as a native portability JSON file.
+#[tauri::command]
+pub async fn export_profile(
+    slot: u8,
+    path: String,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::ExportProfile { slot, path })
+}
+
+/// Import a native or compatible `.g502profile` file into an enabled slot.
+#[tauri::command]
+pub async fn import_profile(
+    slot: u8,
+    path: String,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::ImportProfile { slot, path })
+}
+
+/// Initialize an empty, disabled, or unreadable slot with factory defaults.
+#[tauri::command]
+pub async fn init_profile(slot: u8, state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::InitProfile { slot })
 }
 
 /// Restore factory-style defaults into every onboard profile slot.

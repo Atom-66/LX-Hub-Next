@@ -12,6 +12,7 @@ import {
   LeftPanel,
   Metric,
   Page,
+  Pill,
   SectionTitle,
   Segmented,
   Stage,
@@ -233,7 +234,19 @@ export function SensitivityPage() {
                     )}
                   >
                     <span>{t("Stage {number}", { number: stage.index + 1 })}</span>
-                    <span className="font-mono text-xs">{stage.dpi} DPI</span>
+                    <span className="flex flex-wrap items-center justify-end gap-1.5">
+                      {stage.isDefault ? (
+                        <Pill tone="success" className="px-1.5 py-0 text-[9px]">
+                          {t("Default")}
+                        </Pill>
+                      ) : null}
+                      {stage.isSniper ? (
+                        <Pill tone="danger" className="px-1.5 py-0 text-[9px]">
+                          {t("Sniper")}
+                        </Pill>
+                      ) : null}
+                      <span className="font-mono text-xs">{stage.dpi} DPI</span>
+                    </span>
                   </button>
                   <button
                     type="button"

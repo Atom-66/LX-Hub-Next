@@ -1,6 +1,6 @@
 import { useLanguage } from "../i18n";
 import { useState } from "react";
-import { Download, Layers, RefreshCw, Trash2, Upload } from "lucide-react";
+import { Copy, Download, Layers, RefreshCw, Trash2, Upload, Wrench } from "lucide-react";
 
 import { api } from "../api";
 import { ProfileToolbar } from "../components/ProfileToolbar";
@@ -22,6 +22,14 @@ export function ProfilesPage() {
   const { state, dispatch, call } = useApp();
   const { device, profiles, activeProfile, backupPath } = state;
   const [confirmSlot, setConfirmSlot] = useState<number | null>(null);
+  const [copySource, setCopySource] = useState<number | null>(null);
+  const [copyTarget, setCopyTarget] = useState<number | null>(null);
+  const [exportSlot, setExportSlot] = useState<number | null>(null);
+  const [exportPath, setExportPath] = useState("lxhub-profile.json");
+  const [importSlot, setImportSlot] = useState<number | null>(null);
+  const [importPath, setImportPath] = useState("lxhub-profile.json");
+  const [confirmCopy, setConfirmCopy] = useState(false);
+  const [confirmImport, setConfirmImport] = useState(false);
 
   if (!device || !device.connected) {
     return (
@@ -43,6 +51,29 @@ export function ProfilesPage() {
 
   const canDelete = profiles.length > 1;
   const canCreate = profiles.length < device.maxProfiles;
+  const hasProfile = (slot: number | null) =>
+    slot !== null && profiles.some((profile) => profile.index === slot);
+  const sourceSlot = hasProfile(copySource) ? (copySource as number) : (profiles[0]?.index ?? 0);
+  const targetCandidate =
+    hasProfile(copyTarget) && copyTarget !== sourceSlot
+      ? (copyTarget as number)
+      : (profiles.find((profile) => profile.index !== sourceSlot)?.index ?? sourceSlot);
+  const resolvedExportSlot = hasProfile(exportSlot)
+    ? (exportSlot as number)
+    : (profiles[0]?.index ?? 0);
+  const resolvedImportSlot = hasProfile(importSlot)
+    ? (importSlot as number)
+    : (profiles[0]?.index ?? 0);
+  const emptySlots = Array.from({ length: device.maxProfiles }, (_, slot) => slot).filter(
+    (slot) => !profiles.some((profile) => profile.index === slot),
+  );
+  const slotOptions = profiles.map((profile) => (
+    <option key={profile.index} value={profile.index}>
+      {t("Slot {number}", { number: profile.index + 1 })} · {profileName(profile.name)}
+    </option>
+  ));
+  const selectClass =
+    "w-full rounded-xl border border-line bg-panel/70 px-3 py-2 text-xs text-ink outline-none transition-colors focus:border-accent/60";
 
   return (
     <Page>
@@ -109,6 +140,213 @@ export function ProfilesPage() {
           onDelete={(profile) => void call(api.deleteProfile(Number(profile.id)))}
           onRestoreDefaults={() => void call(api.restoreDefaultProfiles())}
         />
+
+        <Card>
+          <SectionTitle
+            icon={<Copy size={16} />}
+            title={t("Profile portability")}
+            subtitle={t("Copy, export or import a single onboard profile.")}
+          />
+
+          <div className="flex flex-col gap-4">
+            <div>
+              <div className="text-xs font-medium text-ink">{t("Copy profile")}</div>
+              <p className="mt-0.5 text-[11px] text-inkFaint">
+                {t("Duplicate an enabled profile into another enabled slot.")}
+              </p>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <select
+                  aria-label={t("Copy source")}
+                  className={selectClass}
+                  value={sourceSlot}
+                  onChange={(event) => {
+                    setCopySource(Number(event.target.value));
+                    setConfirmCopy(false);
+                  }}
+                >
+                  {slotOptions}
+                </select>
+                <select
+                  aria-label={t("Copy target")}
+                  className={selectClass}
+                  value={targetCandidate}
+                  disabled={profiles.length < 2}
+                  onChange={(event) => {
+                    setCopyTarget(Number(event.target.value));
+                    setConfirmCopy(false);
+                  }}
+                >
+                  {profiles
+                    .filter((profile) => profile.index !== sourceSlot)
+                    .map((profile) => (
+                      <option key={profile.index} value={profile.index}>
+                        {t("Slot {number}", { number: profile.index + 1 })} ·{" "}
+                        {profileName(profile.name)}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              {confirmCopy ? (
+                <div className="mt-2 rounded-xl border border-danger/40 bg-danger/5 p-3">
+                  <p className="text-xs text-inkMuted">
+                    {t("Overwrite slot {target} with a copy of slot {source}?", {
+                      source: sourceSlot + 1,
+                      target: targetCandidate + 1,
+                    })}
+                  </p>
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    <Button variant="subtle" onClick={() => setConfirmCopy(false)}>
+                      {t("Cancel")}
+                    </Button>
+                    <Button
+                      variant="danger"
+                      onClick={() => {
+                        setConfirmCopy(false);
+                        void call(api.copyProfile(sourceSlot, targetCandidate));
+                      }}
+                    >
+                      {t("Copy profile")}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <Button
+                  variant="ghost"
+                  className="mt-2 w-full"
+                  icon={<Copy size={15} />}
+                  disabled={profiles.length < 2}
+                  onClick={() => setConfirmCopy(true)}
+                >
+                  {t("Copy profile")}
+                </Button>
+              )}
+            </div>
+
+            <div className="border-t border-line pt-4">
+              <div className="text-xs font-medium text-ink">{t("Export profile")}</div>
+              <select
+                aria-label={t("Export slot")}
+                className={`${selectClass} mt-2`}
+                value={resolvedExportSlot}
+                onChange={(event) => setExportSlot(Number(event.target.value))}
+              >
+                {slotOptions}
+              </select>
+              <input
+                aria-label={t("Export file path")}
+                value={exportPath}
+                spellCheck={false}
+                onChange={(event) => setExportPath(event.target.value)}
+                placeholder="lxhub-profile.json"
+                className="mt-2 w-full rounded-xl border border-line bg-panel/70 px-3 py-2 font-mono text-xs text-ink outline-none transition-colors focus:border-accent/60"
+              />
+              <Button
+                variant="ghost"
+                className="mt-2 w-full"
+                icon={<Download size={15} />}
+                disabled={profiles.length === 0 || exportPath.trim().length === 0}
+                onClick={() =>
+                  void call(api.exportProfile(resolvedExportSlot, exportPath.trim()))
+                }
+              >
+                {t("Export profile")}
+              </Button>
+            </div>
+
+            <div className="border-t border-line pt-4">
+              <div className="text-xs font-medium text-ink">{t("Import profile")}</div>
+              <p className="mt-0.5 text-[11px] text-inkFaint">
+                {t("Accepts LX-Hub JSON or compatible .g502profile summary files.")}
+              </p>
+              <select
+                aria-label={t("Import target slot")}
+                className={`${selectClass} mt-2`}
+                value={resolvedImportSlot}
+                onChange={(event) => {
+                  setImportSlot(Number(event.target.value));
+                  setConfirmImport(false);
+                }}
+              >
+                {slotOptions}
+              </select>
+              <input
+                aria-label={t("Import file path")}
+                value={importPath}
+                spellCheck={false}
+                onChange={(event) => setImportPath(event.target.value)}
+                placeholder="lxhub-profile.json"
+                className="mt-2 w-full rounded-xl border border-line bg-panel/70 px-3 py-2 font-mono text-xs text-ink outline-none transition-colors focus:border-accent/60"
+              />
+              {confirmImport ? (
+                <div className="mt-2 rounded-xl border border-danger/40 bg-danger/5 p-3">
+                  <p className="text-xs text-inkMuted">
+                    {t("Overwrite slot {target} with the imported profile?", {
+                      target: resolvedImportSlot + 1,
+                    })}
+                  </p>
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    <Button variant="subtle" onClick={() => setConfirmImport(false)}>
+                      {t("Cancel")}
+                    </Button>
+                    <Button
+                      variant="danger"
+                      onClick={() => {
+                        setConfirmImport(false);
+                        void call(
+                          api.importProfile(resolvedImportSlot, importPath.trim()),
+                        );
+                      }}
+                    >
+                      {t("Import profile")}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <Button
+                  variant="ghost"
+                  className="mt-2 w-full"
+                  icon={<Upload size={15} />}
+                  disabled={profiles.length === 0 || importPath.trim().length === 0}
+                  onClick={() => setConfirmImport(true)}
+                >
+                  {t("Import profile")}
+                </Button>
+              )}
+            </div>
+          </div>
+        </Card>
+
+        {device.supportsProfileAutoInit && profiles.length > 0 ? (
+          <Card>
+            <SectionTitle
+              icon={<Wrench size={16} />}
+              title={t("Empty slots")}
+              subtitle={t("Initialize missing or uninitialized slots from factory defaults.")}
+            />
+            {emptySlots.length === 0 ? (
+              <p className="text-[11px] text-inkFaint">
+                {t("Every onboard slot contains a readable profile.")}
+              </p>
+            ) : (
+              <div className="flex flex-col gap-2">
+                {emptySlots.map((slot) => (
+                  <div key={slot} className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-inkMuted">
+                      {t("Slot {number}", { number: slot + 1 })}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      className="px-2.5 py-1 text-xs"
+                      onClick={() => void call(api.initProfile(slot))}
+                    >
+                      {t("Initialize from defaults")}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        ) : null}
 
         <Card>
           <SectionTitle

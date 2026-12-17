@@ -30,15 +30,37 @@ pub fn default_levels(range: DpiRange) -> Vec<DpiLevel> {
     levels
 }
 
-/// Keeps `active_dpi` pointing at a valid stage and guarantees at least one.
+/// Resolves the persisted default stage index, falling back to `active_dpi`.
+pub fn default_index(profile: &Profile) -> usize {
+    let last = profile.dpi_levels.len().saturating_sub(1);
+    profile
+        .dpi_levels
+        .iter()
+        .position(|level| level.is_default)
+        .unwrap_or_else(|| usize::from(profile.active_dpi).min(last))
+}
+
+/// Keeps `active_dpi` and markers pointing at valid stages and guarantees at least one.
 fn clamp_active(profile: &mut Profile) {
     if profile.dpi_levels.is_empty() {
         profile.dpi_levels.push(DpiLevel::default());
     }
-    let last = profile.dpi_levels.len() - 1;
-    if usize::from(profile.active_dpi) > last {
-        profile.active_dpi = last as u8;
+    let default = default_index(profile).min(profile.dpi_levels.len() - 1);
+    let sniper = profile
+        .dpi_levels
+        .iter()
+        .position(|level| level.is_sniper)
+        .map(|index| index.min(profile.dpi_levels.len() - 1));
+    for (index, level) in profile.dpi_levels.iter_mut().enumerate() {
+        level.is_default = index == default;
+        level.is_sniper = Some(index) == sniper;
     }
+    profile.active_dpi = default as u8;
+}
+
+/// Canonicalizes default/sniper markers and `active_dpi` before encoding.
+pub fn normalize_markers(profile: &mut Profile) {
+    clamp_active(profile);
 }
 
 /// Appends one DPI stage, refusing to exceed the onboard format limit.
@@ -48,14 +70,29 @@ pub fn add_level(profile: &mut Profile, level: DpiLevel) -> Result<(), HidppErro
             "profile already has the maximum of {MAX_DPI_LEVELS} DPI levels"
         )));
     }
-    profile.dpi_levels.push(level);
+    clamp_active(profile);
+    let added = profile.dpi_levels.len();
+    let mark_default = level.is_default;
+    let mark_sniper = level.is_sniper;
+    profile.dpi_levels.push(DpiLevel { is_default: false, is_sniper: false, ..level });
+    if mark_default {
+        for (index, existing) in profile.dpi_levels.iter_mut().enumerate() {
+            existing.is_default = index == added;
+        }
+        profile.active_dpi = added as u8;
+    }
+    if mark_sniper {
+        for (index, existing) in profile.dpi_levels.iter_mut().enumerate() {
+            existing.is_sniper = index == added;
+        }
+    }
     Ok(())
 }
 
-/// Removes the stage at `index`, shifting the active index when needed.
+/// Removes the stage at `index`, shifting the active/default/sniper markers safely.
 ///
-/// Refuses to remove the last remaining stage; when the removed stage was the
-/// active one the index is clamped to the last remaining stage.
+/// Refuses to remove the last remaining stage; when a marked stage is removed
+/// its marker clamps to the last remaining stage.
 pub fn remove_level(profile: &mut Profile, index: usize) -> Result<(), HidppError> {
     if profile.dpi_levels.len() <= 1 {
         return Err(HidppError::InvalidData(
@@ -67,17 +104,41 @@ pub fn remove_level(profile: &mut Profile, index: usize) -> Result<(), HidppErro
             "invalid DPI level index {index}"
         )));
     }
+    let default = default_index(profile);
+    let sniper = profile.dpi_levels.iter().position(|level| level.is_sniper);
     profile.dpi_levels.remove(index);
-    if usize::from(profile.active_dpi) > index {
-        profile.active_dpi -= 1;
+    let last = profile.dpi_levels.len() - 1;
+    let next_default = if default > index {
+        default - 1
+    } else if default == index {
+        index.min(last)
+    } else {
+        default
     }
-    clamp_active(profile);
+    .min(last);
+    let next_sniper = sniper.map(|position| {
+        if position > index {
+            position - 1
+        } else if position == index {
+            index.min(last)
+        } else {
+            position
+        }
+    });
+    profile.active_dpi = next_default as u8;
+    for (position, level) in profile.dpi_levels.iter_mut().enumerate() {
+        level.is_default = position == next_default;
+        level.is_sniper = Some(position) == next_sniper;
+    }
     Ok(())
 }
 
 /// Replaces the ladder with the factory-style defaults for `range`.
 pub fn reset_levels(profile: &mut Profile, range: DpiRange) -> Result<(), HidppError> {
     profile.dpi_levels = default_levels(range);
+    for level in &mut profile.dpi_levels {
+        level.is_sniper = false;
+    }
     clamp_active(profile);
     Ok(())
 }

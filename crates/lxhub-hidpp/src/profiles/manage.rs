@@ -188,6 +188,96 @@ pub fn create_profile<T: Transport>(
     Ok((next, slot as u8))
 }
 
+/// Copies the enabled profile at `source` into another enabled slot.
+///
+/// Both directory entries must already exist and be enabled; the target's
+/// sector ID is preserved and its payload is replaced with the source profile
+/// re-indexed for the target slot.
+pub fn copy_profile<T: Transport>(
+    client: &mut HidppClient<T>,
+    format: u8,
+    sector_size: u16,
+    entries: &[ProfileDirectoryEntry],
+    source: usize,
+    target: usize,
+) -> Result<Profile, HidppError> {
+    if source == target {
+        return Err(HidppError::InvalidData(
+            "source and target profile slots must be different".into(),
+        ));
+    }
+    let source_entry = entries
+        .get(source)
+        .ok_or_else(|| HidppError::InvalidData(format!("profile slot {source} does not exist")))?;
+    if !source_entry.enabled {
+        return Err(HidppError::InvalidData(format!(
+            "profile slot {source} is disabled"
+        )));
+    }
+    let target_entry = entries
+        .get(target)
+        .ok_or_else(|| HidppError::InvalidData(format!("profile slot {target} does not exist")))?;
+    if !target_entry.enabled {
+        return Err(HidppError::InvalidData(format!(
+            "profile slot {target} is disabled"
+        )));
+    }
+    let raw = OnboardProfiles::read_sector(client, source_entry.sector_id, sector_size)?;
+    let mut profile = crate::profiles::decode_profile(format, &raw)?;
+    profile.index = target as u8;
+    let payload = encode_profile(format, &profile, sector_size)?;
+    OnboardProfiles::write_sector(client, target_entry.sector_id, &payload)?;
+    Ok(profile)
+}
+
+/// Writes a clean factory-style profile into an empty, disabled, or
+/// uninitialized slot and enables its directory entry.
+///
+/// `slot` must be an existing directory entry or the next appendable entry.
+/// Callers are responsible for refusing to overwrite a readable profile.
+pub fn initialize_slot<T: Transport>(
+    client: &mut HidppClient<T>,
+    format: u8,
+    sector_size: u16,
+    profile_count: u8,
+    entries: &[ProfileDirectoryEntry],
+    range: DpiRange,
+    slot: usize,
+) -> Result<(Vec<ProfileDirectoryEntry>, Profile), HidppError> {
+    if !matches!(format, 2..=4) {
+        return Err(HidppError::InvalidData(format!(
+            "automatic profile initialization is not supported for profile format {format}"
+        )));
+    }
+    if slot > entries.len() {
+        return Err(HidppError::InvalidData(format!(
+            "profile slot {slot} cannot be initialized without earlier slots"
+        )));
+    }
+    let mut next = entries.to_vec();
+    if slot == next.len() {
+        let capacity = usize::from(profile_count.max(1));
+        if next.len() >= capacity {
+            return Err(HidppError::InvalidData(format!(
+                "all {capacity} onboard profile slots are already in use"
+            )));
+        }
+        let sector = next_free_sector(&next, profile_count)
+            .ok_or_else(|| HidppError::InvalidData("no free onboard sector for a new profile".into()))?;
+        next.push(ProfileDirectoryEntry {
+            sector_id: sector,
+            enabled: true,
+        });
+    } else {
+        next[slot].enabled = true;
+    }
+    let profile = default_profile(slot as u8, range);
+    let payload = encode_profile(format, &profile, sector_size)?;
+    OnboardProfiles::write_sector(client, next[slot].sector_id, &payload)?;
+    write_directory(client, &next, sector_size)?;
+    Ok((next, profile))
+}
+
 /// Enables every entry and appends missing slots up to `profile_count`.
 pub fn restored_directory(
     entries: &[ProfileDirectoryEntry],

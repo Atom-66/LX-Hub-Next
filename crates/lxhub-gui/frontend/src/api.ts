@@ -9,6 +9,7 @@ import type {
   MacroDraft,
   RuleDraft,
   UiEvent,
+  UpdateCheckView,
 } from "./types";
 
 /**
@@ -19,6 +20,9 @@ import type {
  */
 export const api = {
   bootstrap: () => invoke<BootstrapView>("get_bootstrap"),
+  checkForUpdates: () => invoke<UpdateCheckView>("check_for_updates"),
+  notifyDesktop: (summary: string, body: string) =>
+    invoke<void>("notify_desktop", { summary, body }),
 
   refreshDevices: () => invoke<void>("refresh_devices"),
   selectDevice: (path: string) => invoke<void>("select_device", { path }),
@@ -46,6 +50,13 @@ export const api = {
   activateProfile: (slot: number) => invoke<void>("activate_profile", { slot }),
   createProfile: (name: string) => invoke<void>("create_profile", { name }),
   deleteProfile: (slot: number) => invoke<void>("delete_profile", { slot }),
+  copyProfile: (source: number, target: number) =>
+    invoke<void>("copy_profile", { source, target }),
+  exportProfile: (slot: number, path: string) =>
+    invoke<void>("export_profile", { slot, path }),
+  importProfile: (slot: number, path: string) =>
+    invoke<void>("import_profile", { slot, path }),
+  initProfile: (slot: number) => invoke<void>("init_profile", { slot }),
   restoreDefaultProfiles: () => invoke<void>("restore_default_profiles"),
   refreshProfiles: () => invoke<void>("refresh_profiles"),
   backupProfiles: (path: string) => invoke<void>("backup_profiles", { path }),

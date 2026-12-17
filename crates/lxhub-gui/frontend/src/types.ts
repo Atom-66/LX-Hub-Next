@@ -12,6 +12,15 @@ export interface DpiStageView {
   index: number;
   dpi: number;
   active: boolean;
+  isDefault: boolean;
+  isSniper: boolean;
+}
+
+export interface UpdateCheckView {
+  status: "available" | "up_to_date" | "failed" | string;
+  currentVersion: string;
+  latestVersion: string | null;
+  releaseUrl: string | null;
 }
 
 export interface RateView {
@@ -131,6 +140,8 @@ export interface SnapshotView {
   hasHiResWheel: boolean;
   /** True when the device exposes OnboardProfiles (0x8100). */
   hasOnboardProfiles: boolean;
+  /** True when empty slots can be initialized from factory defaults. */
+  supportsProfileAutoInit: boolean;
   /** True when the device exposes AdjustableDpi (0x2201). */
   hasDpi: boolean;
   /** True when the device exposes Adjustable Report Rate (0x8060). */
