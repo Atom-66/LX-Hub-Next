@@ -135,6 +135,7 @@ pub(crate) fn open_keyboard(
         sector_size: 0,
         profile_count: 0,
         sectors: Vec::new(),
+        directory: Vec::new(),
         active_sector: None,
         active_profile: None,
         profiles: Vec::new(),

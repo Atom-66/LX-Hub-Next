@@ -1,0 +1,312 @@
+//! Dynamic DPI levels and onboard profile management on a live [`Session`].
+//!
+//! All methods block and run on the worker thread only. Pure validation happens
+//! before any HID++ I/O so invariants (at least one DPI level, at least one
+//! active profile) hold even when the device is unreachable.
+
+use lxhub_core::Profile;
+use lxhub_hidpp::features::onboard::{OnboardProfiles, ProfileDirectoryEntry};
+use lxhub_hidpp::profiles::levels;
+use lxhub_hidpp::profiles::manage;
+
+use crate::session::Session;
+
+/// Picks the slot to activate after `removed` was disabled.
+///
+/// When the active slot was removed, prefer the next enabled slot after it and
+/// fall back to the closest enabled slot below; `removed` is ignored even if
+/// the directory snapshot still shows it enabled.
+pub(crate) fn next_active_slot(
+    directory: &[ProfileDirectoryEntry],
+    removed: usize,
+    current: u8,
+) -> Option<u8> {
+    if usize::from(current) != removed {
+        return directory
+            .get(usize::from(current))
+            .filter(|entry| entry.enabled)
+            .map(|_| current);
+    }
+    directory
+        .iter()
+        .enumerate()
+        .skip(removed + 1)
+        .find(|(slot, entry)| *slot != removed && entry.enabled)
+        .or_else(|| {
+            directory
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(slot, entry)| *slot != removed && entry.enabled)
+        })
+        .map(|(slot, _)| slot as u8)
+}
+
+impl Session {
+    /// Replaces the cached directory and its sector-ID view together.
+    fn apply_directory(&mut self, directory: Vec<ProfileDirectoryEntry>) {
+        self.sectors = directory.iter().map(|entry| entry.sector_id).collect();
+        self.directory = directory;
+    }
+
+    /// Persists `profile` to the active onboard sector and keeps the hardware
+    /// DPI stage index and live sensor in sync with its (possibly shifted)
+    /// active stage.
+    fn commit_active_profile(&mut self, profile: &Profile) -> Result<(), String> {
+        let sector = self
+            .active_sector
+            .ok_or("active profile has no onboard sector")?;
+        let format = self.profile_format;
+        let size = self.sector_size;
+        self.hidpp()?
+            .write_profile(format, sector, size, profile)
+            .map_err(|err| err.to_string())?;
+        let active = profile.active_dpi;
+        OnboardProfiles::set_current_dpi_index(self.hidpp()?.client_mut(), active)
+            .map_err(|err| err.to_string())?;
+        if let Some(level) = profile.dpi_levels.get(usize::from(active)).copied() {
+            if self.snapshot.has_dpi {
+                self.hidpp()?
+                    .set_dpi(0, level.x)
+                    .map_err(|err| err.to_string())?;
+            }
+            self.snapshot.current_dpi = level.x;
+        }
+        self.active_profile = Some(profile.clone());
+        self.snapshot.active_stage = active;
+        self.snapshot.dpi_stages = profile.dpi_levels.clone();
+        Ok(())
+    }
+
+    /// Appends one DPI level based on the current ladder.
+    pub fn add_dpi_level(&mut self) -> Result<(), String> {
+        let range = self.snapshot.capabilities.dpi;
+        let updated = {
+            let profile = self
+                .active_profile
+                .as_ref()
+                .ok_or("no active profile is loaded")?;
+            let mut next = profile.clone();
+            let level = levels::next_level(range, &profile.dpi_levels);
+            levels::add_level(&mut next, level).map_err(|err| err.to_string())?;
+            next
+        };
+        self.commit_active_profile(&updated)
+    }
+
+    /// Removes the DPI level at `index`, shifting the active stage safely.
+    pub fn remove_dpi_level(&mut self, index: u8) -> Result<(), String> {
+        let updated = {
+            let profile = self
+                .active_profile
+                .as_ref()
+                .ok_or("no active profile is loaded")?;
+            let mut next = profile.clone();
+            levels::remove_level(&mut next, usize::from(index)).map_err(|err| err.to_string())?;
+            next
+        };
+        self.commit_active_profile(&updated)
+    }
+
+    /// Restores the factory-style DPI ladder for the active profile.
+    pub fn reset_dpi_levels(&mut self) -> Result<(), String> {
+        let range = self.snapshot.capabilities.dpi;
+        let updated = {
+            let profile = self
+                .active_profile
+                .as_ref()
+                .ok_or("no active profile is loaded")?;
+            let mut next = profile.clone();
+            levels::reset_levels(&mut next, range).map_err(|err| err.to_string())?;
+            next
+        };
+        self.commit_active_profile(&updated)
+    }
+
+    /// Writes a newly created profile into the first free slot and activates it.
+    pub fn create_profile(&mut self, name: &str) -> Result<(), String> {
+        if !self.snapshot.has_onboard_profiles {
+            return Err("this device exposes no onboard profile memory".into());
+        }
+        let format = self.profile_format;
+        let size = self.sector_size;
+        let count = self.profile_count;
+        let range = self.snapshot.capabilities.dpi;
+        let directory = self.directory.clone();
+        let (next, slot) = {
+            let device = self.hidpp()?;
+            manage::create_profile(
+                device.client_mut(),
+                format,
+                size,
+                count,
+                &directory,
+                range,
+                name,
+            )
+            .map_err(|err| err.to_string())?
+        };
+        self.apply_directory(next);
+        self.activate_profile(slot)
+    }
+
+    /// Disables the profile in `slot`, switching to a remaining slot if it was active.
+    pub fn delete_profile(&mut self, slot: u8) -> Result<(), String> {
+        if !self.snapshot.has_onboard_profiles {
+            return Err("this device exposes no onboard profile memory".into());
+        }
+        let index = usize::from(slot);
+        let size = self.sector_size;
+        let directory = self.directory.clone();
+        let next = manage::disabled_directory(&directory, index).map_err(|err| err.to_string())?;
+        {
+            let device = self.hidpp()?;
+            manage::write_directory(device.client_mut(), &next, size)
+                .map_err(|err| err.to_string())?;
+        }
+        self.apply_directory(next);
+        if usize::from(self.snapshot.active_profile_slot) == index {
+            let current = self.snapshot.active_profile_slot;
+            let target = next_active_slot(&self.directory, index, current)
+                .ok_or("no active profile remains")?;
+            self.activate_profile(target)?;
+        }
+        Ok(())
+    }
+
+    /// Writes clean factory defaults back to every onboard slot.
+    pub fn restore_default_profiles(&mut self) -> Result<(), String> {
+        if !self.snapshot.has_onboard_profiles {
+            return Err("this device exposes no onboard profile memory".into());
+        }
+        let format = self.profile_format;
+        let size = self.sector_size;
+        let count = self.profile_count;
+        let range = self.snapshot.capabilities.dpi;
+        let directory = self.directory.clone();
+        let next = {
+            let device = self.hidpp()?;
+            manage::restore_defaults(device.client_mut(), format, size, count, &directory, range)
+                .map_err(|err| err.to_string())?
+        };
+        self.apply_directory(next);
+        self.profiles.clear();
+        self.activate_profile(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lxhub_core::{DpiLevel, DpiRange};
+    use lxhub_hidpp::profiles::levels;
+
+    use crate::messages::DeviceSnapshot;
+
+    fn directory(states: &[bool]) -> Vec<ProfileDirectoryEntry> {
+        states
+            .iter()
+            .enumerate()
+            .map(|(slot, enabled)| ProfileDirectoryEntry {
+                sector_id: slot as u16 + 1,
+                enabled: *enabled,
+            })
+            .collect()
+    }
+
+    fn test_session() -> Session {
+        let mut snapshot = DeviceSnapshot::default();
+        snapshot.has_onboard_profiles = true;
+        Session {
+            device: None,
+            battery_caps: None,
+            snapshot,
+            profile_format: 4,
+            sector_size: 255,
+            profile_count: 5,
+            sectors: vec![1, 2, 3, 4, 5],
+            directory: directory(&[true, true, true, true, true]),
+            active_sector: Some(1),
+            active_profile: None,
+            profiles: Vec::new(),
+            audio: None,
+        }
+    }
+
+    fn profile_with(stages: &[u16], active: u8) -> Profile {
+        Profile {
+            dpi_levels: stages
+                .iter()
+                .map(|value| DpiLevel::uniform(*value))
+                .collect(),
+            active_dpi: active,
+            ..Profile::default()
+        }
+    }
+
+    #[test]
+    fn cannot_remove_the_last_remaining_dpi_level() {
+        let mut session = test_session();
+        session.active_profile = Some(profile_with(&[800], 0));
+        let err = session.remove_dpi_level(0).unwrap_err();
+        assert!(err.contains("last remaining DPI level"), "{err}");
+        assert_eq!(
+            session.active_profile.as_ref().unwrap().dpi_levels.len(),
+            1
+        );
+    }
+
+    #[test]
+    fn removing_a_dpi_level_shifts_the_active_stage_safely() {
+        let mut profile = profile_with(&[400, 800, 1600], 2);
+        levels::remove_level(&mut profile, 2).unwrap();
+        assert_eq!(profile.dpi_levels.len(), 2);
+        assert_eq!(profile.active_dpi, 1);
+        assert_eq!(profile.active_dpi_level(), Some(&DpiLevel::uniform(800)));
+
+        let mut profile = profile_with(&[400, 800, 1600], 2);
+        levels::remove_level(&mut profile, 0).unwrap();
+        assert_eq!(profile.active_dpi, 1);
+        assert_eq!(profile.active_dpi_level(), Some(&DpiLevel::uniform(1600)));
+    }
+
+    #[test]
+    fn cannot_delete_the_last_active_profile() {
+        let mut session = test_session();
+        session.directory = directory(&[true, false, false, false, false]);
+        session.sectors = session.directory.iter().map(|entry| entry.sector_id).collect();
+        let err = session.delete_profile(0).unwrap_err();
+        assert!(err.contains("last active profile"), "{err}");
+        assert!(session.directory[0].enabled);
+    }
+
+    #[test]
+    fn deleting_the_active_profile_switches_to_a_remaining_slot() {
+        let entries = directory(&[true, false, false, false, false]);
+        // Active slot 2 removed: falls back to the closest enabled slot below.
+        assert_eq!(next_active_slot(&entries, 2, 2), Some(0));
+        let entries = directory(&[false, false, true, false, true]);
+        // Active slot 1 removed: prefers the next enabled slot above it.
+        assert_eq!(next_active_slot(&entries, 1, 1), Some(2));
+        // Removing a non-active slot keeps the current slot when it is enabled.
+        assert_eq!(next_active_slot(&entries, 3, 2), Some(2));
+        assert_eq!(next_active_slot(&directory(&[true, false, true, false, false]), 1, 0), Some(0));
+        assert_eq!(next_active_slot(&directory(&[false]), 0, 0), None);
+    }
+
+    #[test]
+    fn restoring_defaults_repopulates_levels_and_profiles() {
+        let range = DpiRange::default();
+        assert_eq!(
+            levels::default_levels(range)
+                .iter()
+                .map(|level| level.x)
+                .collect::<Vec<_>>(),
+            vec![400, 800, 1600, 3200, 6400]
+        );
+        let disabled = directory(&[true, false, true, false, false]);
+        let restored = manage::restored_directory(&disabled, 5).unwrap();
+        assert_eq!(restored, directory(&[true, true, true, true, true]));
+        assert_eq!(manage::enabled_count(&restored), 5);
+    }
+}

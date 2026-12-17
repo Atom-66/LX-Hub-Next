@@ -8,7 +8,7 @@
 use lxhub_core::{DeviceCapabilities, DpiRange, PollingRate, Profile};
 use lxhub_devices::{DeviceRegistry, MouseDescriptor};
 use lxhub_hidpp::features::dpi::AdjustableDpi;
-use lxhub_hidpp::features::onboard::OnboardProfiles;
+use lxhub_hidpp::features::onboard::{OnboardProfiles, ProfileDirectoryEntry};
 use lxhub_hidpp::features::report_rate::ReportRate;
 use lxhub_hidpp::features::rgb_effects::RgbEffects;
 use lxhub_hidpp::{HidppDevice, HidrawTransport, discover_devices};
@@ -18,7 +18,7 @@ use crate::messages::DeviceSnapshot;
 use crate::session_keyboard::{open_keyboard, probe_keyboard_capabilities};
 use crate::session_open::{open_audio, open_hidpp};
 use crate::session_probe::{
-    hires_wheel_supported, pick_sector, profile_name, profile_params, profile_sectors,
+    hires_wheel_supported, pick_sector, profile_directory, profile_name, profile_params,
     read_firmware, read_smartshift, read_wheel_mode, smartshift_supported,
 };
 
@@ -31,7 +31,10 @@ pub struct Session {
     pub profile_format: u8,
     pub sector_size: u16,
     pub profile_count: u8,
+    /// Sector IDs of every profile directory entry (kept in place, even disabled).
     pub sectors: Vec<u16>,
+    /// Profile directory entries; disabled entries mark deleted profile slots.
+    pub directory: Vec<ProfileDirectoryEntry>,
     pub active_sector: Option<u16>,
     pub active_profile: Option<Profile>,
     pub profiles: Vec<Profile>,
@@ -159,7 +162,8 @@ impl Session {
         let current_rate = dev.report_rate().unwrap_or(PollingRate::Hz1000);
 
         let (profile_format, sector_size, profile_count) = profile_params(dev, descriptor.as_ref());
-        let sectors = profile_sectors(dev, sector_size, profile_count);
+        let directory = profile_directory(dev, sector_size, profile_count);
+        let sectors: Vec<u16> = directory.iter().map(|entry| entry.sector_id).collect();
         let active_slot = OnboardProfiles::get_current_profile(dev.client_mut())
             .ok()
             .map(|current| current.number.saturating_sub(1))
@@ -228,6 +232,7 @@ impl Session {
             sector_size,
             profile_count,
             sectors,
+            directory,
             active_sector,
             active_profile,
             profiles: Vec::new(),

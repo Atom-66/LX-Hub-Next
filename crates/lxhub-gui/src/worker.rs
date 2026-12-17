@@ -95,6 +95,17 @@ impl Worker {
                 .with_session(Some("DPI stage saved"), |session| {
                     session.edit_stage_dpi(stage, dpi)
                 }),
+            Command::AddDpiLevel => {
+                self.with_session(Some("DPI level added"), |session| session.add_dpi_level())
+            }
+            Command::RemoveDpiLevel { index } => {
+                self.with_session(Some("DPI level removed"), |session| {
+                    session.remove_dpi_level(index)
+                })
+            }
+            Command::ResetDpiLevels => self.with_session(Some("DPI levels restored"), |session| {
+                session.reset_dpi_levels()
+            }),
             Command::SetRate(rate) => self.with_session(None, |session| session.set_rate(rate)),
             Command::AssignAction {
                 button,
@@ -114,6 +125,14 @@ impl Worker {
                 .with_session(Some("Profile activated"), |session| {
                     session.activate_profile(slot)
                 }),
+            Command::CreateProfile(name) => self
+                .mutate_profiles("Profile created", |session| session.create_profile(&name)),
+            Command::DeleteProfile { slot } => self
+                .mutate_profiles("Profile deleted", |session| session.delete_profile(slot)),
+            Command::RestoreDefaultProfiles => self.mutate_profiles(
+                "Default profiles restored",
+                |session| session.restore_default_profiles(),
+            ),
             Command::ApplyLighting {
                 zone,
                 kind,
@@ -212,6 +231,38 @@ impl Worker {
             Ok((profiles, snapshot, active)) => {
                 self.emit(Event::Snapshot(snapshot));
                 self.emit(Event::Profiles { profiles, active });
+            }
+            Err(err) => self.toast(err, true),
+        }
+        self.emit(Event::Busy(false));
+    }
+
+    /// Runs a profile mutation, then pushes the refreshed snapshot and listing.
+    fn mutate_profiles<F>(&mut self, success: &str, operation: F)
+    where
+        F: FnOnce(&mut Session) -> Result<(), String>,
+    {
+        if self.session.is_none() {
+            self.toast("No device connected", true);
+            return;
+        }
+        self.emit(Event::Busy(true));
+        let result = {
+            let session = self.session.as_mut().expect("checked above");
+            operation(session).map(|()| {
+                let profiles = session.read_all_profiles().ok();
+                let snapshot = session.snapshot.clone();
+                let active = session.snapshot.active_profile_slot;
+                (profiles, snapshot, active)
+            })
+        };
+        match result {
+            Ok((profiles, snapshot, active)) => {
+                self.emit(Event::Snapshot(snapshot));
+                if let Some(profiles) = profiles {
+                    self.emit(Event::Profiles { profiles, active });
+                }
+                self.toast(success, false);
             }
             Err(err) => self.toast(err, true),
         }

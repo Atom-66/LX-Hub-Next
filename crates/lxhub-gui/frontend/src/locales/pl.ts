@@ -243,5 +243,21 @@ export const polish = {
   "Apply to zone {number}": "Zastosuj w strefie {number}",
   "Slot {number}": "Gniazdo {number}",
   "Error: {message}": "Błąd: {message}",
-  "Refresh audio": "Odśwież ustawienia dźwięku"
+  "Refresh audio": "Odśwież ustawienia dźwięku",
+  "Add DPI level": "Dodaj poziom DPI",
+  "Remove DPI level {number}": "Usuń poziom DPI {number}",
+  "Restore default levels": "Przywróć domyślne poziomy",
+  "Stages: {count} of {max}": "Poziomy: {count} z {max}",
+  "Profile management": "Zarządzanie profilami",
+  "Create a profile in a free slot or restore factory defaults.": "Utwórz profil w wolnym gnieździe lub przywróć ustawienia fabryczne.",
+  "Profile name": "Nazwa profilu",
+  "New profile": "Nowy profil",
+  "Slots in use: {count} of {max}": "Zajęte gniazda: {count} z {max}",
+  "All {max} onboard profile slots are already in use.": "Wszystkie gniazda profili ({max}) są już zajęte.",
+  "Restore default profiles? Every onboard profile is replaced.": "Przywrócić domyślne profile? Każdy profil w pamięci urządzenia zostanie zastąpiony.",
+  "Restore defaults": "Przywróć domyślne",
+  "Delete profile {number}": "Usuń profil {number}",
+  "Delete profile {number}? The device stops cycling through it.": "Usunąć profil {number}? Urządzenie przestanie go przełączać.",
+  "Delete": "Usuń",
+  "Cancel": "Anuluj"
 } satisfies Partial<Record<Message, string>>;

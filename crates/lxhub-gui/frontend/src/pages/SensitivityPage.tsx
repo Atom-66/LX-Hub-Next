@@ -1,6 +1,6 @@
 import { useLanguage } from "../i18n";
 import { useEffect, useState } from "react";
-import { Crosshair, Gauge, Minus, Plus, RotateCw, Timer } from "lucide-react";
+import { Crosshair, Gauge, Minus, Plus, RotateCcw, RotateCw, Timer, X } from "lucide-react";
 
 import { api } from "../api";
 import { DpiTrack } from "../components/DpiTrack";
@@ -221,22 +221,56 @@ export function SensitivityPage() {
             />
             <div className="flex flex-col gap-2">
               {device.dpiStages.map((stage) => (
-                <button
-                  key={stage.index}
-                  type="button"
-                  onClick={() => void call(api.setActiveStage(stage.index))}
-                  className={cn(
-                    "flex w-full items-center justify-between rounded-xl border px-3 py-2 text-sm transition-colors",
-                    stage.active
-                      ? "border-accent/60 bg-accent/10 text-accent"
-                      : "border-line bg-panel/50 text-inkMuted hover:border-lineStrong hover:text-ink",
-                  )}
-                >
-                  <span>{t("Stage {number}", { number: stage.index + 1 })}</span>
-                  <span className="font-mono text-xs">{stage.dpi} DPI</span>
-                </button>
+                <div key={stage.index} className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void call(api.setActiveStage(stage.index))}
+                    className={cn(
+                      "flex min-w-0 flex-1 items-center justify-between rounded-xl border px-3 py-2 text-sm transition-colors",
+                      stage.active
+                        ? "border-accent/60 bg-accent/10 text-accent"
+                        : "border-line bg-panel/50 text-inkMuted hover:border-lineStrong hover:text-ink",
+                    )}
+                  >
+                    <span>{t("Stage {number}", { number: stage.index + 1 })}</span>
+                    <span className="font-mono text-xs">{stage.dpi} DPI</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("Remove DPI level {number}", { number: stage.index + 1 })}
+                    title={t("Remove DPI level {number}", { number: stage.index + 1 })}
+                    disabled={device.dpiStages.length <= 1}
+                    onClick={() => void call(api.removeDpiLevel(stage.index))}
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-panel/50 text-inkMuted transition-colors hover:border-danger/50 hover:text-danger disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
               ))}
             </div>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <Button
+                variant="ghost"
+                icon={<Plus size={15} />}
+                disabled={device.dpiStages.length >= device.maxDpiStages}
+                onClick={() => void call(api.addDpiLevel())}
+              >
+                {t("Add DPI level")}
+              </Button>
+              <Button
+                variant="ghost"
+                icon={<RotateCcw size={15} />}
+                onClick={() => void call(api.resetDpiLevels())}
+              >
+                {t("Restore default levels")}
+              </Button>
+            </div>
+            <p className="mt-2 text-[11px] text-inkFaint">
+              {t("Stages: {count} of {max}", {
+                count: device.dpiStages.length,
+                max: device.maxDpiStages,
+              })}
+            </p>
           </Card>
         ) : null}
       </LeftPanel>

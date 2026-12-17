@@ -19,6 +19,9 @@ export const api = {
   setActiveStage: (index: number) => invoke<void>("set_active_stage", { index }),
   editStageDpi: (stage: number, dpi: number) =>
     invoke<void>("edit_stage_dpi", { stage, dpi }),
+  addDpiLevel: () => invoke<void>("add_dpi_level"),
+  removeDpiLevel: (index: number) => invoke<void>("remove_dpi_level", { index }),
+  resetDpiLevels: () => invoke<void>("reset_dpi_levels"),
   setRate: (hz: number) => invoke<void>("set_rate", { hz }),
 
   assignAction: (button: number, layer: number, token: string) =>
@@ -33,6 +36,9 @@ export const api = {
   ) => invoke<void>("assign_keybind", { button, layer, key, modifiers }),
 
   activateProfile: (slot: number) => invoke<void>("activate_profile", { slot }),
+  createProfile: (name: string) => invoke<void>("create_profile", { name }),
+  deleteProfile: (slot: number) => invoke<void>("delete_profile", { slot }),
+  restoreDefaultProfiles: () => invoke<void>("restore_default_profiles"),
   refreshProfiles: () => invoke<void>("refresh_profiles"),
   backupProfiles: (path: string) => invoke<void>("backup_profiles", { path }),
   restoreProfiles: (path: string) => invoke<void>("restore_profiles", { path }),

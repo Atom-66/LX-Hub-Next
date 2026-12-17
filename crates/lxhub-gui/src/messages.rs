@@ -21,6 +21,12 @@ pub enum Command {
     SetActiveStage(u8),
     /// Persist a new value for one onboard DPI stage.
     EditStageDpi { stage: u8, dpi: u16 },
+    /// Append one DPI level to the active profile (bounded by the onboard format).
+    AddDpiLevel,
+    /// Remove the DPI level at `index` from the active profile.
+    RemoveDpiLevel { index: u8 },
+    /// Restore the factory-style DPI ladder for the active profile.
+    ResetDpiLevels,
     /// Apply a live polling rate.
     SetRate(PollingRate),
     /// Rebind one physical button using an action token (layer 0 = primary, 1 = G-Shift).
@@ -37,6 +43,12 @@ pub enum Command {
     },
     /// Make an onboard profile slot active.
     ActivateProfile(u8),
+    /// Create a profile in the first free onboard slot and activate it.
+    CreateProfile(String),
+    /// Disable the profile in `slot` (at least one profile always stays active).
+    DeleteProfile { slot: u8 },
+    /// Restore factory-style defaults into every onboard profile slot.
+    RestoreDefaultProfiles,
     /// Read every onboard profile from the device.
     RefreshProfiles,
     /// Write a JSON backup of every onboard profile to the given path.

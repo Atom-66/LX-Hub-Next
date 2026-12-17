@@ -164,10 +164,15 @@ impl Session {
 
     pub fn read_all_profiles(&mut self) -> Result<Vec<Profile>, String> {
         let sector_ids = self.sectors.clone();
+        let directory = self.directory.clone();
         let format = self.profile_format;
         let size = self.sector_size;
         let mut profiles = Vec::with_capacity(sector_ids.len());
         for (slot, sector) in sector_ids.into_iter().enumerate() {
+            // Disabled directory entries are deleted profiles and never listed.
+            if directory.get(slot).is_some_and(|entry| !entry.enabled) {
+                continue;
+            }
             let profile = self.hidpp().and_then(|dev| {
                 dev.read_profile(format, sector, size)
                     .map_err(|err| err.to_string())
@@ -185,6 +190,13 @@ impl Session {
     }
 
     pub fn activate_profile(&mut self, slot: u8) -> Result<(), String> {
+        if self
+            .directory
+            .get(usize::from(slot))
+            .is_some_and(|entry| !entry.enabled)
+        {
+            return Err("this profile slot is disabled".into());
+        }
         let sector = self
             .sectors
             .get(usize::from(slot))
@@ -358,6 +370,7 @@ mod tests {
             sector_size: 0,
             profile_count: 0,
             sectors: Vec::new(),
+            directory: Vec::new(),
             active_sector: None,
             active_profile: None,
             profiles: Vec::new(),

@@ -164,6 +164,10 @@ pub struct SnapshotView {
     pub has_onboard_profiles: bool,
     pub has_dpi: bool,
     pub has_report_rate: bool,
+    /// Maximum DPI stages the onboard profile format can store.
+    pub max_dpi_stages: u8,
+    /// Maximum number of onboard profiles the device advertises.
+    pub max_profiles: u8,
     pub smartshift_mode: u8,
     pub smartshift_threshold: u8,
     pub wheel_hi_res: bool,
@@ -398,6 +402,8 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
         has_onboard_profiles: snapshot.has_onboard_profiles,
         has_dpi: snapshot.has_dpi,
         has_report_rate: snapshot.has_report_rate,
+        max_dpi_stages: lxhub_hidpp::profiles::levels::MAX_DPI_LEVELS as u8,
+        max_profiles: caps.onboard_profiles,
         smartshift_mode: snapshot.smartshift_mode,
         smartshift_threshold: snapshot.smartshift_threshold,
         wheel_hi_res: snapshot.wheel_hi_res,
@@ -625,6 +631,19 @@ mod tests {
                 .iter()
                 .all(|option| !option.category.is_empty())
         );
+    }
+
+    #[test]
+    fn snapshot_view_exposes_dpi_and_profile_limits() {
+        let mut snapshot = test_snapshot();
+        snapshot.capabilities.onboard_profiles = 5;
+        let view = snapshot_view(&snapshot);
+        assert_eq!(view.max_dpi_stages, 5);
+        assert_eq!(view.max_profiles, 5);
+
+        let json = serde_json::to_value(from_event(Event::Snapshot(snapshot))).unwrap();
+        assert_eq!(json["maxDpiStages"], 5);
+        assert_eq!(json["maxProfiles"], 5);
     }
 
     #[test]

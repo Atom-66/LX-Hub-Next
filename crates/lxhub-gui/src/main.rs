@@ -24,6 +24,7 @@ mod session_keyboard;
 mod session_open;
 mod session_ops;
 mod session_probe;
+mod session_profiles;
 mod tray;
 mod view;
 mod worker;
@@ -62,10 +63,16 @@ fn main() {
             ipc::set_dpi,
             ipc::set_active_stage,
             ipc::edit_stage_dpi,
+            ipc::add_dpi_level,
+            ipc::remove_dpi_level,
+            ipc::reset_dpi_levels,
             ipc::set_rate,
             ipc::assign_action,
             ipc::assign_keybind,
             ipc::activate_profile,
+            ipc::create_profile,
+            ipc::delete_profile,
+            ipc::restore_default_profiles,
             ipc::refresh_profiles,
             ipc::backup_profiles,
             ipc::restore_profiles,

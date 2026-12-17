@@ -125,6 +125,24 @@ pub async fn edit_stage_dpi(
     state.send(Command::EditStageDpi { stage, dpi })
 }
 
+/// Append one DPI level to the active profile.
+#[tauri::command]
+pub async fn add_dpi_level(state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::AddDpiLevel)
+}
+
+/// Remove the DPI level at `index` from the active profile.
+#[tauri::command]
+pub async fn remove_dpi_level(index: u8, state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::RemoveDpiLevel { index })
+}
+
+/// Restore the factory-style DPI ladder for the active profile.
+#[tauri::command]
+pub async fn reset_dpi_levels(state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::ResetDpiLevels)
+}
+
 /// Apply a live polling rate, rejecting unsupported hertz values.
 #[tauri::command]
 pub async fn set_rate(hz: u16, state: State<'_, WorkerChannel>) -> Result<(), String> {
@@ -175,6 +193,24 @@ pub async fn activate_profile(slot: u8, state: State<'_, WorkerChannel>) -> Resu
 #[tauri::command]
 pub async fn refresh_profiles(state: State<'_, WorkerChannel>) -> Result<(), String> {
     state.send(Command::RefreshProfiles)
+}
+
+/// Create a profile in the first free onboard slot.
+#[tauri::command]
+pub async fn create_profile(name: String, state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::CreateProfile(name))
+}
+
+/// Disable the profile in `slot` (at least one profile always stays active).
+#[tauri::command]
+pub async fn delete_profile(slot: u8, state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::DeleteProfile { slot })
+}
+
+/// Restore factory-style defaults into every onboard profile slot.
+#[tauri::command]
+pub async fn restore_default_profiles(state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::RestoreDefaultProfiles)
 }
 
 /// Write a JSON backup of every onboard profile to the given path.

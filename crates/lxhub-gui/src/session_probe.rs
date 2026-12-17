@@ -4,8 +4,9 @@
 use lxhub_core::{DeviceCapabilities, Profile};
 use lxhub_devices::MouseDescriptor;
 use lxhub_hidpp::features::hi_res_wheel::{HiResWheel, HiResWheelMode};
-use lxhub_hidpp::features::onboard::OnboardProfiles;
+use lxhub_hidpp::features::onboard::ProfileDirectoryEntry;
 use lxhub_hidpp::features::smart_shift::{SmartShift, SmartShiftEnhanced, SmartShiftState};
+use lxhub_hidpp::profiles::manage::{fallback_directory, read_directory};
 use lxhub_hidpp::{HidppDevice, HidrawTransport};
 
 /// Whether the device advertises SmartShift (0x2110) or SmartShiftEnhanced
@@ -74,14 +75,14 @@ pub(crate) fn profile_params(
     }
 }
 
-pub(crate) fn profile_sectors(
+pub(crate) fn profile_directory(
     device: &mut HidppDevice<HidrawTransport>,
     sector_size: u16,
     profile_count: u8,
-) -> Vec<u16> {
-    match OnboardProfiles::profile_sectors(device.client_mut(), sector_size) {
-        Ok(sectors) if !sectors.is_empty() => sectors,
-        _ => (1..=profile_count).map(u16::from).collect(),
+) -> Vec<ProfileDirectoryEntry> {
+    match read_directory(device.client_mut(), sector_size, profile_count) {
+        Ok(entries) if !entries.is_empty() => entries,
+        _ => fallback_directory(profile_count),
     }
 }
 

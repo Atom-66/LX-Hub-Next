@@ -122,6 +122,10 @@ export interface SnapshotView {
   hasDpi: boolean;
   /** True when the device exposes Adjustable Report Rate (0x8060). */
   hasReportRate: boolean;
+  /** Maximum DPI stages the onboard profile format can store. */
+  maxDpiStages: number;
+  /** Maximum number of onboard profiles the device advertises. */
+  maxProfiles: number;
   /** SmartShift mode: 0 adaptive, 1 free-spin, 2 ratchet. */
   smartshiftMode: number;
   /** SmartShift torque threshold (0..=50, higher = ratchet engages sooner). */

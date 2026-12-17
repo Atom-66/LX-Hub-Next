@@ -1,5 +1,6 @@
 import { useLanguage } from "../i18n";
-import { Download, Layers, RefreshCw, Upload } from "lucide-react";
+import { useState } from "react";
+import { Download, Layers, Plus, RefreshCw, RotateCcw, Trash2, Upload } from "lucide-react";
 
 import { api } from "../api";
 import {
@@ -15,10 +16,14 @@ import {
 } from "../components/ui";
 import { useApp } from "../store";
 
+type Confirmation = { kind: "delete"; slot: number } | { kind: "restore" };
+
 export function ProfilesPage() {
   const { profileName, deviceText, t } = useLanguage();
   const { state, dispatch, call } = useApp();
   const { device, profiles, activeProfile, backupPath } = state;
+  const [nameDraft, setNameDraft] = useState("");
+  const [confirm, setConfirm] = useState<Confirmation | null>(null);
 
   if (!device || !device.connected) {
     return (
@@ -37,6 +42,9 @@ export function ProfilesPage() {
   if (!device.hasOnboardProfiles) {
     return null;
   }
+
+  const canDelete = profiles.length > 1;
+  const canCreate = profiles.length < device.maxProfiles;
 
   return (
     <Page>
@@ -72,6 +80,73 @@ export function ProfilesPage() {
           >
             {t("Refresh profiles")}
           </Button>
+        </Card>
+
+        <Card>
+          <SectionTitle
+            icon={<Plus size={16} />}
+            title={t("Profile management")}
+            subtitle={t("Create a profile in a free slot or restore factory defaults.")}
+          />
+          <input
+            value={nameDraft}
+            spellCheck={false}
+            onChange={(event) => setNameDraft(event.target.value)}
+            placeholder={t("Profile name")}
+            aria-label={t("Profile name")}
+            className="w-full rounded-xl border border-line bg-panel/70 px-3 py-2 text-xs text-ink outline-none transition-colors focus:border-accent/60"
+          />
+          <Button
+            variant="ghost"
+            className="mt-3 w-full"
+            icon={<Plus size={15} />}
+            disabled={!canCreate}
+            onClick={() => {
+              void call(api.createProfile(nameDraft.trim())).then(() => setNameDraft(""));
+            }}
+          >
+            {t("New profile")}
+          </Button>
+          <p className="mt-2 text-[11px] text-inkFaint">
+            {canCreate
+              ? t("Slots in use: {count} of {max}", {
+                  count: profiles.length,
+                  max: device.maxProfiles,
+                })
+              : t("All {max} onboard profile slots are already in use.", {
+                  max: device.maxProfiles,
+                })}
+          </p>
+          {confirm?.kind === "restore" ? (
+            <div className="mt-3 rounded-xl border border-danger/40 bg-danger/5 p-3">
+              <p className="text-xs text-inkMuted">
+                {t("Restore default profiles? Every onboard profile is replaced.")}
+              </p>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <Button variant="subtle" onClick={() => setConfirm(null)}>
+                  {t("Cancel")}
+                </Button>
+                <Button
+                  variant="danger"
+                  onClick={() => {
+                    setConfirm(null);
+                    void call(api.restoreDefaultProfiles());
+                  }}
+                >
+                  {t("Restore")}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Button
+              variant="ghost"
+              className="mt-2 w-full"
+              icon={<RotateCcw size={15} />}
+              onClick={() => setConfirm({ kind: "restore" })}
+            >
+              {t("Restore defaults")}
+            </Button>
+          )}
         </Card>
 
         <Card>
@@ -166,18 +241,52 @@ export function ProfilesPage() {
                       </span>
                     ))}
                   </div>
-                  <div className="mt-4 flex items-center justify-between">
-                    <span className="font-mono text-[11px] text-inkFaint">
-                      {profile.rate}
-                    </span>
-                    <Button
-                      variant={profile.active ? "subtle" : "primary"}
-                      disabled={profile.active}
-                      onClick={() => void call(api.activateProfile(profile.index))}
-                    >
-                      {profile.active ? t("In use") : t("Activate")}
-                    </Button>
-                  </div>
+                  {confirm?.kind === "delete" && confirm.slot === profile.index ? (
+                    <div className="mt-4 rounded-xl border border-danger/40 bg-danger/5 p-3">
+                      <p className="text-xs text-inkMuted">
+                        {t("Delete profile {number}? The device stops cycling through it.", {
+                          number: profile.index + 1,
+                        })}
+                      </p>
+                      <div className="mt-2 grid grid-cols-2 gap-2">
+                        <Button variant="subtle" onClick={() => setConfirm(null)}>
+                          {t("Cancel")}
+                        </Button>
+                        <Button
+                          variant="danger"
+                          onClick={() => {
+                            setConfirm(null);
+                            void call(api.deleteProfile(profile.index));
+                          }}
+                        >
+                          {t("Delete")}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mt-4 flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] text-inkFaint">
+                        {profile.rate}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          variant="ghost"
+                          aria-label={t("Delete profile {number}", { number: profile.index + 1 })}
+                          title={t("Delete profile {number}", { number: profile.index + 1 })}
+                          disabled={!canDelete}
+                          icon={<Trash2 size={15} />}
+                          onClick={() => setConfirm({ kind: "delete", slot: profile.index })}
+                        />
+                        <Button
+                          variant={profile.active ? "subtle" : "primary"}
+                          disabled={profile.active}
+                          onClick={() => void call(api.activateProfile(profile.index))}
+                        >
+                          {profile.active ? t("In use") : t("Activate")}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

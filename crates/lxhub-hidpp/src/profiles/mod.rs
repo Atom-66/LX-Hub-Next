@@ -11,6 +11,8 @@ pub mod format3;
 pub mod format4;
 mod keys;
 pub mod layout;
+pub mod levels;
+pub mod manage;
 
 pub use layout::FormatSpec;
 
