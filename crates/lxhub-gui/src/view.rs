@@ -157,9 +157,13 @@ pub struct SnapshotView {
     pub battery: Option<BatteryView>,
     pub battery_text: String,
     pub has_rgb: bool,
+    pub rgb_zones: u8,
     pub has_gshift: bool,
     pub has_smartshift: bool,
     pub has_hi_res_wheel: bool,
+    pub has_onboard_profiles: bool,
+    pub has_dpi: bool,
+    pub has_report_rate: bool,
     pub smartshift_mode: u8,
     pub smartshift_threshold: u8,
     pub wheel_hi_res: bool,
@@ -387,9 +391,13 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
         }),
         battery_text: snapshot.battery_text.clone(),
         has_rgb: caps.supports_rgb(),
+        rgb_zones: caps.rgb_zones,
         has_gshift: caps.has_gshift,
         has_smartshift: caps.has_smartshift,
         has_hi_res_wheel: snapshot.has_hi_res_wheel,
+        has_onboard_profiles: snapshot.has_onboard_profiles,
+        has_dpi: snapshot.has_dpi,
+        has_report_rate: snapshot.has_report_rate,
         smartshift_mode: snapshot.smartshift_mode,
         smartshift_threshold: snapshot.smartshift_threshold,
         wheel_hi_res: snapshot.wheel_hi_res,
@@ -403,7 +411,7 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
         active_stage: snapshot.active_stage,
         active_profile_slot: snapshot.active_profile_slot,
         active_profile_name: profile_name,
-        led_zones: snapshot.led_zones,
+        led_zones: caps.rgb_zones,
         dpi_stages,
         rates,
         buttons,
@@ -580,6 +588,9 @@ mod tests {
             smartshift_mode: 0,
             smartshift_threshold: 0,
             has_hi_res_wheel: false,
+            has_dpi: true,
+            has_report_rate: true,
+            has_onboard_profiles: true,
             wheel_hi_res: false,
             wheel_inverted: false,
             ..DeviceSnapshot::default()
@@ -591,8 +602,13 @@ mod tests {
         let view = snapshot_view(&test_snapshot());
         assert!(view.connected);
         assert!(view.has_rgb);
+        assert_eq!(view.rgb_zones, 2);
+        assert_eq!(view.led_zones, 2);
         assert!(view.has_battery);
         assert!(view.has_gshift);
+        assert!(view.has_dpi);
+        assert!(view.has_report_rate);
+        assert!(view.has_onboard_profiles);
         assert_eq!(view.dpi_stages.len(), 2);
         assert!(view.dpi_stages[1].active);
         assert_eq!(view.buttons.len(), 6);
@@ -690,6 +706,65 @@ mod tests {
         let view = snapshot_view(&test_snapshot());
         assert!(!view.has_smartshift);
         assert!(!view.has_hi_res_wheel);
+    }
+
+    #[test]
+    fn snapshot_view_projects_hires_wheel_without_smartshift() {
+        let mut snapshot = test_snapshot();
+        snapshot.capabilities.has_smartshift = false;
+        snapshot.has_hi_res_wheel = true;
+        snapshot.wheel_hi_res = true;
+        snapshot.wheel_inverted = false;
+        let view = snapshot_view(&snapshot);
+        assert!(!view.has_smartshift);
+        assert!(view.has_hi_res_wheel);
+        assert!(view.wheel_hi_res);
+        assert!(!view.wheel_inverted);
+
+        let json = serde_json::to_value(from_event(Event::Snapshot(snapshot))).unwrap();
+        assert_eq!(json["hasSmartshift"], false);
+        assert_eq!(json["hasHiResWheel"], true);
+        assert_eq!(json["wheelHiRes"], true);
+    }
+
+    #[test]
+    fn snapshot_view_hides_all_unsupported_mouse_capabilities() {
+        let mut snapshot = test_snapshot();
+        snapshot.capabilities.has_smartshift = false;
+        snapshot.has_hi_res_wheel = false;
+        snapshot.capabilities.rgb_zones = 0;
+        snapshot.led_zones = 0;
+        snapshot.capabilities.has_battery = false;
+        snapshot.has_dpi = false;
+        snapshot.has_report_rate = false;
+        snapshot.has_onboard_profiles = false;
+        snapshot.wheel_hi_res = false;
+        snapshot.wheel_inverted = false;
+        let view = snapshot_view(&snapshot);
+        assert!(!view.has_smartshift);
+        assert!(!view.has_hi_res_wheel);
+        assert!(!view.has_rgb);
+        assert!(!view.has_battery);
+        assert!(!view.has_dpi);
+        assert!(!view.has_report_rate);
+        assert!(!view.has_onboard_profiles);
+        assert_eq!(view.rgb_zones, 0);
+        assert_eq!(view.led_zones, 0);
+
+        let json = serde_json::to_value(from_event(Event::Snapshot(snapshot))).unwrap();
+        for key in [
+            "hasSmartshift",
+            "hasHiResWheel",
+            "hasRgb",
+            "hasBattery",
+            "hasDpi",
+            "hasReportRate",
+            "hasOnboardProfiles",
+        ] {
+            assert_eq!(json[key], false, "{key} should be false");
+        }
+        assert_eq!(json["rgbZones"], 0);
+        assert_eq!(json["ledZones"], 0);
     }
 
     #[test]

@@ -109,11 +109,19 @@ export interface SnapshotView {
   battery: BatteryView | null;
   batteryText: string;
   hasRgb: boolean;
+  /** Live probed RGB zone count (mirrors `ledZones`). */
+  rgbZones: number;
   hasGshift: boolean;
-  /** True when the device exposes SmartShift (0x2110/0x2111) or HiResWheel (0x2121). */
+  /** True when the device exposes SmartShift (0x2110/0x2111). */
   hasSmartshift: boolean;
   /** True when the device advertises HiResWheel (0x2121). */
   hasHiResWheel: boolean;
+  /** True when the device exposes OnboardProfiles (0x8100). */
+  hasOnboardProfiles: boolean;
+  /** True when the device exposes AdjustableDpi (0x2201). */
+  hasDpi: boolean;
+  /** True when the device exposes Adjustable Report Rate (0x8060). */
+  hasReportRate: boolean;
   /** SmartShift mode: 0 adaptive, 1 free-spin, 2 ratchet. */
   smartshiftMode: number;
   /** SmartShift torque threshold (0..=50, higher = ratchet engages sooner). */

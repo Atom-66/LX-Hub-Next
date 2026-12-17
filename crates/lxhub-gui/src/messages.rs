@@ -144,6 +144,12 @@ pub struct DeviceSnapshot {
     pub smartshift_threshold: u8,
     /// Whether the device advertises HiResWheel (0x2121).
     pub has_hi_res_wheel: bool,
+    /// Whether the device exposes AdjustableDpi (0x2201); probed live.
+    pub has_dpi: bool,
+    /// Whether the device exposes Adjustable Report Rate (0x8060); probed live.
+    pub has_report_rate: bool,
+    /// Whether the device exposes OnboardProfiles (0x8100); probed live.
+    pub has_onboard_profiles: bool,
     /// Whether high-resolution scrolling is enabled on the HiRes wheel.
     pub wheel_hi_res: bool,
     /// Whether the HiRes wheel scroll direction is inverted.
@@ -192,6 +198,9 @@ impl Default for DeviceSnapshot {
             smartshift_mode: 0,
             smartshift_threshold: 0,
             has_hi_res_wheel: false,
+            has_dpi: false,
+            has_report_rate: false,
+            has_onboard_profiles: false,
             wheel_hi_res: false,
             wheel_inverted: false,
             eq_gains: Vec::new(),

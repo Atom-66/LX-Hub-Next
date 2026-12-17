@@ -120,11 +120,7 @@ export function AssignmentsPage() {
                 : t("Primary bindings apply during normal use.")}
             </p>
           </Card>
-        ) : (
-          <p className="rounded-xl border border-line bg-card/60 px-3 py-2.5 text-[11px] leading-relaxed text-inkFaint">
-            {t("This device has no G-Shift layer; every binding lives on the primary layer.")}
-          </p>
-        )}
+        ) : null}
 
         <Card>
           <SectionTitle icon={<Mouse size={16} />} title={t("Buttons")} />

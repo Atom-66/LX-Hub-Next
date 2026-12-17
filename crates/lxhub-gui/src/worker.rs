@@ -4,8 +4,9 @@
 use std::sync::mpsc::Receiver;
 use std::thread::JoinHandle;
 
+use lxhub_core::DeviceCategory;
 use lxhub_devices::DeviceRegistry;
-use lxhub_hidpp::{LOGITECH_VID, discover_devices};
+use lxhub_hidpp::{HidrawDeviceInfo, LOGITECH_VID, discover_devices};
 
 use crate::backup;
 use crate::messages::{Command, DeviceEntry, Event};
@@ -218,63 +219,84 @@ impl Worker {
     }
 }
 
+/// Filters and orders discovered hidraw nodes for the device switcher.
+///
+/// HID++ nodes come first so sibling dedup and the default device pick always
+/// prefer the HID++ interface. Plain HID nodes are only kept for registry-matched
+/// non-mouse devices that have no HID++ sibling (e.g. the G213, the Blue Yeti);
+/// mice always require `is_hidpp == true`.
+fn collect_device_entries(
+    mut discovered: Vec<HidrawDeviceInfo>,
+    registry: Option<&DeviceRegistry>,
+) -> Vec<DeviceEntry> {
+    // Stable sort keeps the hidraw name order within each group while moving
+    // every HID++ node ahead of its plain HID siblings.
+    discovered.sort_by_key(|info| !info.is_hidpp);
+    // Product IDs that expose at least one HID++ node. A device with both a
+    // plain HID node and a HID++ node keeps only the HID++ node.
+    let hidpp_pairs: std::collections::HashSet<(u16, u16)> = discovered
+        .iter()
+        .filter(|info| info.vendor_id == LOGITECH_VID && info.is_hidpp)
+        .map(|info| (info.vendor_id, info.product_id))
+        .collect();
+    let mut entries = Vec::new();
+    for info in discovered {
+        if info.vendor_id != LOGITECH_VID {
+            continue;
+        }
+        let path = info.path.display().to_string();
+        let matched = registry.and_then(|registry| {
+            registry
+                .lookup(info.vendor_id, info.product_id)
+                .into_iter()
+                .next()
+        });
+        if !info.is_hidpp {
+            // Plain HID nodes are only valid for registry-matched non-mouse
+            // devices without a HID++ sibling. Mice exposing both nodes must
+            // select the HID++ node (e.g. the G502 X's hidraw5/hidraw6 pair).
+            let Some(lookup) = matched else {
+                continue;
+            };
+            if lookup.device.category == DeviceCategory::Mouse {
+                continue;
+            }
+            if hidpp_pairs.contains(&(info.vendor_id, info.product_id)) {
+                continue;
+            }
+        }
+        let (label, short, supported) = match matched {
+            Some(lookup) => (
+                format!(
+                    "{path} · {:04x}:{:04x} · {}",
+                    info.vendor_id, info.product_id, lookup.device.name
+                ),
+                lookup.device.id.clone(),
+                true,
+            ),
+            None => (
+                format!(
+                    "{path} · {:04x}:{:04x} · {}",
+                    info.vendor_id, info.product_id, info.device_name
+                ),
+                info.name.clone(),
+                false,
+            ),
+        };
+        entries.push(DeviceEntry {
+            path,
+            short,
+            label,
+            accessible: info.accessible,
+            supported,
+        });
+    }
+    entries
+}
+
 impl Worker {
     fn refresh_devices(&mut self) {
-        let discovered = discover_devices();
-        // Product IDs that expose at least one HID++ node. A device with both a
-        // plain HID node and a HID++ node keeps the HID++ node; non-HID++ nodes
-        // are still kept when none exist (e.g. the G213, the Blue Yeti).
-        let hidpp_pairs: std::collections::HashSet<(u16, u16)> = discovered
-            .iter()
-            .filter(|info| info.vendor_id == LOGITECH_VID && info.is_hidpp)
-            .map(|info| (info.vendor_id, info.product_id))
-            .collect();
-        let mut entries = Vec::new();
-        for info in discovered {
-            if info.vendor_id != LOGITECH_VID {
-                continue;
-            }
-            if !info.is_hidpp && hidpp_pairs.contains(&(info.vendor_id, info.product_id)) {
-                continue;
-            }
-            let path = info.path.display().to_string();
-            let matched = self.registry.as_ref().and_then(|registry| {
-                registry
-                    .lookup(info.vendor_id, info.product_id)
-                    .into_iter()
-                    .next()
-            });
-            // Keep Logitech HID++ nodes plus registry-matched audio devices
-            // that expose no HID++ interface (e.g. the Blue Yeti).
-            if !info.is_hidpp && matched.is_none() {
-                continue;
-            }
-            let (label, short, supported) = match matched {
-                Some(lookup) => (
-                    format!(
-                        "{path} · {:04x}:{:04x} · {}",
-                        info.vendor_id, info.product_id, lookup.device.name
-                    ),
-                    lookup.device.id.clone(),
-                    true,
-                ),
-                None => (
-                    format!(
-                        "{path} · {:04x}:{:04x} · {}",
-                        info.vendor_id, info.product_id, info.device_name
-                    ),
-                    info.name.clone(),
-                    false,
-                ),
-            };
-            entries.push(DeviceEntry {
-                path,
-                short,
-                label,
-                accessible: info.accessible,
-                supported,
-            });
-        }
+        let entries = collect_device_entries(discover_devices(), self.registry.as_ref());
 
         if self.session.as_ref().is_some_and(|s| !entries.iter().any(|e| e.path == s.snapshot.path)) {
             self.session = None;
@@ -424,5 +446,137 @@ impl Worker {
         };
         let report = build_report(&input);
         self.emit(Event::Diagnostics(report));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    use lxhub_core::{AudioCapabilities, DpiRange, KeyboardCapabilities};
+    use lxhub_devices::MouseDescriptor;
+
+    fn node(name: &str, pid: u16, is_hidpp: bool, accessible: bool) -> HidrawDeviceInfo {
+        HidrawDeviceInfo {
+            path: PathBuf::from(format!("/dev/{name}")),
+            name: name.to_string(),
+            vendor_id: LOGITECH_VID,
+            product_id: pid,
+            device_name: "Logitech Device".into(),
+            is_hidpp,
+            accessible,
+        }
+    }
+
+    fn mouse_descriptor(id: &str, pid: u16) -> MouseDescriptor {
+        MouseDescriptor {
+            id: id.to_string(),
+            name: format!("Mouse {id}"),
+            vendor_id: LOGITECH_VID,
+            category: DeviceCategory::Mouse,
+            usb_pids: vec![pid],
+            wireless_pids: vec![],
+            receiver_pids: vec![],
+            button_count: 11,
+            onboard_profiles: 5,
+            has_gshift: true,
+            has_smartshift: false,
+            dpi: DpiRange::new(100, 25600, 50),
+            polling_rates: vec![125, 250, 500, 1000],
+            rgb_zones: 1,
+            has_battery: false,
+            profile_format: 4,
+            sector_size: 255,
+            max_macros: 0,
+            visual: None,
+            audio: None,
+            keyboard: None,
+        }
+    }
+
+    fn audio_descriptor(id: &str, pid: u16, category: DeviceCategory) -> MouseDescriptor {
+        MouseDescriptor {
+            category,
+            audio: Some(AudioCapabilities::default()),
+            ..mouse_descriptor(id, pid)
+        }
+    }
+
+    fn keyboard_descriptor(id: &str, pid: u16) -> MouseDescriptor {
+        MouseDescriptor {
+            category: DeviceCategory::Keyboard,
+            keyboard: Some(KeyboardCapabilities::default()),
+            rgb_zones: 0,
+            has_gshift: false,
+            onboard_profiles: 0,
+            ..mouse_descriptor(id, pid)
+        }
+    }
+
+    fn registry_with(devices: Vec<MouseDescriptor>) -> DeviceRegistry {
+        let mut registry = DeviceRegistry::new();
+        for device in devices {
+            registry.insert(device).expect("valid descriptor");
+        }
+        registry
+    }
+
+    #[test]
+    fn mouse_prefers_hidpp_node_over_plain_hid_node() {
+        let registry = registry_with(vec![mouse_descriptor("g502-x", 0xc099)]);
+        let plain = node("hidraw5", 0xc099, false, true);
+        let hidpp = node("hidraw6", 0xc099, true, true);
+
+        let entries = collect_device_entries(vec![plain.clone(), hidpp.clone()], Some(&registry));
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].path, "/dev/hidraw6");
+        assert_eq!(entries[0].short, "g502-x");
+        assert!(entries[0].supported);
+
+        // Enumeration order must not change the selected node.
+        let reversed = collect_device_entries(vec![hidpp, plain], Some(&registry));
+        assert_eq!(reversed.len(), 1);
+        assert_eq!(reversed[0].path, "/dev/hidraw6");
+    }
+
+    #[test]
+    fn mouse_without_hidpp_node_is_excluded() {
+        let registry = registry_with(vec![mouse_descriptor("g502-x", 0xc099)]);
+        let entries =
+            collect_device_entries(vec![node("hidraw5", 0xc099, false, true)], Some(&registry));
+        assert!(entries.is_empty());
+    }
+
+    #[test]
+    fn non_hidpp_audio_and_keyboard_nodes_are_kept() {
+        let registry = registry_with(vec![
+            audio_descriptor("blue-yeti", 0x0ab7, DeviceCategory::Microphone),
+            keyboard_descriptor("g213", 0xc336),
+        ]);
+        let entries = collect_device_entries(
+            vec![
+                node("hidraw3", 0x0ab7, false, true),
+                node("hidraw4", 0xc336, false, true),
+            ],
+            Some(&registry),
+        );
+        assert_eq!(entries.len(), 2);
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.path == "/dev/hidraw3" && e.short == "blue-yeti" && e.supported)
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.path == "/dev/hidraw4" && e.short == "g213" && e.supported)
+        );
+    }
+
+    #[test]
+    fn unmatched_non_hidpp_node_is_excluded() {
+        let entries = collect_device_entries(vec![node("hidraw7", 0xbeef, false, true)], None);
+        assert!(entries.is_empty());
     }
 }

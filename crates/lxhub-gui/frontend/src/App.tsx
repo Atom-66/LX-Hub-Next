@@ -12,6 +12,7 @@ import { MicrophonePage } from "./pages/MicrophonePage";
 import { ProfilesPage } from "./pages/ProfilesPage";
 import { SensitivityPage } from "./pages/SensitivityPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { supportsLighting } from "./navigation";
 import { useApp } from "./store";
 
 function CurrentPage() {
@@ -22,7 +23,7 @@ function CurrentPage() {
     case "profiles":
       return <ProfilesPage />;
     case "lighting":
-      return state.device?.hasRgb ? <LightingPage /> : <SensitivityPage />;
+      return supportsLighting(state.device) ? <LightingPage /> : <SensitivityPage />;
     case "gameMode":
       return <GameModePage />;
     case "gkeys":

@@ -21,14 +21,22 @@ export function isKeyboardCategory(device: SnapshotView | null): boolean {
   return categoryOf(device) === "keyboard";
 }
 
+/** Whether the active device exposes controllable RGB lighting zones. */
+export function supportsLighting(device: SnapshotView | null): boolean {
+  return Boolean(device?.connected && device.hasRgb && device.rgbZones > 0);
+}
+
 /** Ordered list of pages the active device actually supports. */
 export function visibleTabs(device: SnapshotView | null): Tab[] {
   const category = categoryOf(device);
   const tabs: Tab[] = [];
 
   if (category === "mouse") {
-    tabs.push("sensitivity", "assignments", "profiles");
-    if (device?.connected && device.hasRgb) {
+    tabs.push("sensitivity", "assignments");
+    if (!device?.connected || device.hasOnboardProfiles) {
+      tabs.push("profiles");
+    }
+    if (supportsLighting(device)) {
       tabs.push("lighting");
     }
   } else if (category === "headset" || category === "microphone") {
@@ -38,7 +46,7 @@ export function visibleTabs(device: SnapshotView | null): Tab[] {
       tabs.push("microphone");
     }
   } else if (category === "keyboard") {
-    if (device?.connected && device.hasRgb) {
+    if (supportsLighting(device)) {
       tabs.push("lighting");
     }
     if (device?.keyboard.hasGameMode) {
@@ -66,7 +74,7 @@ export function defaultTab(device: SnapshotView | null): Tab {
   }
   if (category === "mouse") return "sensitivity";
   if (category === "keyboard") {
-    if (device?.connected && device.hasRgb) return "lighting";
+    if (supportsLighting(device)) return "lighting";
     if (device?.keyboard.hasGameMode) return "gameMode";
     if ((device?.keyboard.gKeyCount ?? 0) > 0) return "gkeys";
     return "settings";

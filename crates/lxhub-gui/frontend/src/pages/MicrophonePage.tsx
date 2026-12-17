@@ -83,35 +83,41 @@ export function MicrophonePage() {
         {hasMic ? (
           <Card>
             <SectionTitle
-              icon={audio.micMuted ? <MicOff size={16} /> : <Mic size={16} />}
-              title={t("Mute")}
-              subtitle={t("Mutes the capture source through the system mixer.")}
+              icon={audio.hasMicMute && audio.micMuted ? <MicOff size={16} /> : <Mic size={16} />}
+              title={t("Microphone")}
+              subtitle={
+                audio.hasMicMute ? t("Mutes the capture source through the system mixer.") : undefined
+              }
               right={
-                <Switch
-                  checked={audio.micMuted}
-                  onChange={(next) => void call(api.setMicMute(next))}
-                  label={t("Microphone mute")}
-                />
+                audio.hasMicMute ? (
+                  <Switch
+                    checked={audio.micMuted}
+                    onChange={(next) => void call(api.setMicMute(next))}
+                    label={t("Microphone mute")}
+                  />
+                ) : undefined
               }
             />
-            <div className="mt-2">
-              <div className="flex items-center justify-between text-[11px] text-inkMuted">
-                <span>{t("Input gain")}</span>
-                <span className="font-mono text-inkFaint">{gainDraft}%</span>
+            {audio.hasMicGain ? (
+              <div className="mt-2">
+                <div className="flex items-center justify-between text-[11px] text-inkMuted">
+                  <span>{t("Input gain")}</span>
+                  <span className="font-mono text-inkFaint">{gainDraft}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={gainDraft}
+                  aria-label={t("Microphone gain")}
+                  onChange={(event) => setGainDraft(Number(event.target.value))}
+                  onPointerUp={commitGain}
+                  onKeyUp={commitGain}
+                  className="mt-1.5 w-full accent-accent"
+                />
               </div>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                step={1}
-                value={gainDraft}
-                aria-label={t("Microphone gain")}
-                onChange={(event) => setGainDraft(Number(event.target.value))}
-                onPointerUp={commitGain}
-                onKeyUp={commitGain}
-                className="mt-1.5 w-full accent-accent"
-              />
-            </div>
+            ) : null}
           </Card>
         ) : null}
 
@@ -165,11 +171,11 @@ export function MicrophonePage() {
             subtitle={t("Live audio state for the active device.")}
           />
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            {hasMic ? (
-              <>
-                <Metric label={t("Gain")} value={`${audio.micGain}%`} />
-                <Metric label={t("Mute")} value={audio.micMuted ? t("Muted") : t("Live")} />
-              </>
+            {audio.hasMicGain ? (
+              <Metric label={t("Gain")} value={`${audio.micGain}%`} />
+            ) : null}
+            {audio.hasMicMute ? (
+              <Metric label={t("Mute")} value={audio.micMuted ? t("Muted") : t("Live")} />
             ) : null}
             {audio.hasSidetone ? (
               <Metric label={t("Sidetone")} value={`${audio.sidetone}%`} />

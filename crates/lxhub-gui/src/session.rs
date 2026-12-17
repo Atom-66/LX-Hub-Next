@@ -7,11 +7,10 @@
 
 use lxhub_core::{DeviceCapabilities, DpiRange, PollingRate, Profile};
 use lxhub_devices::{DeviceRegistry, MouseDescriptor};
-use lxhub_hidpp::features::hi_res_wheel::HiResWheel;
+use lxhub_hidpp::features::dpi::AdjustableDpi;
 use lxhub_hidpp::features::onboard::OnboardProfiles;
 use lxhub_hidpp::features::report_rate::ReportRate;
 use lxhub_hidpp::features::rgb_effects::RgbEffects;
-use lxhub_hidpp::features::smart_shift::{SmartShift, SmartShiftEnhanced};
 use lxhub_hidpp::{HidppDevice, HidrawTransport, discover_devices};
 
 use crate::audio::AudioControl;
@@ -19,8 +18,8 @@ use crate::messages::DeviceSnapshot;
 use crate::session_keyboard::{open_keyboard, probe_keyboard_capabilities};
 use crate::session_open::{open_audio, open_hidpp};
 use crate::session_probe::{
-    pick_sector, profile_name, profile_params, profile_sectors, read_firmware,
-    read_smartshift, read_wheel_mode,
+    hires_wheel_supported, pick_sector, profile_name, profile_params, profile_sectors,
+    read_firmware, read_smartshift, read_wheel_mode, smartshift_supported,
 };
 
 /// An open device plus cached capability/profile/audio metadata.
@@ -92,10 +91,15 @@ impl Session {
 
         let capabilities = match device.as_mut() {
             Some(dev) => probe_capabilities(dev, descriptor.as_ref()),
-            None => descriptor
-                .as_ref()
-                .and_then(|d| d.capabilities().ok())
-                .unwrap_or_default(),
+            None => {
+                let mut caps = descriptor
+                    .as_ref()
+                    .and_then(|d| d.capabilities().ok())
+                    .unwrap_or_default();
+                // Without a HID++ interface there is no SmartShift hardware.
+                caps.has_smartshift = false;
+                caps
+            }
         };
         let model_id = descriptor
             .as_ref()
@@ -137,7 +141,10 @@ impl Session {
         };
         let led_zones = capabilities.rgb_zones;
         let smartshift = read_smartshift(dev, &capabilities);
-        let has_hi_res_wheel = dev.has_feature(HiResWheel::FEATURE_ID);
+        let has_hi_res_wheel = hires_wheel_supported(dev);
+        let has_dpi = dev.has_feature(AdjustableDpi::FEATURE_ID);
+        let has_report_rate = dev.has_feature(ReportRate::FEATURE_ID);
+        let has_onboard_profiles = dev.has_feature(OnboardProfiles::FEATURE_ID);
         let wheel_mode = read_wheel_mode(dev, has_hi_res_wheel);
         let device_name = dev
             .name()
@@ -193,6 +200,9 @@ impl Session {
             smartshift_mode: smartshift.map(|state| state.mode.as_byte()).unwrap_or(0),
             smartshift_threshold: smartshift.map(|state| state.threshold).unwrap_or(0),
             has_hi_res_wheel,
+            has_dpi,
+            has_report_rate,
+            has_onboard_profiles,
             wheel_hi_res: wheel_mode.map(|mode| mode.hi_res).unwrap_or(false),
             wheel_inverted: wheel_mode.map(|mode| mode.inverted).unwrap_or(false),
             ..DeviceSnapshot::default()
@@ -230,6 +240,7 @@ fn probe_capabilities(
     device: &mut HidppDevice<HidrawTransport>,
     descriptor: Option<&MouseDescriptor>,
 ) -> DeviceCapabilities {
+    let has_smartshift = smartshift_supported(device);
     // Audio categories trust their desktop-probed descriptor capabilities and
     // only OR in a live unified-battery probe; mouse-specific probing would
     // otherwise advertise surfaces the headset does not implement.
@@ -238,10 +249,12 @@ fn probe_capabilities(
         if device.has_feature(lxhub_hidpp::features::UnifiedBattery::FEATURE_ID) {
             caps.has_battery = true;
         }
+        caps.has_smartshift = has_smartshift;
         return caps;
     }
     if let Some(descriptor) = descriptor.filter(|d| d.category.is_keyboard()) {
         let mut caps = descriptor.capabilities().unwrap_or_default();
+        caps.has_smartshift = has_smartshift;
         probe_keyboard_capabilities(device, &mut caps);
         return caps;
     }
@@ -250,11 +263,11 @@ fn probe_capabilities(
         .and_then(|d| d.capabilities().ok())
         .unwrap_or_default();
 
-    if let Ok(rates) = ReportRate::supported_rates(device.client_mut()) {
-        if !rates.is_empty() {
-            caps.polling_rates = rates;
-        }
-    }
+    caps.polling_rates = if device.has_feature(ReportRate::FEATURE_ID) {
+        ReportRate::supported_rates(device.client_mut()).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     caps.rgb_zones = if device.has_feature(RgbEffects::FEATURE_ID) {
         device.rgb_zone_count().unwrap_or(0)
     } else {
@@ -264,13 +277,19 @@ fn probe_capabilities(
         }
     };
     caps.has_battery = device.has_feature(lxhub_hidpp::features::UnifiedBattery::FEATURE_ID);
-    caps.has_smartshift = device.has_feature(SmartShift::FEATURE_ID)
-        || device.has_feature(SmartShiftEnhanced::FEATURE_ID)
-        || device.has_feature(HiResWheel::FEATURE_ID);
-    if let Ok(desc) = device.profiles_desc() {
-        caps.onboard_profiles = desc.profile_count;
-        caps.button_count = desc.button_count;
-        caps.has_gshift = desc.has_g_shift();
+    caps.has_smartshift = has_smartshift;
+    if device.has_feature(OnboardProfiles::FEATURE_ID) {
+        if let Ok(desc) = device.profiles_desc() {
+            caps.onboard_profiles = desc.profile_count;
+            caps.button_count = desc.button_count;
+            caps.has_gshift = desc.has_g_shift();
+        } else {
+            caps.onboard_profiles = 0;
+            caps.has_gshift = false;
+        }
+    } else {
+        caps.onboard_profiles = 0;
+        caps.has_gshift = false;
     }
     if descriptor.is_none() {
         if let Ok(values) = device.dpi_list(0) {

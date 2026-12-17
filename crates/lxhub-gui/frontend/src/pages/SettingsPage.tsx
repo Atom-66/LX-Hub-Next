@@ -19,7 +19,7 @@ import {
   Switch,
 } from "../components/ui";
 import { useApp } from "../store";
-import { categoryLabel, isMouseCategory } from "../navigation";
+import { categoryLabel, isAudioCategory, isMouseCategory } from "../navigation";
 import type { AutostartView } from "../types";
 
 export function SettingsPage() {
@@ -196,75 +196,76 @@ export function SettingsPage() {
               <Metric label={t("Path")} value={device.path} />
               {isMouseCategory(device) ? (
                 <>
-                  <Metric label={t("Active profile")} value={profileName(device.activeProfileName)} />
-                  <Metric label={t("Current DPI")} value={`${device.currentDpi} DPI`} />
-                  <Metric label={t("Report rate")} value={`${device.currentRate} Hz`} />
-                  <Metric
-                    label={t("DPI range")}
-                    value={t("{min}–{max} (step {step})", { min: device.dpiMin, max: device.dpiMax, step: device.dpiStep })}
-                  />
-                  <Metric label={t("Buttons")} value={`${device.buttonCount}`} />
-                  <Metric label={t("RGB zones")} value={`${device.ledZones}`} />
-                  <Metric
-                    label="G-Shift"
-                    value={device.hasGshift ? t("Supported") : t("Not present")}
-                  />
-                  {device.hasSmartshift ? (
+                  {device.hasOnboardProfiles ? (
+                    <Metric label={t("Active profile")} value={profileName(device.activeProfileName)} />
+                  ) : null}
+                  {device.hasDpi ? (
                     <>
+                      <Metric label={t("Current DPI")} value={`${device.currentDpi} DPI`} />
                       <Metric
-                        label="SmartShift"
-                        value={t("{mode} · torque {threshold}", { mode: SMARTSHIFT_LABELS[device.smartshiftMode] ?? "—", threshold: device.smartshiftThreshold })}
-                      />
-                      <Metric
-                        label={t("HiRes wheel")}
-                        value={
-                          device.hasHiResWheel
-                            ? `${device.wheelHiRes ? t("High-res") : t("Standard")} · ${
-                                device.wheelInverted ? t("inverted") : t("normal")
-                              }`
-                            : t("Not present")
-                        }
+                        label={t("DPI range")}
+                        value={t("{min}–{max} (step {step})", { min: device.dpiMin, max: device.dpiMax, step: device.dpiStep })}
                       />
                     </>
                   ) : null}
+                  {device.hasReportRate ? (
+                    <Metric label={t("Report rate")} value={`${device.currentRate} Hz`} />
+                  ) : null}
+                  <Metric label={t("Buttons")} value={`${device.buttonCount}`} />
+                  {device.hasRgb ? (
+                    <Metric label={t("RGB zones")} value={`${device.rgbZones}`} />
+                  ) : null}
+                  {device.hasGshift ? (
+                    <Metric label="G-Shift" value={t("Supported")} />
+                  ) : null}
+                  {device.hasSmartshift ? (
+                    <Metric
+                      label="SmartShift"
+                      value={t("{mode} · torque {threshold}", { mode: SMARTSHIFT_LABELS[device.smartshiftMode] ?? "—", threshold: device.smartshiftThreshold })}
+                    />
+                  ) : null}
+                  {device.hasHiResWheel ? (
+                    <Metric
+                      label={t("HiRes wheel")}
+                      value={`${device.wheelHiRes ? t("High-res") : t("Standard")} · ${
+                        device.wheelInverted ? t("inverted") : t("normal")
+                      }`}
+                    />
+                  ) : null}
                 </>
-              ) : (
+              ) : isAudioCategory(device) ? (
                 <>
-                  <Metric
-                    label={t("Equalizer")}
-                    value={device.audio.hasEq ? t("Bands: {count}", { count: device.audio.eqBands }) : t("Not present")}
-                  />
-                  <Metric
-                    label={t("Sidetone")}
-                    value={device.audio.hasSidetone ? `${device.audio.sidetone}%` : t("Not present")}
-                  />
-                  <Metric
-                    label={t("Microphone gain")}
-                    value={device.audio.hasMicGain ? `${device.audio.micGain}%` : t("Not present")}
-                  />
-                  <Metric
-                    label={t("Microphone")}
-                    value={
-                      device.audio.hasMicMute
-                        ? device.audio.micMuted
-                          ? t("Muted")
-                          : t("Live")
-                        : t("Not present")
-                    }
-                  />
-                  <Metric
-                    label={t("Auto-sleep")}
-                    value={
-                      device.audio.hasAutoSleep
-                        ? device.audio.autoSleepMinutes === 0
+                  {device.audio.hasEq ? (
+                    <Metric
+                      label={t("Equalizer")}
+                      value={t("Bands: {count}", { count: device.audio.eqBands })}
+                    />
+                  ) : null}
+                  {device.audio.hasSidetone ? (
+                    <Metric label={t("Sidetone")} value={`${device.audio.sidetone}%`} />
+                  ) : null}
+                  {device.audio.hasMicGain ? (
+                    <Metric label={t("Microphone gain")} value={`${device.audio.micGain}%`} />
+                  ) : null}
+                  {device.audio.hasMicMute ? (
+                    <Metric
+                      label={t("Microphone")}
+                      value={device.audio.micMuted ? t("Muted") : t("Live")}
+                    />
+                  ) : null}
+                  {device.audio.hasAutoSleep ? (
+                    <Metric
+                      label={t("Auto-sleep")}
+                      value={
+                        device.audio.autoSleepMinutes === 0
                           ? t("Never")
                           : `${device.audio.autoSleepMinutes} min`
-                        : t("Not present")
-                    }
-                  />
+                      }
+                    />
+                  ) : null}
                 </>
-              )}
-              {device.battery || device.batteryText ? (
+              ) : null}
+              {device.hasBattery && (device.battery || device.batteryText) ? (
                 <Metric label={t("Battery")} value={<BatteryBadge battery={device.battery} fallback={device.batteryText} />} />
               ) : null}
             </div>

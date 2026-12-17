@@ -11,7 +11,7 @@ import {
 import type { UnlistenFn } from "@tauri-apps/api/event";
 
 import { api } from "./api";
-import { defaultTab, isMouseCategory, visibleTabs } from "./navigation";
+import { defaultTab, isMouseCategory, supportsLighting, visibleTabs } from "./navigation";
 import type {
   BootstrapView,
   DeviceView,
@@ -80,7 +80,7 @@ const initialState: AppState = {
 function applySnapshot(state: AppState, snapshot: SnapshotView): AppState {
   const next: AppState = { ...state, device: snapshot, busy: false };
   // Hide unsupported surfaces rather than showing dead controls.
-  if (!snapshot.hasRgb && next.tab === "lighting") {
+  if (!supportsLighting(snapshot) && next.tab === "lighting") {
     next.tab = defaultTab(snapshot);
   }
   // Category-aware navigation: never leave the user on a page the category

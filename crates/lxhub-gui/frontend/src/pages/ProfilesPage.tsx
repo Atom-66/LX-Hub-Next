@@ -34,6 +34,10 @@ export function ProfilesPage() {
     );
   }
 
+  if (!device.hasOnboardProfiles) {
+    return null;
+  }
+
   return (
     <Page>
       <LeftPanel>

@@ -128,7 +128,7 @@ export function KeyboardLighting() {
     setBrightnessDraft(deviceBrightness);
   }, [devicePath, deviceBrightness]);
 
-  if (!device || !device.connected || !device.hasRgb) {
+  if (!device || !device.connected || !device.hasRgb || device.rgbZones === 0) {
     return (
       <Page>
         <Stage>

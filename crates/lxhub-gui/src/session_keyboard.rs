@@ -45,24 +45,17 @@ pub(crate) fn probe_keyboard_capabilities(
     };
     let has_battery = device.has_feature(lxhub_hidpp::features::UnifiedBattery::FEATURE_ID);
 
-    if let Some(zones) = rgb_zones {
-        caps.rgb_zones = zones;
-    }
-    if has_battery {
-        caps.has_battery = true;
-    }
+    // HID++ keyboards must reflect live feature presence; descriptors only
+    // supply static layout metadata (and remain authoritative for non-HID++
+    // boards that expose no feature table to probe).
+    caps.rgb_zones = rgb_zones.unwrap_or(0);
+    caps.has_battery = has_battery;
     let keyboard = caps
         .keyboard
         .get_or_insert_with(KeyboardCapabilities::default);
-    if has_per_key {
-        keyboard.has_per_key_rgb = true;
-    }
-    if has_game_mode {
-        keyboard.has_game_mode = true;
-    }
-    if let Some(g_keys) = g_keys {
-        keyboard.g_key_count = g_keys.key_count;
-    }
+    keyboard.has_per_key_rgb = has_per_key;
+    keyboard.has_game_mode = has_game_mode;
+    keyboard.g_key_count = g_keys.map(|keys| keys.key_count).unwrap_or(0);
 }
 
 /// Probes live keyboard state (Game Mode, G-key states, brightness) into `snapshot`.

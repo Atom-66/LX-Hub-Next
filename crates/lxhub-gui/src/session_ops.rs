@@ -4,7 +4,7 @@
 use lxhub_core::{
     ButtonAction, ButtonAssignment, KeyboardBinding, LightingEffect, PollingRate, Profile, RgbColor,
 };
-use lxhub_hidpp::features::hi_res_wheel::{HiResWheel, HiResWheelMode};
+use lxhub_hidpp::features::hi_res_wheel::HiResWheelMode;
 use lxhub_hidpp::features::onboard::{CurrentProfile, OnboardProfiles};
 use lxhub_hidpp::features::rgb_effects::RgbEffects;
 use lxhub_hidpp::features::smart_shift::{SmartShiftMode, SmartShiftState};
@@ -29,6 +29,9 @@ impl Session {
     }
 
     pub fn set_dpi(&mut self, dpi: u16) -> Result<(), String> {
+        if !self.snapshot.has_dpi {
+            return Err("this device has no adjustable DPI control".into());
+        }
         if !self.snapshot.capabilities.dpi_in_range(dpi) {
             return Err(format!("{dpi} DPI is outside the supported range"));
         }
@@ -84,6 +87,9 @@ impl Session {
     }
 
     pub fn set_rate(&mut self, rate: PollingRate) -> Result<(), String> {
+        if !self.snapshot.has_report_rate {
+            return Err("this device has no adjustable report rate".into());
+        }
         if !self.snapshot.capabilities.supports_rate(rate) {
             return Err(format!(
                 "{} Hz is not supported by this device",
@@ -230,11 +236,7 @@ impl Session {
     }
 
     pub fn set_wheel_mode(&mut self, hi_res: bool, inverted: bool) -> Result<(), String> {
-        if !self
-            .device
-            .as_ref()
-            .is_some_and(|dev| dev.has_feature(HiResWheel::FEATURE_ID))
-        {
+        if !self.snapshot.has_hi_res_wheel {
             return Err("this device has no HiRes wheel control".into());
         }
         let device = self.hidpp()?;
@@ -339,5 +341,54 @@ impl Session {
             .map_err(|err| err.to_string())?;
         self.snapshot.keyboard_brightness = clamped;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::messages::DeviceSnapshot;
+
+    fn test_session() -> Session {
+        Session {
+            device: None,
+            battery_caps: None,
+            snapshot: DeviceSnapshot::default(),
+            profile_format: 0,
+            sector_size: 0,
+            profile_count: 0,
+            sectors: Vec::new(),
+            active_sector: None,
+            active_profile: None,
+            profiles: Vec::new(),
+            audio: None,
+        }
+    }
+
+    #[test]
+    fn smart_shift_rejects_hires_only_device() {
+        let mut session = test_session();
+        session.snapshot.capabilities.has_smartshift = false;
+        session.snapshot.has_hi_res_wheel = true;
+        let err = session.set_smart_shift(1, 20).unwrap_err();
+        assert_eq!(err, "this device has no SmartShift wheel");
+    }
+
+    #[test]
+    fn wheel_mode_rejects_smartshift_only_device() {
+        let mut session = test_session();
+        session.snapshot.capabilities.has_smartshift = true;
+        session.snapshot.has_hi_res_wheel = false;
+        let err = session.set_wheel_mode(true, false).unwrap_err();
+        assert_eq!(err, "this device has no HiRes wheel control");
+    }
+
+    #[test]
+    fn wheel_controls_reject_device_without_either_feature() {
+        let mut session = test_session();
+        session.snapshot.capabilities.has_smartshift = false;
+        session.snapshot.has_hi_res_wheel = false;
+        assert!(session.set_smart_shift(0, 10).is_err());
+        assert!(session.set_wheel_mode(false, true).is_err());
     }
 }

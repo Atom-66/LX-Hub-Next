@@ -3,10 +3,21 @@
 
 use lxhub_core::{DeviceCapabilities, Profile};
 use lxhub_devices::MouseDescriptor;
-use lxhub_hidpp::features::hi_res_wheel::HiResWheelMode;
+use lxhub_hidpp::features::hi_res_wheel::{HiResWheel, HiResWheelMode};
 use lxhub_hidpp::features::onboard::OnboardProfiles;
-use lxhub_hidpp::features::smart_shift::SmartShiftState;
+use lxhub_hidpp::features::smart_shift::{SmartShift, SmartShiftEnhanced, SmartShiftState};
 use lxhub_hidpp::{HidppDevice, HidrawTransport};
+
+/// Whether the device advertises SmartShift (0x2110) or SmartShiftEnhanced
+/// (0x2111). HiResWheel (0x2121) must never enable SmartShift controls.
+pub(crate) fn smartshift_supported(device: &HidppDevice<HidrawTransport>) -> bool {
+    device.has_feature(SmartShift::FEATURE_ID) || device.has_feature(SmartShiftEnhanced::FEATURE_ID)
+}
+
+/// Whether the device advertises HiResWheel (0x2121).
+pub(crate) fn hires_wheel_supported(device: &HidppDevice<HidrawTransport>) -> bool {
+    device.has_feature(HiResWheel::FEATURE_ID)
+}
 
 pub(crate) fn read_smartshift(
     device: &mut HidppDevice<HidrawTransport>,

@@ -63,7 +63,7 @@ export function LightingPage() {
     return <KeyboardLighting />;
   }
 
-  if (!device || !device.connected || !device.hasRgb) {
+  if (!device || !device.connected || !device.hasRgb || device.rgbZones === 0) {
     return (
       <Page>
         <Stage>

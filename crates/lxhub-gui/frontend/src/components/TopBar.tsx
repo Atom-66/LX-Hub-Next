@@ -80,16 +80,20 @@ export function TopBar() {
       <div className="flex items-center gap-2">
         {device?.connected ? (
           <>
-            {mouse ? (
-              <>
-                <Pill icon={<Layers size={12} />}>{profileName(device.activeProfileName)}</Pill>
-                <Pill icon={<Gauge size={12} />} tone="accent">
-                  {device.currentDpi} DPI
-                </Pill>
-                <Pill icon={<Timer size={12} />}>{device.currentRate} Hz</Pill>
-              </>
+            {mouse && device.hasOnboardProfiles ? (
+              <Pill icon={<Layers size={12} />}>{profileName(device.activeProfileName)}</Pill>
             ) : null}
-            <BatteryBadge battery={device.battery} fallback={device.batteryText} />
+            {mouse && device.hasDpi ? (
+              <Pill icon={<Gauge size={12} />} tone="accent">
+                {device.currentDpi} DPI
+              </Pill>
+            ) : null}
+            {mouse && device.hasReportRate ? (
+              <Pill icon={<Timer size={12} />}>{device.currentRate} Hz</Pill>
+            ) : null}
+            {device.hasBattery ? (
+              <BatteryBadge battery={device.battery} fallback={device.batteryText} />
+            ) : null}
           </>
         ) : null}
         <button
