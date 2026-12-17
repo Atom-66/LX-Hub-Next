@@ -24,7 +24,7 @@ button_count = 11                   # assignable physical buttons
 onboard_profiles = 5                # onboard profile slots
 
 dpi = { min = 100, max = 25600, step = 50 }
-polling_rates = [125, 250, 500, 1000]
+polling_rates = [125, 250, 500, 1000]  # 2000 requires extended report rate support (0x8061)
 ```
 
 ### Optional fields
@@ -54,7 +54,7 @@ max_macros = 0                      # onboard macro slots (0 = none)
 | `onboard_profiles` | integer | yes | Profile slots, `> 0`. |
 | `has_gshift` | bool | optional | Enables the G-Shift layer. |
 | `dpi` | table | yes | `{ min, max, step }`; `max >= min`, `step > 0`. |
-| `polling_rates` | array | yes | Non-empty; each must be one of 125/250/500/1000. |
+| `polling_rates` | array | yes | Non-empty; each must be one of 125/250/500/1000, plus 2000 for devices with extended report rate (`0x8061`). |
 | `rgb_zones` | integer | optional | `0` hides all lighting controls. |
 | `has_battery` | bool | optional | `false` hides battery indicators. |
 | `profile_format` | integer | optional | Onboard profile format (default `4`). |
@@ -66,11 +66,11 @@ At least one of `usb_pids`, `wireless_pids` or `receiver_pids` must be non-empty
 
 ## 4. Optional visual metadata
 
-`[visual]` drives the mouse stage in the GUI. If omitted, LX-Hub falls back to a built-in vector illustration and generic hotspot layout.
+`[visual]` drives the mouse stage in the GUI. Prefer a bundled offline schematic at `/mice/<id>.svg` under `crates/lxhub-gui/frontend/public/mice/` (13 models ship this way); Vite copies `public/` into `dist/mice/` at build time. A remote Logitech CDN photo is also supported via `visual.photo_url`, as used by the six G502 models. If `visual` is omitted or an image fails to load, LX-Hub falls back to a bundled generic vector illustration and generic hotspot layout.
 
 ```toml
 [visual]
-photo_url = "https://resource.logitechg.com/.../my-mouse-top-angle.png"
+photo_url = "/mice/my-mouse.svg"    # local bundle preferred; CDN URL also allowed
 
 [[visual.spots]]
 button = 1

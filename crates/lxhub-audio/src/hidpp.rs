@@ -138,14 +138,13 @@ pub fn set_inactive_time<T: Transport>(
         .ok_or_else(|| AudioError::Unsupported("auto-sleep".to_string()))?;
     let minutes = validate_inactive_time(pid, minutes);
     let reply = client.request(feature.index, feature.function, &[minutes])?;
-    if pid == 0x0ac4 {
-        if let Some(&echo) = reply.params().first() {
-            if echo != minutes {
-                return Err(AudioError::InvalidValue(format!(
-                    "device rejected inactive time {minutes} (echoed {echo})"
-                )));
-            }
-        }
+    if pid == 0x0ac4
+        && let Some(&echo) = reply.params().first()
+        && echo != minutes
+    {
+        return Err(AudioError::InvalidValue(format!(
+            "device rejected inactive time {minutes} (echoed {echo})"
+        )));
     }
     Ok(minutes)
 }

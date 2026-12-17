@@ -20,7 +20,7 @@ export function PlaybackControls() {
   }, [devicePath, outputVolume]);
 
   if (!device || !device.connected || !audio) return null;
-  if (audio.sinks.length === 0 && !audio.hasSurround) return null;
+  if (audio.sinks.length === 0) return null;
 
   const hasSink = audio.selectedSink.length > 0;
   const commitVolume = () => {
@@ -70,21 +70,6 @@ export function PlaybackControls() {
           {t("Choose a playback sink in audio routing to control output.")}
         </p>
       )}
-      {audio.hasSurround ? (
-        <div className="mt-4 flex items-center justify-between gap-3 border-t border-line/70 pt-3">
-          <div className="min-w-0">
-            <div className="text-sm font-medium text-ink">{t("Surround")}</div>
-            <p className="mt-0.5 text-xs leading-relaxed text-inkFaint">
-              {t("Enable virtual surround processing for this device.")}
-            </p>
-          </div>
-          <Switch
-            checked={audio.surroundEnabled}
-            onChange={(next) => void call(api.setSurround(next))}
-            label={t("Surround")}
-          />
-        </div>
-      ) : null}
     </Card>
   );
 }

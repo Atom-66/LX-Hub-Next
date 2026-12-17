@@ -297,6 +297,24 @@ fn clean_field(value: Option<String>) -> Option<String> {
         .filter(|text| !text.is_empty())
 }
 
+/// Preserves an unreadable automation config before a successful save replaces
+/// it, so malformed user data is never silently destroyed.
+fn preserve_corrupt_config(dir: &Path) -> Result<(), String> {
+    let source = AutomationSettings::path_in(dir);
+    if !source.exists() {
+        return Ok(());
+    }
+    let mut backup = dir.join("automation.json.corrupt");
+    let mut suffix = 1u32;
+    while backup.exists() {
+        backup = dir.join(format!("automation.json.corrupt.{suffix}"));
+        suffix = suffix.saturating_add(1);
+    }
+    fs::copy(&source, &backup)
+        .map(|_| ())
+        .map_err(|err| format!("Failed to preserve unreadable config at {}: {err}", backup.display()))
+}
+
 fn load_or_default(dir: Option<&Path>) -> (AutomationSettings, Option<String>) {
     match dir {
         Some(dir) => match AutomationSettings::load(dir) {
@@ -506,7 +524,7 @@ impl Sampler for ModeSampler {
                 DaemonError::Sampler(format!("spawn {}: {err}", self.program))
             })?;
         let code = output.status.code();
-        if !output.status.success() && !(self.accept_timeout && code == Some(124)) {
+        if !(output.status.success() || (self.accept_timeout && code == Some(124))) {
             return Err(DaemonError::Sampler(format!(
                 "{} exited with {}",
                 self.program, output.status
@@ -795,7 +813,7 @@ impl RuntimeWorker {
             let due = self.sampler.as_ref().is_some_and(|state| {
                 state
                     .last_capture
-                    .map_or(true, |last| now.duration_since(last) >= SAMPLE_INTERVAL)
+                    .is_none_or(|last| now.duration_since(last) >= SAMPLE_INTERVAL)
             });
             if due {
                 let captured = self.sampler.as_mut().map(|state| {
@@ -1190,6 +1208,9 @@ impl AutomationManager {
         let Some(dir) = &self.config_dir else {
             return Err("Cannot locate the XDG config directory (HOME is unset)".to_string());
         };
+        if self.load_error.is_some() {
+            preserve_corrupt_config(dir)?;
+        }
         candidate.save(dir)
     }
 
@@ -1290,6 +1311,28 @@ mod tests {
         let (settings, error) = load_or_default(Some(&dir));
         assert_eq!(settings, AutomationSettings::default());
         assert!(error.is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_config_is_preserved_before_a_successful_save() {
+        let dir = temp_dir("corrupt-backup");
+        fs::create_dir_all(&dir).unwrap();
+        let bad = b"{ not json";
+        fs::write(AutomationSettings::path_in(&dir), bad).unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut manager = AutomationManager::new(Some(dir.clone()), tx);
+        assert!(manager.load_error.is_some());
+
+        manager
+            .set_live_lighting_mode(LiveLightingMode::Wave)
+            .unwrap();
+
+        let backup = dir.join("automation.json.corrupt");
+        assert_eq!(fs::read(&backup).unwrap(), bad);
+        let saved = AutomationSettings::load(&dir).unwrap();
+        assert_eq!(saved.live_lighting, LiveLightingMode::Wave);
+        assert!(manager.load_error.is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -78,9 +78,7 @@ fn normalize_version(tag: &str) -> Option<String> {
         .strip_prefix('v')
         .or_else(|| trimmed.strip_prefix('V'))
         .unwrap_or(trimmed);
-    if parse_version(version).is_none() {
-        return None;
-    }
+    parse_version(version)?;
     Some(version.to_string())
 }
 

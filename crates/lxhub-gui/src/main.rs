@@ -56,7 +56,14 @@ fn main() {
     let macro_shutdown_tx: Arc<Mutex<Option<macro_service::MacroSender>>> =
         Arc::new(Mutex::new(None));
     let macro_shutdown_setup = macro_shutdown_tx.clone();
+    let worker_handle: Arc<Mutex<Option<std::thread::JoinHandle<()>>>> =
+        Arc::new(Mutex::new(None));
+    let worker_handle_setup = worker_handle.clone();
+    let macro_worker_handle: Arc<Mutex<Option<std::thread::JoinHandle<()>>>> =
+        Arc::new(Mutex::new(None));
+    let macro_worker_handle_setup = macro_worker_handle.clone();
     let flags = Arc::new(ipc::RuntimeFlags::default());
+    let close_flags = flags.clone();
     let hidden = start_hidden();
 
     let app = tauri::Builder::default()
@@ -136,13 +143,14 @@ fn main() {
             ipc::stop_macro_recording,
             ipc::set_button_spy_enabled,
         ])
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" {
-                    // Hide to tray instead of exiting so the HID++ worker stays alive.
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
+        .on_window_event(move |window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && window.label() == "main"
+                && close_flags.tray_available.load(Ordering::Relaxed)
+            {
+                // Hide to tray instead of exiting so the HID++ worker stays alive.
+                api.prevent_close();
+                let _ = window.hide();
             }
         })
         .setup(move |app| {
@@ -162,7 +170,14 @@ fn main() {
                 let payload = view::from_event(event);
                 let _ = handle.emit("lxhub://event", payload);
             });
-            let _worker = worker::spawn_worker(rx_cmd, tx_cmd.clone(), emitter);
+            match worker::spawn_worker(rx_cmd, tx_cmd.clone(), emitter) {
+                Some(handle) => {
+                    if let Ok(mut slot) = worker_handle_setup.lock() {
+                        *slot = Some(handle);
+                    }
+                }
+                None => eprintln!("LX-Hub: failed to start the HID++ worker thread"),
+            }
             // Kick off initial discovery once the worker is running.
             let _ = tx_cmd.send(Command::RefreshDevices);
 
@@ -170,7 +185,14 @@ fn main() {
                 let payload = view::from_macro_event(event);
                 let _ = macro_handle.emit("lxhub://event", payload);
             });
-            let (macro_sender, _macro_worker) = macro_service::spawn_macro_service(macro_emitter);
+            let (macro_sender, macro_worker) =
+                macro_service::spawn_macro_service(macro_emitter);
+            if macro_worker.is_none() {
+                eprintln!("LX-Hub: failed to start the macro service thread");
+            }
+            if let Ok(mut slot) = macro_worker_handle_setup.lock() {
+                *slot = macro_worker;
+            }
             if let Ok(mut slot) = macro_shutdown_setup.lock() {
                 *slot = Some(macro_sender.clone());
             }
@@ -178,10 +200,10 @@ fn main() {
 
             // Show the window unless we were launched hidden *and* the tray exists;
             // a hidden launch without a tray would otherwise strand the user.
-            if !hidden || !tray_ok {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                }
+            if (!hidden || !tray_ok)
+                && let Some(window) = app.get_webview_window("main")
+            {
+                let _ = window.show();
             }
             Ok(())
         })
@@ -198,4 +220,17 @@ fn main() {
             }
         }
     });
+
+    // The event loop has stopped; wait for both service threads to finish their
+    // shutdown paths instead of letting process exit tear them down mid-flight.
+    if let Ok(mut slot) = worker_handle.lock()
+        && let Some(handle) = slot.take()
+    {
+        let _ = handle.join();
+    }
+    if let Ok(mut slot) = macro_worker_handle.lock()
+        && let Some(handle) = slot.take()
+    {
+        let _ = handle.join();
+    }
 }

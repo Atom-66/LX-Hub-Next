@@ -30,7 +30,7 @@ body:
         - CLI (lxhub)
         - Audio (lxhub-audio / PipeWire)
         - Keyboard controls (HID++)
-        - Daemon (lighting / macros / rules)
+        - Automation (live lighting / GSI / rules)
         - Device descriptors (devices/**/*.toml)
         - Packaging / docs
     validations:

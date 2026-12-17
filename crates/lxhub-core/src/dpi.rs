@@ -70,7 +70,7 @@ impl DpiRange {
 
     /// Returns `true` if `dpi` is within the range and aligned to `step`.
     pub fn contains(&self, dpi: u16) -> bool {
-        self.step > 0 && dpi >= self.min && dpi <= self.max && (dpi - self.min) % self.step == 0
+        self.step > 0 && dpi >= self.min && dpi <= self.max && (dpi - self.min).is_multiple_of(self.step)
     }
 }
 

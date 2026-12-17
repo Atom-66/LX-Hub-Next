@@ -312,7 +312,6 @@ export const polish = {
   "Unavailable": "Niedostępne",
   "Waiting for a game payload...": "Oczekiwanie na dane gry...",
   "Game / Window rules": "Reguły gier / okien",
-  "Match a process, window title or Steam app id and apply a profile or lighting mode.": "Dopasuj proces, tytuł okna lub identyfikator aplikacji Steam i zastosuj profil albo tryb oświetlenia.",
   "Edit rule": "Edytuj regułę",
   "New rule": "Nowa reguła",
   "Rule name": "Nazwa reguły",
@@ -385,7 +384,6 @@ export const polish = {
   "Input recording is unavailable. Add your user to the input group or install the LX-Hub udev rules.": "Nagrywanie wejścia jest niedostępne. Dodaj użytkownika do grupy input lub zainstaluj reguły udev LX-Hub.",
   "Input recording is unavailable on this system.": "Nagrywanie wejścia jest niedostępne w tym systemie.",
   "Macro binding": "Przypisywanie makra",
-  "Bind this macro to a button slot.": "Przypisz to makro do gniazda przycisku.",
   "Bind {name}": "Przypisz {name}",
   "Select a saved macro first": "Najpierw wybierz zapisane makro",
   "Connect a mouse to bind macros to physical buttons.": "Podłącz mysz, aby przypisywać makra do fizycznych przycisków.",
@@ -395,7 +393,6 @@ export const polish = {
   "Disable Button Spy": "Wyłącz podgląd przycisków",
   "Button Spy needs readable input devices.": "Podgląd przycisków wymaga czytelnych urządzeń wejścia.",
   "uinput access is unavailable": "Dostęp do uinput jest niedostępny",
-  "Editing and saving macros still work, but input injection is unavailable until /dev/uinput permissions are fixed.": "Edytowanie i zapisywanie makr nadal działa, ale wstrzykiwanie wejścia jest niedostępne do czasu naprawienia uprawnień /dev/uinput.",
   "The existing file is left untouched until it is repaired.": "Istniejący plik pozostaje nietknięty do czasu naprawy.",
   "Macro library unavailable": "Biblioteka makr jest niedostępna",
   "Selected macro": "Wybrane makro",
@@ -454,8 +451,13 @@ export const polish = {
   "Output volume": "Głośność wyjścia",
   "Mute output": "Wycisz wyjście",
   "Choose a playback sink in audio routing to control output.": "Wybierz ujście odtwarzania w routingu audio, aby sterować wyjściem.",
-  "Surround": "Dźwięk przestrzenny",
-  "Enable virtual surround processing for this device.": "Włącz wirtualne przetwarzanie dźwięku przestrzennego dla tego urządzenia.",
   "Equalizer graph error: {message}": "Błąd grafu korektora: {message}",
-  "Retry": "Ponów"
-} satisfies Partial<Record<Message, string>>;
+  "Retry": "Ponów",
+  "Macro playback is not implemented yet. Saved macros can be recorded, edited and bound, but LX-Hub does not execute them or grab input.": "Odtwarzanie makr nie jest jeszcze zaimplementowane. Zapisane makra można nagrywać, edytować i przypisywać, ale LX-Hub ich nie wykonuje ani nie przechwytuje wejścia.",
+  "Input injection is not wired to macro playback yet. This permission check is informational until playback is implemented.": "Wstrzykiwanie wejścia nie jest jeszcze podłączone do odtwarzania makr. Sprawdzenie uprawnień ma charakter informacyjny do czasu wdrożenia odtwarzania.",
+  "Store this macro on a button slot for future playback.": "Zapisz to makro pod przyciskiem na potrzeby przyszłego odtwarzania.",
+  "Match the GSI game name and apply a profile or lighting mode.": "Dopasuj nazwę gry z GSI i zastosuj profil lub tryb podświetlenia.",
+  "Enable Background automation to start the GSI listener.": "Włącz automatyzację w tle, aby uruchomić nasłuch GSI.",
+  "Process and Steam app id triggers require focused-window detection, which is not wired yet.": "Wyzwalacze procesu i identyfikatora aplikacji Steam wymagają wykrywania aktywnego okna, które nie jest jeszcze podłączone.",
+  "Matched against the GSI game name.": "Dopasowywane do nazwy gry z GSI."
+} satisfies Record<Message, string>;

@@ -32,7 +32,7 @@ import {
   Switch,
 } from "../components/ui";
 import { useLanguage } from "../i18n";
-import { supportsLighting } from "../navigation";
+import { supportsLiveLighting } from "../navigation";
 import { useApp } from "../store";
 import type {
   AutomationRuleView,
@@ -41,7 +41,7 @@ import type {
 } from "../types";
 
 const INPUT_CLASS =
-  "w-full rounded-xl border border-line bg-panel/70 px-3 py-2 text-xs text-ink outline-none transition-colors focus:border-accent/60";
+  "w-full rounded-xl border border-line bg-panel/70 px-3 py-2 text-xs text-ink outline-none transition-colors focus:border-accent/60 disabled:cursor-not-allowed disabled:opacity-50";
 
 const MODE_ICONS: Record<LiveLightingMode, LucideIcon> = {
   off: Power,
@@ -107,12 +107,12 @@ function draftToRule(draft: DraftState, steamAppId: number | null): RuleDraft {
 }
 
 export function AutomationPage() {
-  const { t } = useLanguage();
+  const { t, deviceText } = useLanguage();
   const { state, call } = useApp();
   const { automation, device } = state;
   const [draft, setDraft] = useState<DraftState>(emptyDraft);
 
-  const supportsRgb = supportsLighting(device);
+  const supportsRgb = supportsLiveLighting(device);
   const profileSlotCount =
     device?.connected && device.hasOnboardProfiles && device.maxProfiles > 0
       ? device.maxProfiles
@@ -212,7 +212,7 @@ export function AutomationPage() {
           </div>
           {automation?.error ? (
             <p className="mt-3 rounded-xl border border-danger/30 bg-danger/5 px-3 py-2 text-[11px] leading-relaxed text-danger">
-              {t("Error: {message}", { message: automation.error })}
+              {t("Error: {message}", { message: deviceText(automation.error) })}
             </p>
           ) : null}
           {automation?.warnings.map((warning) => (
@@ -220,7 +220,7 @@ export function AutomationPage() {
               key={warning}
               className="mt-2 text-[11px] leading-relaxed text-inkFaint"
             >
-              {warning}
+              {deviceText(warning)}
             </p>
           ))}
         </Card>
@@ -268,7 +268,7 @@ export function AutomationPage() {
             {automation?.samplerActive ? (
               <p className="mt-3 text-[11px] leading-relaxed text-inkFaint">
                 {automation.samplerError
-                  ? automation.samplerError
+                  ? deviceText(automation.samplerError)
                   : automation.samplerAvailable
                     ? t("Sampler active")
                     : t("Waiting for the host sampler...")}
@@ -331,9 +331,14 @@ export function AutomationPage() {
               {t("Waiting for a game payload...")}
             </p>
           )}
+          {automation?.gsi.enabled && automation && !automation.running ? (
+            <p className="mt-2 text-[11px] leading-relaxed text-inkFaint">
+              {t("Enable Background automation to start the GSI listener.")}
+            </p>
+          ) : null}
           {automation?.gsi.error ? (
             <p className="mt-2 text-[11px] leading-relaxed text-danger">
-              {automation.gsi.error}
+              {deviceText(automation.gsi.error)}
             </p>
           ) : null}
         </Card>
@@ -344,7 +349,7 @@ export function AutomationPage() {
           <SectionTitle
             icon={<ListTree size={18} />}
             title={t("Game / Window rules")}
-            subtitle={t("Match a process, window title or Steam app id and apply a profile or lighting mode.")}
+            subtitle={t("Match the GSI game name and apply a profile or lighting mode.")}
           />
           <div className="flex min-h-0 flex-1 gap-5">
             <div className="w-[330px] shrink-0 overflow-y-auto pb-2">
@@ -377,10 +382,8 @@ export function AutomationPage() {
                         <input
                           value={draft.process}
                           spellCheck={false}
-                          onChange={(event) =>
-                            setDraft({ ...draft, process: event.target.value })
-                          }
-                          placeholder="cs2"
+                          disabled
+                          title={t("Process and Steam app id triggers require focused-window detection, which is not wired yet.")}
                           className={INPUT_CLASS}
                         />
                       </label>
@@ -395,9 +398,12 @@ export function AutomationPage() {
                               windowTitle: event.target.value,
                             })
                           }
-                          placeholder="Counter-Strike"
+                          placeholder="Counter-Strike 2"
                           className={INPUT_CLASS}
                         />
+                        <span className="text-[10px] leading-relaxed text-inkFaint">
+                          {t("Matched against the GSI game name.")}
+                        </span>
                       </label>
                       <label className="flex flex-col gap-1 text-[11px] text-inkMuted">
                         {t("Steam app id")}
@@ -405,16 +411,14 @@ export function AutomationPage() {
                           value={draft.steamAppId}
                           inputMode="numeric"
                           spellCheck={false}
-                          onChange={(event) =>
-                            setDraft({
-                              ...draft,
-                              steamAppId: event.target.value,
-                            })
-                          }
-                          placeholder="730"
+                          disabled
+                          title={t("Process and Steam app id triggers require focused-window detection, which is not wired yet.")}
                           className={INPUT_CLASS}
                         />
                       </label>
+                      <p className="text-[10px] leading-relaxed text-inkFaint">
+                        {t("Process and Steam app id triggers require focused-window detection, which is not wired yet.")}
+                      </p>
                     </div>
                   </div>
 
@@ -503,9 +507,9 @@ export function AutomationPage() {
                       {t("Steam app id must be a positive number.")}
                     </p>
                   ) : null}
-                  {automation && draft.steamAppId.trim() === "" &&
-                  draft.process.trim() === "" &&
-                  draft.windowTitle.trim() === "" ? (
+                  {automation && draft.windowTitle.trim() === "" &&
+                  draft.steamAppId.trim() === "" &&
+                  draft.process.trim() === "" ? (
                     <p className="text-[11px] text-inkFaint">
                       {t("At least one trigger is required.")}
                     </p>

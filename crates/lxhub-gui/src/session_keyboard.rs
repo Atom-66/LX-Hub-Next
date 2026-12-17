@@ -120,7 +120,6 @@ pub(crate) fn open_keyboard(
     model_id: String,
     model_name: String,
 ) -> Session {
-    let led_zones = capabilities.rgb_zones;
     let device_name = descriptor
         .map(|d| d.name.clone())
         .or_else(|| info.map(|node| node.device_name.clone()))
@@ -135,7 +134,6 @@ pub(crate) fn open_keyboard(
         connection,
         firmware,
         capabilities,
-        led_zones,
         ..DeviceSnapshot::default()
     };
     if let Some(dev) = device.as_mut() {

@@ -6,38 +6,40 @@
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![CI](https://github.com/Atom-66/LX-Hub-Next/actions/workflows/ci.yml/badge.svg)](https://github.com/Atom-66/LX-Hub-Next/actions/workflows/ci.yml)
-[![Website](https://img.shields.io/badge/website-atomicmc.pl-22d3ee.svg)](https://atomicmc.pl)
+[![Website](https://img.shields.io/badge/website-lxhub.atomicmc.pl-22d3ee.svg)](https://lxhub.atomicmc.pl/)
 
 </div>
 
-LX-Hub controls supported Logitech HID++ 2.0 / 4.2 mice, audio devices (headsets and microphones through PipeWire plus onboard DAC EQ), and G-series keyboards directly on Linux — no proprietary daemon, no cloud account and no telemetry. It ships a fast CLI (`lxhub`) and a native **Tauri v2** desktop app (`lxhub-gui`) with a 3-pane hardware-studio layout.
+LX-Hub controls supported Logitech HID++ 2.0 / 4.2 mice, audio devices (headsets and microphones through PipeWire with a managed filter-chain EQ graph), and G-series keyboards directly on Linux — no proprietary daemon, no cloud account and no background telemetry. It ships a fast CLI (`lxhub`) and a native **Tauri v2** desktop app (`lxhub-gui`) with a 3-pane hardware-studio layout.
 
 ## Features
 
 - **HID++ 2.0 / 4.2 transport** — clean-room short (7-byte) and long (20-byte) framing with `IRoot` / `IFeatureSet` discovery and request/response matching.
-- **DPI ruler** — interactive sensitivity-stage editor with draggable glowing nodes across the sensor's full range, plus numeric steppers.
-- **Polling rate** — read and set supported rates through `AdjustableReportRate` (`0x8060`), from 125 Hz up to 1000 Hz on most gaming mice (2000 Hz where the descriptor declares it).
-- **Assignments & G-Shift** — editable Primary and G-Shift layers covering mouse buttons/clicks, media keys, keyboard combos, macros and hardware DPI/profile actions.
-- **Onboard profiles** — read, decode, back up, restore and encode profile formats 2, 3 and 4 (CRC-16/CCITT-FALSE, sector read/write).
-- **Audio & PipeWire** — 5-band onboard DAC EQ matching Logitech G HUB (`80 / 240 / 750 / 2200 / 6600 Hz`, bipolar `-12` to `+12 dB`), plus sidetone, microphone gain/mute and supported auto-sleep controls. A `pactl` PipeWire/PulseAudio mixer fallback covers controls not exposed over HID++ and devices without a HID++ interface.
-- **G-series keyboards** — HID++ Game Mode (`0x4522`), G-Keys (`0x8010`), M-Keys (`0x8020`) and brightness/effects through `ColorLedEffects` (`0x8070`), shown only when the device exposes the capability. Protocol handlers are covered by mock-transport tests; physical-hardware verification varies by model.
-- **Strict capability-driven UI** — unsupported controls are hidden instead of being faked. Lighting is hidden when `rgb_zones = 0`, battery when `!has_battery`, G-Shift when `!has_gshift`, and keyboard/audio controls follow live or descriptor capabilities.
+- **DPI ruler** — interactive sensitivity-stage editor with draggable glowing nodes across the sensor's full range, default and sniper markers, numeric steppers, and per-stage add/remove/reset controls.
+- **Polling rate** — read and set supported rates through `AdjustableReportRate` (`0x8060`) and extended report rate (`0x8061`), from 125 Hz up to 1000 Hz on most gaming mice and up to 2000 Hz where the descriptor/device supports it.
+- **Assignments & G-Shift** — editable Primary and G-Shift layers covering mouse buttons/clicks, media keys, keyboard combos and hardware DPI/profile actions. Macro action tokens can be stored, but macro playback is not wired yet.
+- **Onboard profiles** — read, decode, copy, export, import, auto-initialize empty slots, back up, restore and encode profile formats 2, 3 and 4 (CRC-16/CCITT-FALSE, sector read/write). Exported profiles use a native LX-Hub file, with `.g502profile` import support.
+- **Audio & PipeWire** — 5-band equalizer matching Logitech G HUB's curve (`80 / 240 / 750 / 2200 / 6600 Hz`, bipolar `-12` to `+12 dB`) applied through a managed per-device PipeWire filter-chain graph. Explicit sink/source routing, playback volume/mute, sidetone, microphone gain/mute and supported auto-sleep controls are available; a `pactl` PipeWire/PulseAudio mixer fallback covers controls not exposed over HID++ and devices without a HID++ interface.
+- **G-series keyboards** — HID++ Game Mode (`0x4522`), G-Keys (`0x8010`), M-Keys (`0x8020`), brightness/effects through `ColorLedEffects` (`0x8070`) and basic per-key RGB through `0x8081`, shown only when the device exposes the capability. Protocol handlers are covered by mock-transport tests; physical-hardware verification varies by model.
+- **Strict capability-driven UI** — unsupported controls are hidden instead of being faked. Lighting is hidden when neither RGB zones nor per-key RGB are exposed, battery when `!has_battery`, G-Shift when `!has_gshift`, and keyboard/audio controls follow live or descriptor capabilities.
 - **Localization** — English is the default interface language; Polish is available from a persistent switcher (saved under `lxhub.language`).
-- **Live lighting** — animated effects driven by color wave, DPI state, PipeWire screen/audio sampling and a Valve GSI HTTP server on `127.0.0.1`.
+- **Automation & live lighting** — animated effects driven by color wave, DPI state, PipeWire screen/audio sampling and a Valve GSI HTTP server on `127.0.0.1`. Rules can match the GSI game name to switch onboard profiles or lighting; focused-window detection is not wired yet, so process and Steam app ID triggers are schema-only and disabled in the UI.
+- **Macro library, recorder & Button Spy** — local macro library, step editor, key/mouse binding storage, passive input recording and physical-button Button Spy. **Macro playback and input grabbing are not implemented yet**; saved macros and button bindings are not executed by LX-Hub, and uinput injection is not wired to a playback engine.
+- **Manual updates & notifications** — an opt-in button checks GitHub Releases only when clicked; no background update polling. Optional freedesktop desktop notifications via D-Bus announce profile and DPI stage changes.
 - **Diagnostics** — privacy-safe hardware / HID++ / udev report with one-click copy; no serial numbers or raw descriptor dumps.
 - **Modular TOML descriptors** — devices live in `devices/*.toml` (mice), `devices/audio/*.toml` (audio) and `devices/keyboards/*.toml` (keyboards); add a supported model without touching core code.
 
 ## Supported devices
 
-The registry contains **31 descriptors** — **19 mice**, **5 audio devices** and **7 keyboards**. Capabilities below are read directly from the TOML descriptors; the UI hides anything a device does not advertise.
+The registry contains **32 descriptors** — **19 mice**, **6 audio devices** and **7 keyboards**. Capabilities below are read directly from the TOML descriptors; the UI hides anything a device does not advertise.
 
 | Category | Descriptor location | Count | Notes |
 |---|---|---:|---|
 | Mice | `devices/*.toml` | 19 | HID++ 2.0 / 4.2 gaming and MX mice. |
-| Audio | `devices/audio/*.toml` | 5 | 4 headsets with 5-band hardware EQ plus the Blue Yeti microphone. |
+| Audio | `devices/audio/*.toml` | 6 | 5 headsets with 5-band EQ plus the Blue Yeti microphone. |
 | Keyboards | `devices/keyboards/*.toml` | 7 | G-series keyboards; G213 is a non-HID++ GLightsync descriptor-only device. |
 
-All descriptors use Logitech vendor ID `0x046d`. Polling rates come from each file: most gaming mice support `125 / 250 / 500 / 1000 Hz`, the G PRO X SUPERLIGHT 2 adds `2000 Hz`, and the MX models use `125 Hz`.
+All descriptors use Logitech vendor ID `0x046d`. Polling rates come from each file: most gaming mice support `125 / 250 / 500 / 1000 Hz`, the G PRO X SUPERLIGHT 2 adds `2000 Hz` through `0x8061`, and the MX models use `125 Hz`. Thirteen mouse descriptors use bundled offline SVG schematics under `crates/lxhub-gui/frontend/public/mice/`; the six G502 models use optional remote product photos with the generic bundled vector as a fallback.
 
 ### Mice
 
@@ -67,7 +69,7 @@ All descriptors use Logitech vendor ID `0x046d`. Polling rates come from each fi
 
 ### Audio
 
-The four headsets expose a 5-band onboard DAC equalizer (`80 / 240 / 750 / 2200 / 6600 Hz`, `-12` to `+12 dB`). The Blue Yeti is a microphone with no hardware EQ; its microphone gain and mute are handled through the PipeWire/PulseAudio mixer.
+The five headsets expose a 5-band equalizer (`80 / 240 / 750 / 2200 / 6600 Hz`, `-12` to `+12 dB`) applied through a managed per-device PipeWire filter-chain graph rather than by writing DAC firmware. The Blue Yeti is a microphone with no EQ; its microphone gain and mute are handled through the PipeWire/PulseAudio mixer.
 
 | Model | Descriptor | Category | USB PID | Battery | EQ | Sidetone | Mic gain | Mic mute | Auto-sleep |
 |---|---|---|---|---|---|---|---|---|---|
@@ -92,7 +94,7 @@ The four headsets expose a 5-band onboard DAC equalizer (`80 / 240 / 750 / 2200 
 | Logitech G915 TKL LIGHTSPEED | `devices/keyboards/g915-tkl.toml` | `0xc343` | `0xc545` | Yes | TKL | Yes | Yes | 0 |
 | Logitech G PRO X Keyboard | `devices/keyboards/g-pro-keyboard.toml` | `0xc339` | — | No | TKL | Yes | Yes | 0 |
 
-> The G213 is a 5-zone membrane board on the non-HID++ GLightsync protocol: it is recognized as descriptor-only and exposes no HID++ Game Mode, G-keys or per-key RGB controls. The G PRO X Keyboard descriptor is shared by wired G PRO / G PRO X keyboards in the same PID family. M-Keys (`0x8020`) are implemented in the HID++ handler set and device API; descriptors do not declare an M-key count.
+> The G213 is a 5-zone membrane board on the non-HID++ GLightsync protocol: it is recognized as descriptor-only and exposes no HID++ Game Mode, G-keys or per-key RGB controls. The G PRO X Keyboard descriptor is shared by wired G PRO / G PRO X keyboards in the same PID family. M-Keys (`0x8020`) are implemented in the HID++ handler set and device API; descriptors do not declare an M-key count, so the live probe drives the M-key surface. Basic per-key RGB (`0x8081`) is exposed for descriptors with `per_key_rgb = true`.
 
 ## Architecture
 
@@ -102,7 +104,7 @@ The four headsets expose a 5-band onboard DAC equalizer (`80 / 240 / 750 / 2200 
 | `crates/lxhub-hidpp` | Clean-room HID++ 2.0 / 4.2 transport over `/dev/hidraw*`, feature discovery, onboard memory codecs, CRC-16, and mouse/keyboard feature handlers. |
 | `crates/lxhub-audio` | Audio device profiles, HID++ headset handlers, PipeWire filter-chain EQ generation, and `pactl` mixer support. |
 | `crates/lxhub-devices` | Declarative descriptor schema and registry loader for `devices/**/*.toml`. |
-| `crates/lxhub-daemon` | Live lighting, `uinput` macros, window/game rules, Valve GSI, D-Bus IPC and udev rule generation. |
+| `crates/lxhub-daemon` | Shared automation/protocol library: live lighting effects, GSI game-name rules, Valve GSI server, macro planner/passive input capture, D-Bus notification helper and udev rule generation. Embedded by `lxhub-gui`; there is no separate daemon binary. |
 | `crates/lxhub-cli` | The `lxhub` command-line tool. |
 | `crates/lxhub-gui` | Tauri v2 desktop app (Vite + React + TypeScript + Tailwind) with a dedicated HID++ worker thread, capability-driven UI and EN/PL localization. |
 
@@ -114,7 +116,7 @@ See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the full breakdown.
 - Rust — edition 2024 toolchain (1.94+).
 - Node.js 20+ with `npm` (to build the GUI frontend).
 - Tauri v2 system libraries: `webkit2gtk-4.1`, `gtk3`, `libappindicator-gtk3` (or `libayatana-appindicator`), `librsvg`.
-- PipeWire/PulseAudio tools (`pactl`) for audio mixer fallback and PipeWire EQ audition.
+- PipeWire/PulseAudio (`pipewire`, `pactl`) for explicit audio routing, the managed filter-chain EQ graph and mixer fallback. The app surfaces missing tools/errors in the Audio and Equalizer pages.
 
 ## Installation
 
@@ -183,7 +185,7 @@ Pass `--device /dev/hidraw3` to target a specific node.
 
 ## Adding a device
 
-Most new devices need no core code changes — add a descriptor in the matching directory: `devices/<model>.toml` for mice, `devices/audio/<model>.toml` for audio, or `devices/keyboards/<model>.toml` for keyboards. See [`docs/adding-a-mouse.md`](docs/adding-a-mouse.md) for the mouse descriptor schema and visual metadata walkthrough. After adding a descriptor, regenerate the udev rule so its PIDs are covered:
+Most new devices need no core code changes — add a descriptor in the matching directory: `devices/<model>.toml` for mice, `devices/audio/<model>.toml` for audio, or `devices/keyboards/<model>.toml` for keyboards. See [`docs/adding-a-mouse.md`](docs/adding-a-mouse.md) for the mouse descriptor schema, polling rates including `2000 Hz`, and visual metadata/local SVG guidance. After adding a descriptor, regenerate the udev rule so its PIDs are covered:
 
 ```bash
 cargo run -p lxhub-daemon --example gen_udev
@@ -195,7 +197,7 @@ The GUI includes a development-only visual calibration overlay for mouse hotspot
 
 ## Privacy
 
-LX-Hub has **zero telemetry and zero analytics** and never contacts a network service for device control. Optional product photos are loaded at runtime from Logitech's public CDN when online and fall back to a built-in vector illustration offline. The optional Valve GSI server binds to `127.0.0.1` only, and audio/lighting integrations operate through local PipeWire on the same machine. See [`NOTICE.md`](NOTICE.md).
+LX-Hub has **zero telemetry and zero analytics** and never contacts a network service for device control. Thirteen mouse models use bundled offline SVG schematics under `crates/lxhub-gui/frontend/public/mice/`; six G502 models optionally load product photos from Logitech's public CDN when online and fall back to a bundled generic vector illustration offline. The manual update checker contacts GitHub Releases only when the user clicks it; nothing polls in the background. Optional desktop notifications use the local freedesktop D-Bus service, the Valve GSI server binds to `127.0.0.1` only, and audio/lighting integrations operate through local PipeWire on the same machine. See [`NOTICE.md`](NOTICE.md).
 
 ## License & non-affiliation
 

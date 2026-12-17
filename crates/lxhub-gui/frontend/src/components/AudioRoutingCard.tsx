@@ -51,7 +51,7 @@ function NodePicker({
 }
 
 export function AudioRoutingCard() {
-  const { t } = useLanguage();
+  const { t, deviceText } = useLanguage();
   const { state, call } = useApp();
   const device = state.device;
   const audio = device?.audio;
@@ -76,7 +76,7 @@ export function AudioRoutingCard() {
       />
       {audio.nodeError ? (
         <p className="mb-3 rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-2 text-[11px] leading-relaxed text-danger">
-          {t("Audio node discovery failed: {message}", { message: audio.nodeError })}
+          {t("Audio node discovery failed: {message}", { message: deviceText(audio.nodeError) })}
         </p>
       ) : null}
       <div className="flex flex-col gap-3">

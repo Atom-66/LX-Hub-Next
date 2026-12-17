@@ -142,7 +142,6 @@ impl Session {
         let Some(dev) = device.as_mut() else {
             return Err(format!("{path} did not open a HID++ interface"));
         };
-        let led_zones = capabilities.rgb_zones;
         let smartshift = read_smartshift(dev, &capabilities);
         let has_hi_res_wheel = hires_wheel_supported(dev);
         let has_dpi = dev.has_feature(AdjustableDpi::FEATURE_ID);
@@ -196,7 +195,6 @@ impl Session {
             active_stage: 0,
             active_profile_slot: active_slot,
             active_profile_name: String::new(),
-            led_zones,
             dpi_stages: Vec::new(),
             buttons: Vec::new(),
             gshift_buttons: Vec::new(),
@@ -219,10 +217,10 @@ impl Session {
             snapshot.buttons = profile.buttons.clone();
             snapshot.gshift_buttons = profile.gshift_buttons.clone();
             snapshot.active_profile_name = profile_name(profile, active_slot);
-            if sensor.is_none() {
-                if let Some(level) = profile.dpi_levels.get(usize::from(profile.active_dpi)) {
-                    snapshot.current_dpi = level.x;
-                }
+            if sensor.is_none()
+                && let Some(level) = profile.dpi_levels.get(usize::from(profile.active_dpi))
+            {
+                snapshot.current_dpi = level.x;
             }
         }
 
@@ -300,12 +298,11 @@ fn probe_capabilities(
         caps.onboard_profiles = 0;
         caps.has_gshift = false;
     }
-    if descriptor.is_none() {
-        if let Ok(values) = device.dpi_list(0) {
-            if let (Some(min), Some(max)) = (values.iter().min(), values.iter().max()) {
-                caps.dpi = DpiRange::new(*min, *max, derive_step(&values));
-            }
-        }
+    if descriptor.is_none()
+        && let Ok(values) = device.dpi_list(0)
+        && let (Some(min), Some(max)) = (values.iter().min(), values.iter().max())
+    {
+        caps.dpi = DpiRange::new(*min, *max, derive_step(&values));
     }
     caps
 }

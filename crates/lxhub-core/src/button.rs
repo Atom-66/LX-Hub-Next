@@ -124,10 +124,11 @@ pub struct Macro {
 
 /// A button binding. `Macro` references a macro by its `id` from the macro
 /// library rather than inlining it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ButtonAction {
     /// No action assigned.
+    #[default]
     Disabled,
     Mouse(MouseAction),
     Keyboard(KeyboardBinding),
@@ -136,12 +137,6 @@ pub enum ButtonAction {
     GShift,
     /// Reference to a macro by id.
     Macro(String),
-}
-
-impl Default for ButtonAction {
-    fn default() -> Self {
-        ButtonAction::Disabled
-    }
 }
 
 /// Maps a physical button (1-based, user-facing numbering) to an action.

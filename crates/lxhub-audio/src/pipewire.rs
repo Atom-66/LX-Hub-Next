@@ -27,6 +27,7 @@ impl AudioNodeKind {
     }
 
     /// Parses a node kind accepted by the selection IPC command.
+    #[allow(clippy::should_implement_trait)] // Option-returning parser kept for existing callers.
     pub fn from_str(value: &str) -> Option<Self> {
         match value {
             "sink" => Some(AudioNodeKind::Sink),
@@ -172,7 +173,7 @@ fn is_generic_name(value: &str) -> bool {
 
 /// Discovers all PipeWire playback sinks and capture sources.
 pub fn discover_audio_nodes() -> Result<Vec<AudioNode>, AudioError> {
-    discover_audio_nodes_with(|args| run_pactl(args))
+    discover_audio_nodes_with(run_pactl)
 }
 
 /// Testable discovery entry point using a custom `pactl` runner.
@@ -292,12 +293,11 @@ fn parse_id_candidates(raw: &str) -> Vec<u16> {
     if let Ok(value) = u16::from_str_radix(hex_text, 16) {
         values.push(value);
     }
-    if trimmed.chars().all(|ch| ch.is_ascii_digit()) {
-        if let Ok(value) = trimmed.parse::<u16>() {
-            if !values.contains(&value) {
-                values.push(value);
-            }
-        }
+    if trimmed.chars().all(|ch| ch.is_ascii_digit())
+        && let Ok(value) = trimmed.parse::<u16>()
+        && !values.contains(&value)
+    {
+        values.push(value);
     }
     values
 }

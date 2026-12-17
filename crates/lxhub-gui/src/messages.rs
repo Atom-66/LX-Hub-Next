@@ -152,6 +152,7 @@ pub enum Command {
 
 /// Notifications sent from the worker thread back to the UI thread.
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)] // Event DTO variants are forwarded as-is; boxing would ripple through callers.
 pub enum Event {
     /// Worker is busy with a device operation.
     Busy(bool),
@@ -201,7 +202,6 @@ pub struct DeviceSnapshot {
     pub active_profile_name: String,
     pub battery: Option<lxhub_core::BatteryReading>,
     pub battery_text: String,
-    pub led_zones: u8,
     pub dpi_stages: Vec<DpiLevel>,
     pub buttons: Vec<ButtonAssignment>,
     /// Bindings for the G-Shift layer of the active profile.
@@ -218,7 +218,7 @@ pub struct DeviceSnapshot {
     pub has_hi_res_wheel: bool,
     /// Whether the device exposes AdjustableDpi (0x2201); probed live.
     pub has_dpi: bool,
-    /// Whether the device exposes Adjustable Report Rate (0x8060); probed live.
+    /// Whether the device exposes Adjustable/Extended Report Rate (0x8060/0x8061); probed live.
     pub has_report_rate: bool,
     /// Whether the device exposes OnboardProfiles (0x8100); probed live.
     pub has_onboard_profiles: bool,
@@ -289,7 +289,6 @@ impl Default for DeviceSnapshot {
             active_profile_name: String::new(),
             battery: None,
             battery_text: String::new(),
-            led_zones: 0,
             dpi_stages: Vec::new(),
             buttons: Vec::new(),
             gshift_buttons: Vec::new(),

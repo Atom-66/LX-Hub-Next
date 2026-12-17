@@ -34,21 +34,16 @@ pub struct LightingZone {
 }
 
 /// A lighting effect. `Custom` carries a per-LED color buffer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LightingEffect {
+    #[default]
     Off,
     Static(RgbColor),
     Breathing { color: RgbColor, period_ms: u16 },
     Cycle { period_ms: u16 },
     Wave { period_ms: u16 },
     Custom(Vec<RgbColor>),
-}
-
-impl Default for LightingEffect {
-    fn default() -> Self {
-        LightingEffect::Off
-    }
 }
 
 /// Overall lighting state (brightness plus the active effect).

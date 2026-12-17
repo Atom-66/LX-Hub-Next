@@ -42,7 +42,7 @@ function DbScale({ align }: { align: "left" | "right" }) {
 }
 
 export function EqualizerPage() {
-  const { t } = useLanguage();
+  const { t, deviceText } = useLanguage();
   const { state, call } = useApp();
   const { device } = state;
   const [draft, setDraft] = useState<number[]>([]);
@@ -158,7 +158,7 @@ export function EqualizerPage() {
           {audio.eqError ? (
             <div className="mt-3 rounded-xl border border-danger/40 bg-danger/5 p-3">
               <p className="text-[11px] leading-relaxed text-danger">
-                {t("Equalizer graph error: {message}", { message: audio.eqError })}
+                {t("Equalizer graph error: {message}", { message: deviceText(audio.eqError) })}
               </p>
               <Button
                 variant="ghost"

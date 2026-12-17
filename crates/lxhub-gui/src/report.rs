@@ -171,17 +171,19 @@ mod tests {
 
     #[test]
     fn report_includes_device_facts_without_sensitive_data() {
-        let mut snapshot = DeviceSnapshot::default();
-        snapshot.path = "/dev/hidraw3".into();
-        snapshot.model_id = "g502x-plus".into();
-        snapshot.device_name = "Logitech G502 X PLUS".into();
+        let mut snapshot = DeviceSnapshot {
+            path: "/dev/hidraw3".into(),
+            model_id: "g502x-plus".into(),
+            device_name: "Logitech G502 X PLUS".into(),
+            battery_text: "87% · charging".into(),
+            current_dpi: 1600,
+            current_rate: lxhub_core::PollingRate::Hz1000,
+            active_profile_name: "FPS".into(),
+            ..DeviceSnapshot::default()
+        };
         snapshot.capabilities.rgb_zones = 8;
         snapshot.capabilities.button_count = 13;
         snapshot.capabilities.has_battery = true;
-        snapshot.battery_text = "87% · charging".into();
-        snapshot.current_dpi = 1600;
-        snapshot.current_rate = lxhub_core::PollingRate::Hz1000;
-        snapshot.active_profile_name = "FPS".into();
 
         let report = build_report(&input_with(Some(&snapshot)));
         assert!(report.contains("LX-Hub Next diagnostics v9.9.9"));

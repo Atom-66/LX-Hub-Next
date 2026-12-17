@@ -197,6 +197,7 @@ struct MacroRuntime {
     recorder: Recorder,
     next_id: u64,
     capture_stop: Option<Arc<AtomicBool>>,
+    capture_handle: Option<JoinHandle<()>>,
     generation: u64,
     emitter: MacroEmitter,
     input_probe: InputProbe,
@@ -232,6 +233,7 @@ impl MacroRuntime {
             recorder: Recorder::new(),
             next_id: 1,
             capture_stop: None,
+            capture_handle: None,
             generation: 0,
             emitter,
             input_probe,
@@ -265,6 +267,7 @@ impl MacroRuntime {
             recorder: Recorder::new(),
             next_id: 1,
             capture_stop: None,
+            capture_handle: None,
             generation: 0,
             emitter,
             input_probe,
@@ -316,23 +319,39 @@ impl MacroRuntime {
         self.capture_stop.is_some()
     }
 
-    fn ensure_listener(&mut self, tx: &Sender<ServiceInput>) {
+    fn ensure_listener(&mut self, tx: &Sender<ServiceInput>) -> Result<(), String> {
         if self.listener_active() {
-            return;
+            return Ok(());
         }
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
         let stop = Arc::new(AtomicBool::new(false));
-        self.capture_stop = Some(stop.clone());
         let sender = tx.clone();
-        let _ = std::thread::Builder::new()
+        let stop_thread = stop.clone();
+        match std::thread::Builder::new()
             .name("lxhub-input-spy".into())
-            .spawn(move || run_listener(sender, generation, stop));
+            .spawn(move || run_listener(sender, generation, stop_thread))
+        {
+            Ok(handle) => {
+                self.capture_stop = Some(stop);
+                self.capture_handle = Some(handle);
+                Ok(())
+            }
+            Err(err) => {
+                self.capture_stop = None;
+                self.capture_handle = None;
+                self.generation = self.generation.wrapping_add(1);
+                Err(format!("Failed to start input listener thread: {err}"))
+            }
+        }
     }
 
     fn stop_listener(&mut self) {
         if let Some(stop) = self.capture_stop.take() {
             stop.store(true, Ordering::Relaxed);
+        }
+        if let Some(handle) = self.capture_handle.take() {
+            let _ = handle.join();
         }
         self.generation = self.generation.wrapping_add(1);
     }
@@ -458,9 +477,13 @@ impl MacroRuntime {
             self.toast("Input recording is unavailable on this system", true);
             return;
         }
+        if let Err(err) = self.ensure_listener(tx) {
+            self.publish();
+            self.toast(err, true);
+            return;
+        }
         self.recording = true;
         self.recorder = Recorder::new();
-        self.ensure_listener(tx);
         self.publish();
         self.toast("Recording started. Press Pause to finish.", false);
     }
@@ -491,8 +514,13 @@ impl MacroRuntime {
                 self.toast("Button Spy needs readable /dev/input devices", true);
                 return;
             }
+            if let Err(err) = self.ensure_listener(tx) {
+                self.spy_enabled = false;
+                self.publish();
+                self.toast(err, true);
+                return;
+            }
             self.spy_enabled = true;
-            self.ensure_listener(tx);
         } else {
             self.spy_enabled = false;
             if !self.recording {
@@ -516,7 +544,7 @@ impl MacroRuntime {
                         }
                     }
                     self.spy_enabled = false;
-                    self.capture_stop = None;
+                    self.stop_listener();
                     let message = self
                         .input
                         .message
@@ -536,7 +564,7 @@ impl MacroRuntime {
                     }
                 }
                 self.spy_enabled = false;
-                self.capture_stop = None;
+                self.stop_listener();
                 self.publish();
                 self.toast(message, true);
                 let _ = tx;

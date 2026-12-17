@@ -49,6 +49,7 @@ pub enum MacroStep {
 }
 
 impl MacroStep {
+    #[cfg(test)]
     pub fn delay_ms(&self) -> u16 {
         match self {
             MacroStep::Key { delay_ms, .. }

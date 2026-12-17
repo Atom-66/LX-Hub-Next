@@ -52,11 +52,10 @@ pub fn devices() -> Result<(), String> {
             info.product_id,
             info.device_name
         );
-        if let Ok(registry) = &registry {
-            if let Some(lookup) = registry.lookup(info.vendor_id, info.product_id).into_iter().next()
-            {
-                line.push_str(&format!("  -> {} ({})", lookup.device.id, lookup.kind.as_str()));
-            }
+        if let Ok(registry) = &registry
+            && let Some(lookup) = registry.lookup(info.vendor_id, info.product_id).into_iter().next()
+        {
+            line.push_str(&format!("  -> {} ({})", lookup.device.id, lookup.kind.as_str()));
         }
         println!("{line}");
     }

@@ -18,18 +18,20 @@
     <p>Features:</p>
     <ul>
       <li>Direct HID++ 2.0 / 4.2 transport over /dev/hidraw*</li>
-      <li>DPI stage ruler, polling rate and sensitivity tuning</li>
+      <li>DPI stage ruler with default/sniper markers, polling rate (including 0x8061 up to 2000 Hz where supported)</li>
       <li>Button assignments with Primary and G-Shift layers</li>
-      <li>Onboard profile backup, restore and editing</li>
-      <li>Audio controls with 5-band onboard DAC EQ and PipeWire mixer fallback</li>
-      <li>G-series keyboard Game Mode, G-Keys, M-Keys and lighting controls where supported</li>
+      <li>Onboard profile copy, export, import, auto-initialization, backup, restore and editing</li>
+      <li>Audio controls with a 5-band PipeWire filter-chain EQ graph, explicit routing, playback controls and PipeWire/PulseAudio mixer fallback</li>
+      <li>G-series keyboard Game Mode, G-Keys, M-Keys and lighting controls including basic 0x8081 per-key RGB where supported</li>
+      <li>Automation rules matched by Valve GSI game name, live RGB lighting effects and local macro library/recorder/Button Spy (macro playback and input grabbing not yet implemented)</li>
+      <li>Manual update check on request and opt-in freedesktop desktop notifications</li>
       <li>Strict capability-driven UI with English and Polish localization</li>
-      <li>Live RGB lighting effects and privacy-safe diagnostics</li>
+      <li>Privacy-safe diagnostics and bundled offline SVG schematics for 13 mouse models</li>
       <li>Modular devices/**/*.toml descriptors for mice, audio devices and keyboards</li>
     </ul>
   </description>
   <launchable type="desktop-id">pl.atomicmc.lxhub.desktop</launchable>
-  <url type="homepage">https://atomicmc.pl</url>
+  <url type="homepage">https://lxhub.atomicmc.pl/</url>
   <url type="bugtracker">https://github.com/Atom-66/LX-Hub-Next/issues</url>
   <url type="vcs-browser">https://github.com/Atom-66/LX-Hub-Next</url>
   <provides>

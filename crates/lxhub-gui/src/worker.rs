@@ -35,6 +35,7 @@ struct Worker {
     session: Option<Session>,
     automation: AutomationManager,
     automation_lighting_driven: bool,
+    last_devices: Option<Vec<DeviceEntry>>,
 }
 
 impl Worker {
@@ -46,6 +47,7 @@ impl Worker {
             session: None,
             automation,
             automation_lighting_driven: false,
+            last_devices: None,
         }
     }
 
@@ -69,7 +71,7 @@ impl Worker {
         loop {
             match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                 Err(RecvTimeoutError::Timeout) => {
-                    self.poll_battery();
+                    self.refresh_devices(false);
                     deadline = Instant::now() + interval;
                 }
                 Ok(command @ (Command::SelectDevice(_) | Command::RefreshDevices)) => {
@@ -96,7 +98,7 @@ impl Worker {
 
     fn handle(&mut self, command: Command) {
         match command {
-            Command::RefreshDevices => self.refresh_devices(),
+            Command::RefreshDevices => self.refresh_devices(true),
             Command::SelectDevice(path) => {
                 self.session = None;
                 self.open_device(&path);
@@ -571,15 +573,18 @@ fn collect_device_entries(
 }
 
 impl Worker {
-    fn refresh_devices(&mut self) {
+    fn refresh_devices(&mut self, announce: bool) {
         let entries = collect_device_entries(discover_devices(), self.registry.as_ref());
+        let changed = self.last_devices.as_ref() != Some(&entries);
 
         if self.session.as_ref().is_some_and(|s| !entries.iter().any(|e| e.path == s.snapshot.path)) {
             self.session = None;
             self.sync_automation_device();
             self.emit(Event::Disconnected);
         }
-        let auto = if self.session.is_none() {
+        // Periodic background reconciliation reconnects only when the visible
+        // node list changes, avoiding retry/toast loops for a failing device.
+        let auto = if self.session.is_none() && (announce || changed) {
             entries
                 .iter()
                 .find(|entry| entry.accessible && entry.supported)
@@ -589,13 +594,16 @@ impl Worker {
             None
         };
         let empty = entries.is_empty();
-        self.emit(Event::Devices(entries));
+        if changed {
+            self.last_devices = Some(entries.clone());
+            self.emit(Event::Devices(entries));
+        }
 
         if let Some(path) = auto {
             self.open_device(&path);
         } else if self.session.is_some() {
             self.poll_battery();
-        } else if empty && self.session.is_none() {
+        } else if announce && empty && self.session.is_none() {
             self.toast("No supported Logitech device found", true);
         }
     }

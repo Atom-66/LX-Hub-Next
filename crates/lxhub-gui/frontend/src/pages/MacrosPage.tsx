@@ -113,7 +113,7 @@ function clampDelay(value: string): number {
 }
 
 export function MacrosPage() {
-  const { t } = useLanguage();
+  const { t, deviceText } = useLanguage();
   const { state, dispatch, call } = useApp();
   const { device, macros, macroCapture, spyButtons } = state;
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -317,13 +317,19 @@ export function MacrosPage() {
           subtitle={t("Record, edit and bind application macros.")}
         />
 
+        <Card className="border-warning/30 bg-warning/5">
+          <p className="text-[11px] leading-relaxed text-warning">
+            {t("Macro playback is not implemented yet. Saved macros can be recorded, edited and bound, but LX-Hub does not execute them or grab input.")}
+          </p>
+        </Card>
+
         {macroState?.error ? (
           <Card className="border-danger/40">
             <p className="text-xs font-semibold text-danger">
               {t("Macro library unavailable")}
             </p>
             <p className="mt-1 text-[11px] leading-relaxed text-inkFaint">
-              {macroState.error}
+              {deviceText(macroState.error)}
             </p>
             <p className="mt-2 text-[11px] leading-relaxed text-inkFaint">
               {t("The existing file is left untouched until it is repaired.")}
@@ -672,7 +678,7 @@ export function MacrosPage() {
           <SectionTitle
             icon={<RefreshCw size={16} />}
             title={t("Macro binding")}
-            subtitle={t("Bind this macro to a button slot.")}
+            subtitle={t("Store this macro on a button slot for future playback.")}
           />
           {device?.connected ? (
             <div className="flex flex-col gap-3">
@@ -746,11 +752,11 @@ export function MacrosPage() {
               {t("uinput access is unavailable")}
             </p>
             <p className="mt-1 text-[11px] leading-relaxed text-inkFaint">
-              {t("Editing and saving macros still work, but input injection is unavailable until /dev/uinput permissions are fixed.")}
+              {t("Input injection is not wired to macro playback yet. This permission check is informational until playback is implemented.")}
             </p>
             {macroState.uinput.message ? (
               <p className="mt-1 font-mono text-[10px] leading-relaxed text-inkFaint">
-                {macroState.uinput.message}
+                {deviceText(macroState.uinput.message)}
               </p>
             ) : null}
           </Card>

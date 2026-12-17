@@ -337,6 +337,7 @@ pub struct AutomationView {
 /// The event envelope pushed to the WebView over the `lxhub://event` channel.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
+#[allow(clippy::large_enum_variant)] // Wire DTO variants stay unboxed to preserve the existing JSON shape and callers.
 pub enum UiEvent {
     Busy {
         busy: bool,
@@ -824,7 +825,6 @@ mod tests {
             active_profile_slot: 0,
             active_profile_name: "Default".into(),
             battery_text: "80%".into(),
-            led_zones: 2,
             dpi_stages: vec![DpiLevel::uniform(400), DpiLevel::uniform(1600)],
             buttons: vec![ButtonAssignment::new(6, ButtonAction::GShift)],
             gshift_buttons: vec![ButtonAssignment::new(
@@ -1022,7 +1022,6 @@ mod tests {
         snapshot.capabilities.has_smartshift = false;
         snapshot.has_hi_res_wheel = false;
         snapshot.capabilities.rgb_zones = 0;
-        snapshot.led_zones = 0;
         snapshot.capabilities.has_battery = false;
         snapshot.has_dpi = false;
         snapshot.has_report_rate = false;

@@ -21,9 +21,15 @@ export function isKeyboardCategory(device: SnapshotView | null): boolean {
   return categoryOf(device) === "keyboard";
 }
 
-/** Whether the active device exposes controllable RGB lighting zones. */
-export function supportsLighting(device: SnapshotView | null): boolean {
+/** Whether the active device exposes host-driven zone lighting. */
+export function supportsLiveLighting(device: SnapshotView | null): boolean {
   return Boolean(device?.connected && device.hasRgb && device.rgbZones > 0);
+}
+
+/** Whether the active device exposes controllable RGB lighting. */
+export function supportsLighting(device: SnapshotView | null): boolean {
+  if (!device?.connected) return false;
+  return supportsLiveLighting(device) || Boolean(device.keyboard?.hasPerKeyRgb);
 }
 
 /** Ordered list of pages the active device actually supports. */
@@ -42,7 +48,12 @@ export function visibleTabs(device: SnapshotView | null): Tab[] {
   } else if (category === "headset" || category === "microphone") {
     const audio = device?.audio;
     if (audio?.hasEq) tabs.push("equalizer");
-    if (audio?.hasSidetone || audio?.hasMicGain || audio?.hasMicMute) {
+    if (
+      audio?.hasSidetone ||
+      audio?.hasMicGain ||
+      audio?.hasMicMute ||
+      audio?.hasAutoSleep
+    ) {
       tabs.push("microphone");
     }
   } else if (category === "keyboard") {
@@ -52,7 +63,10 @@ export function visibleTabs(device: SnapshotView | null): Tab[] {
     if (device?.keyboard.hasGameMode) {
       tabs.push("gameMode");
     }
-    if ((device?.keyboard.gKeyCount ?? 0) > 0) {
+    if (
+      (device?.keyboard.gKeyCount ?? 0) > 0 ||
+      (device?.keyboard.mKeyCount ?? 0) > 0
+    ) {
       tabs.push("gkeys");
     }
   }
@@ -67,7 +81,12 @@ export function defaultTab(device: SnapshotView | null): Tab {
   if (category === "headset" || category === "microphone") {
     const audio = device?.audio;
     if (audio?.hasEq) return "equalizer";
-    if (audio?.hasSidetone || audio?.hasMicGain || audio?.hasMicMute) {
+    if (
+      audio?.hasSidetone ||
+      audio?.hasMicGain ||
+      audio?.hasMicMute ||
+      audio?.hasAutoSleep
+    ) {
       return "microphone";
     }
     return "settings";
@@ -76,14 +95,21 @@ export function defaultTab(device: SnapshotView | null): Tab {
   if (category === "keyboard") {
     if (supportsLighting(device)) return "lighting";
     if (device?.keyboard.hasGameMode) return "gameMode";
-    if ((device?.keyboard.gKeyCount ?? 0) > 0) return "gkeys";
+    if (
+      (device?.keyboard.gKeyCount ?? 0) > 0 ||
+      (device?.keyboard.mKeyCount ?? 0) > 0
+    ) {
+      return "gkeys";
+    }
     return "settings";
   }
   return "settings";
 }
 
+export type CategoryLabel = "Mouse" | "Headset" | "Microphone" | "Keyboard" | "Device";
+
 /** Human-readable category label for pills and headers. */
-export function categoryLabel(device: SnapshotView | null) {
+export function categoryLabel(device: SnapshotView | null): CategoryLabel {
   switch (categoryOf(device)) {
     case "mouse":
       return "Mouse";

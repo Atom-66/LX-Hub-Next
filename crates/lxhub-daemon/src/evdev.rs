@@ -374,7 +374,7 @@ impl InputCapture {
                     return Err(format!("poll /dev/input: {err}"));
                 }
             }
-            return Ok(());
+            Ok(())
         }
         #[cfg(not(target_os = "linux"))]
         {

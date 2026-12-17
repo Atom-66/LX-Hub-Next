@@ -163,7 +163,7 @@ export interface SnapshotView {
   supportsProfileAutoInit: boolean;
   /** True when the device exposes AdjustableDpi (0x2201). */
   hasDpi: boolean;
-  /** True when the device exposes Adjustable Report Rate (0x8060). */
+  /** True when the device exposes Adjustable/Extended Report Rate (0x8060/0x8061). */
   hasReportRate: boolean;
   /** Maximum DPI stages the onboard profile format can store. */
   maxDpiStages: number;

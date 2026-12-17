@@ -19,7 +19,7 @@ HID++ access requires read/write permission on the matching `/dev/hidraw*` nodes
 | `crates/lxhub-hidpp` | HID++ 2.0 / 4.2 transport, feature discovery, and onboard-memory codecs. |
 | `crates/lxhub-devices` | Descriptor schema and registry loader for `devices/**/*.toml`. |
 | `crates/lxhub-audio` | Audio device profiles, equalizer, and mixer support. |
-| `crates/lxhub-daemon` | Lighting, macros, rules, D-Bus IPC, and udev rule generation. |
+| `crates/lxhub-daemon` | Shared lighting/GSI/rules, macro planning/input capture, D-Bus notification helper, and udev generation library embedded by the GUI. |
 | `crates/lxhub-cli` | The `lxhub` command-line tool. |
 | `crates/lxhub-gui` | Tauri v2 desktop app and its Vite/React frontend. |
 | `devices/**/*.toml` | Declarative descriptors for mice, keyboards, audio, and other supported devices. |
@@ -42,7 +42,7 @@ Most new devices need only a TOML descriptor, with no changes to core crates. Fo
 
 ## Localization
 
-English is the default interface language. User-facing UI strings are keyed by their English source text in `crates/lxhub-gui/frontend/src/locales/en.ts` and translated in `pl.ts`; update both catalogs when adding or changing UI text. The language switcher persists the selection under `lxhub.language`.
+English is the default interface language. User-facing UI strings are keyed by their English source text in `crates/lxhub-gui/frontend/src/locales/en.ts` and translated in `pl.ts`; update both catalogs when adding or changing UI text. Backend worker/error messages displayed in the UI are translated through `locales/devicePl.ts`, so add Polish entries there for new user-visible Rust strings. The language switcher persists the selection under `lxhub.language`.
 
 ## Development-Only Tools
 

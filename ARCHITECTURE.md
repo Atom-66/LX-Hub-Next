@@ -8,17 +8,24 @@
 | `crates/lxhub-hidpp` | Clean-room HID++ 2.0 / 4.2 transport over Linux `/dev/hidraw*`, feature discovery, onboard memory codecs, CRC-16, and mouse/keyboard feature handlers. |
 | `crates/lxhub-audio` | Audio device profiles, HID++ headset handlers, PipeWire `filter-chain` EQ generation, and `pactl` mixer fallback for controls not exposed over HID++. |
 | `crates/lxhub-devices` | Declarative descriptor schema and registry loader for `devices/**/*.toml`, covering mice, audio devices and keyboards. |
-| `crates/lxhub-daemon` | Background engine: live lighting effects (PipeWire screen, audio, Valve GSI, Proton bridge), app macros (`uinput`), active-window/Steam rules, D-Bus IPC, and generated udev rules. |
+| `crates/lxhub-daemon` | Shared automation/protocol library embedded by the GUI (no separate daemon binary): live lighting effects (PipeWire screen/audio sampling, Valve GSI), GSI game-name rules, macro planning and passive input capture, D-Bus notification helper, and generated udev rules. Macro playback/input grabbing is not wired into the GUI yet. |
 | `crates/lxhub-cli` | Fast `lxhub` CLI binary (device listing, diagnostics, profiles, DPI, bindings, backup/restore). |
 | `crates/lxhub-gui` | Native Tauri v2 desktop app (`frontend/` = Vite + React + TypeScript + Tailwind) with a 3-pane layout, capability-driven controls, EN/PL localization, mouse stage, `ipc.rs` command handlers, and a dedicated HID++ worker thread feeding `lxhub://event` updates. |
 
 ## Device Categories
 
-- **Mice** live in `devices/*.toml` and use HID++ 2.0 / 4.2 over `/dev/hidraw*` for DPI, polling, assignments, onboard profiles and lighting.
-- **Audio** lives in `devices/audio/*.toml`. Headsets expose a 5-band onboard DAC EQ (`80 / 240 / 750 / 2200 / 6600 Hz`, `-12` to `+12 dB`); PipeWire/PulseAudio mixer support covers controls not exposed over HID++ and devices without a HID++ interface such as the Blue Yeti.
-- **Keyboards** live in `devices/keyboards/*.toml`. HID++ support covers Game Mode (`0x4522`), G-Keys (`0x8010`), M-Keys (`0x8020`) and brightness/effects through `ColorLedEffects` (`0x8070`). Descriptors may declare non-HID++ devices such as the G213 (GLightsync, no Game Mode/G-keys/per-key RGB), which is recognized as descriptor-only rather than exposing HID++ controls.
+- **Mice** live in `devices/*.toml` and use HID++ 2.0 / 4.2 over `/dev/hidraw*` for DPI, polling (including extended report rate `0x8061` up to 2000 Hz), assignments, onboard profiles and lighting. Thirteen models use bundled local SVG schematics in the GUI; six G502 models use optional CDN photos with the generic vector fallback.
+- **Audio** lives in `devices/audio/*.toml`. Headsets expose a 5-band EQ (`80 / 240 / 750 / 2200 / 6600 Hz`, `-12` to `+12 dB`) applied through a managed per-device PipeWire filter-chain graph, plus explicit sink/source routing and playback volume/mute. PipeWire/PulseAudio mixer support covers controls not exposed over HID++ and devices without a HID++ interface such as the Blue Yeti.
+- **Keyboards** live in `devices/keyboards/*.toml`. HID++ support covers Game Mode (`0x4522`), G-Keys (`0x8010`), M-Keys (`0x8020`), brightness/effects through `ColorLedEffects` (`0x8070`) and basic per-key RGB (`0x8081`). Descriptors may declare non-HID++ devices such as the G213 (GLightsync, no Game Mode/G-keys/per-key RGB), which is recognized as descriptor-only rather than exposing HID++ controls.
 
 The UI is capability-driven: unsupported features are hidden based on descriptor data and live HID++ probing. Keyboard HID++ handlers are covered by mock-transport tests; physical-hardware verification varies by model.
+
+## Automation, Macros and Updates
+
+- The GUI embeds the automation runtime: persisted rules match the Valve GSI game name (delivered as window-title context) to onboard profiles or live lighting. Process and Steam app ID triggers require focused-window detection, which is not wired yet and is disabled in the rule editor.
+- Live lighting includes colour wave, DPI state, PipeWire screen/audio sampling and GSI game state; the GSI HTTP listener binds to loopback only and reports bind/port collisions in the UI.
+- Macro library CRUD, passive recording and Button Spy run locally. Macro playback and input grabbing are **not implemented yet**, so stored macro button bindings are not executed.
+- The update checker contacts GitHub Releases only when the user clicks it. Desktop notifications are opt-in and use the local freedesktop D-Bus service.
 
 ## UI and Development Modes
 
@@ -35,4 +42,4 @@ The UI is capability-driven: unsupported features are hidden based on descriptor
 2. `lxhub-hidpp` + `lxhub-audio` (HID++ transport and feature handlers, audio profiles/EQ/mixer)
 3. `lxhub-cli` (end-to-end verification on available hardware)
 4. `lxhub-gui` (Tauri v2 3-pane app with mouse, audio, keyboard, diagnostics, settings and about pages)
-5. `lxhub-daemon` (live lighting, macros, window/game rules, tray/autostart)
+5. `lxhub-daemon` (shared live lighting, macro planner/input capture, GSI/rules, udev generation) embedded by `lxhub-gui`

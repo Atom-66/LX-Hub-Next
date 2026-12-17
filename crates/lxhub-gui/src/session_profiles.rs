@@ -394,8 +394,10 @@ mod tests {
     }
 
     fn test_session() -> Session {
-        let mut snapshot = DeviceSnapshot::default();
-        snapshot.has_onboard_profiles = true;
+        let snapshot = DeviceSnapshot {
+            has_onboard_profiles: true,
+            ..DeviceSnapshot::default()
+        };
         Session {
             device: None,
             battery_caps: None,

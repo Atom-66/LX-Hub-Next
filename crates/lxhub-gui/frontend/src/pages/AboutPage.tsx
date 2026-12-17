@@ -66,7 +66,7 @@ export function AboutPage() {
                 {t("Website")}
               </div>
               <div className="mt-1 select-all break-all font-mono text-xs text-accent">
-                {info?.siteUrl ?? "https://atomicmc.pl"}
+                {info?.siteUrl ?? "https://lxhub.atomicmc.pl"}
               </div>
             </div>
             <div className="rounded-2xl border border-line bg-card/80 px-4 py-3 text-left">
@@ -74,7 +74,7 @@ export function AboutPage() {
                 {t("Repository")}
               </div>
               <div className="mt-1 select-all break-all font-mono text-xs text-accent">
-                {info?.repoUrl ?? "https://github.com/Atom-66/LX-Hub"}
+                {info?.repoUrl ?? "https://github.com/Atom-66/LX-Hub-Next"}
               </div>
             </div>
           </div>

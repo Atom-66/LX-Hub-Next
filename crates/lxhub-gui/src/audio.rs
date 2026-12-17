@@ -657,10 +657,10 @@ impl Drop for AudioControl {
 }
 
 fn reconcile_selection(candidates: &[AudioNode], current: Option<String>) -> Option<String> {
-    if let Some(name) = current {
-        if candidates.iter().any(|node| node.name == name) {
-            return Some(name);
-        }
+    if let Some(name) = current
+        && candidates.iter().any(|node| node.name == name)
+    {
+        return Some(name);
     }
     if candidates.len() == 1 {
         candidates.first().map(|node| node.name.clone())
@@ -685,15 +685,15 @@ fn sanitize_key(raw: &str) -> String {
 /// Resolves the LX-Hub config directory (`LXHUB_CONFIG_DIR`, `$XDG_CONFIG_HOME`,
 /// or `$HOME/.config/lx-hub`).
 pub fn config_dir() -> Option<PathBuf> {
-    if let Ok(dir) = std::env::var("LXHUB_CONFIG_DIR") {
-        if !dir.is_empty() {
-            return Some(PathBuf::from(dir));
-        }
+    if let Ok(dir) = std::env::var("LXHUB_CONFIG_DIR")
+        && !dir.is_empty()
+    {
+        return Some(PathBuf::from(dir));
     }
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        if !xdg.is_empty() {
-            return Some(PathBuf::from(xdg).join("lx-hub"));
-        }
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
+        && !xdg.is_empty()
+    {
+        return Some(PathBuf::from(xdg).join("lx-hub"));
     }
     let home = std::env::var("HOME").ok()?;
     Some(PathBuf::from(home).join(".config").join("lx-hub"))

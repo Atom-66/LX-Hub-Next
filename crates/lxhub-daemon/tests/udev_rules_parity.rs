@@ -9,7 +9,7 @@ use lxhub_devices::DeviceRegistry;
 
 /// Loads the same registry the `gen_udev` example uses (devices/ + devices/audio/
 /// + devices/keyboards/), deterministically ignoring the `LXHUB_DEVICES_DIR`
-/// override.
+///   override.
 fn registry() -> DeviceRegistry {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../devices");
     let mut registry = DeviceRegistry::load_dir(&root).expect("devices/ dir loads");

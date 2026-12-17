@@ -43,12 +43,11 @@ fn select_auto(
         return Err(format!("HID++ device(s) found ({paths}) but not accessible; check permissions"));
     }
     // Prefer a node whose VID/PID maps to a known model descriptor.
-    if let Some(registry) = registry {
-        if let Some(matched) =
+    if let Some(registry) = registry
+        && let Some(matched) =
             accessible.iter().find(|info| !registry.lookup(info.vendor_id, info.product_id).is_empty())
-        {
-            return Ok(matched.clone());
-        }
+    {
+        return Ok(matched.clone());
     }
     Ok(accessible[0].clone())
 }
