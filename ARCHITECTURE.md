@@ -4,16 +4,35 @@
 
 | Crate | Responsibility |
 |---|---|
-| `crates/lxhub-core` | Central brand constants, hardware-agnostic domain models (DPI, buttons, profiles, macros, capabilities). |
-| `crates/lxhub-hidpp` | Clean-room HID++ 2.0 / 4.2 transport over Linux `/dev/hidraw*`, feature discovery, onboard memory codecs & CRC-16. |
-| `crates/lxhub-devices` | Declarative `devices/*.toml` schema & loader so any Logitech/HID++ mouse family can be added without modifying core code. |
-| `crates/lxhub-daemon` | Background engine: live lighting effects (PipeWire screen, audio, Valve GSI, Proton bridge), app macros (`uinput`), active-window/Steam rules, D-Bus IPC. |
+| `crates/lxhub-core` | Central brand constants, hardware-agnostic domain models (DPI, buttons, profiles, macros, capabilities) and shared audio EQ math. |
+| `crates/lxhub-hidpp` | Clean-room HID++ 2.0 / 4.2 transport over Linux `/dev/hidraw*`, feature discovery, onboard memory codecs, CRC-16, and mouse/keyboard feature handlers. |
+| `crates/lxhub-audio` | Audio device profiles, HID++ headset handlers, PipeWire `filter-chain` EQ generation, and `pactl` mixer fallback for controls not exposed over HID++. |
+| `crates/lxhub-devices` | Declarative descriptor schema and registry loader for `devices/**/*.toml`, covering mice, audio devices and keyboards. |
+| `crates/lxhub-daemon` | Background engine: live lighting effects (PipeWire screen, audio, Valve GSI, Proton bridge), app macros (`uinput`), active-window/Steam rules, D-Bus IPC, and generated udev rules. |
 | `crates/lxhub-cli` | Fast `lxhub` CLI binary (device listing, diagnostics, profiles, DPI, bindings, backup/restore). |
-| `crates/lxhub-gui` | Native Tauri v2 desktop app (`frontend/` = Vite + React + TypeScript + Tailwind) with a 3-pane layout, vector mouse stage, `ipc.rs` command handlers, and a dedicated HID++ worker thread feeding `lxhub://event` updates. |
+| `crates/lxhub-gui` | Native Tauri v2 desktop app (`frontend/` = Vite + React + TypeScript + Tailwind) with a 3-pane layout, capability-driven controls, EN/PL localization, mouse stage, `ipc.rs` command handlers, and a dedicated HID++ worker thread feeding `lxhub://event` updates. |
 
-## Recommended Build Order (for DeepSeek)
-1. `lxhub-core` + `lxhub-devices` (domain types, TOML loader, unit tests)
-2. `lxhub-hidpp` (hidraw transport, IRoot/IFeatureSet, DPI/report rate/battery/onboard memory)
-3. `lxhub-cli` (end-to-end verification on real mouse hardware)
-4. `lxhub-gui` (Tauri v2 3-pane app: Sensitivity, Assignments, Profiles, Lighting, Diagnostics, Devices, About)
+## Device Categories
+
+- **Mice** live in `devices/*.toml` and use HID++ 2.0 / 4.2 over `/dev/hidraw*` for DPI, polling, assignments, onboard profiles and lighting.
+- **Audio** lives in `devices/audio/*.toml`. Headsets expose a 5-band onboard DAC EQ (`80 / 240 / 750 / 2200 / 6600 Hz`, `-12` to `+12 dB`); PipeWire/PulseAudio mixer support covers controls not exposed over HID++ and devices without a HID++ interface such as the Blue Yeti.
+- **Keyboards** live in `devices/keyboards/*.toml`. HID++ support covers Game Mode (`0x4522`), G-Keys (`0x8010`), M-Keys (`0x8020`) and brightness/effects through `ColorLedEffects` (`0x8070`). Descriptors may declare non-HID++ devices such as the G213 (GLightsync, no Game Mode/G-keys/per-key RGB), which is recognized as descriptor-only rather than exposing HID++ controls.
+
+The UI is capability-driven: unsupported features are hidden based on descriptor data and live HID++ probing. Keyboard HID++ handlers are covered by mock-transport tests; physical-hardware verification varies by model.
+
+## UI and Development Modes
+
+- English is the default UI language and Polish is available through a persistent switcher stored under `lxhub.language`.
+- The mouse visual calibration overlay is development-only. The frontend gates it with `import.meta.env.DEV`, while the corresponding Tauri commands are gated with `#[cfg(debug_assertions)]`; neither is exposed in production builds.
+
+## Permissions
+
+`udev/70-lx-hub.rules` is generated from all descriptors under `devices/`, `devices/audio/` and `devices/keyboards/` using `cargo run -p lxhub-daemon --example gen_udev`. It scopes `/dev/hidraw*` access strictly to the declared Logitech VID/PIDs.
+
+## Recommended Build Order
+
+1. `lxhub-core` + `lxhub-devices` (domain types, TOML loader, unit tests for all categories)
+2. `lxhub-hidpp` + `lxhub-audio` (HID++ transport and feature handlers, audio profiles/EQ/mixer)
+3. `lxhub-cli` (end-to-end verification on available hardware)
+4. `lxhub-gui` (Tauri v2 3-pane app with mouse, audio, keyboard, diagnostics, settings and about pages)
 5. `lxhub-daemon` (live lighting, macros, window/game rules, tray/autostart)

@@ -40,6 +40,14 @@ Most new devices need only a TOML descriptor, with no changes to core crates. Fo
    ```
    Keep `udev/70-lx-hub.rules` in sync with `devices/**/*.toml`; `crates/lxhub-daemon/tests/udev_rules_parity.rs` checks this byte-for-byte.
 
+## Localization
+
+English is the default interface language. User-facing UI strings are keyed by their English source text in `crates/lxhub-gui/frontend/src/locales/en.ts` and translated in `pl.ts`; update both catalogs when adding or changing UI text. The language switcher persists the selection under `lxhub.language`.
+
+## Development-Only Tools
+
+The mouse visual calibration overlay is available only in development: the frontend gates it with `import.meta.env.DEV` and the Tauri commands are compiled only with `#[cfg(debug_assertions)]`. Keep it gated out of production builds; do not expose calibration commands or UI in release mode.
+
 ## Local Checks Before Opening a PR
 
 From the repository root, install and build the frontend, then run the Rust checks:

@@ -21,7 +21,7 @@ Some mouse models in `devices/*.toml` carry a `visual.photo_url` pointing to a p
 ## Privacy
 
 - **Zero telemetry, zero analytics, zero cookies.** LX-Hub does not collect, transmit or sell any usage data.
-- All device communication happens locally over `/dev/hidraw*`.
+- Device control happens locally over `/dev/hidraw*` and, for audio controls not exposed over HID++ or devices without a HID++ interface, through local PipeWire/PulseAudio.
 - The diagnostics report (`lxhub diagnose` / the Diagnostics page) is privacy-safe: it reports device presence, HID++ feature availability and onboard profile health, but **never** includes serial numbers, raw HID report-descriptor bytes, or udev rule contents.
 - The optional live-lighting integrations (PipeWire screen/audio sampling and the Valve GSI HTTP server) run entirely on the local machine. The GSI server binds to `127.0.0.1` only and is disabled unless configured.
 - The static website at <https://atomicmc.pl> sets no cookies and loads no third-party trackers or analytics.

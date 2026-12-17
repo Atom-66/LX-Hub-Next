@@ -5,7 +5,8 @@
 ## Affected crates / devices
 
 - Crates:
-- `devices/` descriptors:
+- Device categories: [ ] Mouse [ ] Audio [ ] Keyboard
+- `devices/**/*.toml` descriptors (mice, `devices/audio/`, `devices/keyboards/`):
 
 ## Testing
 

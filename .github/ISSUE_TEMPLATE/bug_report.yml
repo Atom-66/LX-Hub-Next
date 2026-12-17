@@ -15,17 +15,21 @@ body:
     validations:
       required: true
   - type: dropdown
+    id: category
+    attributes:
+      label: Device category
+      options:
+        - Mouse
+        - Audio
+        - Keyboard
+    validations:
+      required: true
+  - type: input
     id: model
     attributes:
-      label: Mouse model
-      options:
-        - Logitech G502 HERO
-        - Logitech G502 LIGHTSPEED
-        - Logitech G502 Proteus Spectrum
-        - Logitech G502 X
-        - Logitech G502 X LIGHTSPEED
-        - Logitech G502 X PLUS
-        - Other / unknown
+      label: Device model
+      description: "Model name and, if known, its descriptor path under devices/**/*.toml (mice, devices/audio/ or devices/keyboards/)."
+      placeholder: "Logitech G502 X PLUS (devices/g502x-plus.toml)"
     validations:
       required: true
   - type: input
@@ -42,7 +46,10 @@ body:
       options:
         - Desktop app (lxhub-gui)
         - CLI (lxhub)
+        - Audio (lxhub-audio / PipeWire)
+        - Keyboard controls (HID++)
         - Daemon (lighting / macros / rules)
+        - Device descriptors (devices/**/*.toml)
         - Packaging / install script
     validations:
       required: true

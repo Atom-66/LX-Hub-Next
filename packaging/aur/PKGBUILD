@@ -3,7 +3,7 @@
 pkgname=lxhub-git
 pkgver=0.1.0
 pkgrel=1
-pkgdesc="Native Rust + Tauri v2 control panel for Logitech HID++ mice"
+pkgdesc="Native Rust + Tauri v2 control panel for Logitech mice, audio devices and G-series keyboards"
 arch=('x86_64' 'aarch64')
 url="https://atomicmc.pl"
 license=('GPL-3.0-or-later')

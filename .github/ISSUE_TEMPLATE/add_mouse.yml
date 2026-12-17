@@ -1,17 +1,36 @@
-name: Add a mouse model
-description: Add support for a new Logitech HID++ mouse via a devices/*.toml descriptor.
+name: Add a device model
+description: Add support for a new Logitech HID++ mouse, audio device or G-series keyboard via a devices/**/*.toml descriptor.
 labels: [device, enhancement]
 body:
   - type: markdown
     attributes:
       value: |
-        Adding a mouse needs no core code changes — see `docs/adding-a-mouse.md`.
-        Fill in the details below and we can add a `devices/<model>.toml` descriptor.
+        Adding a device usually needs no core code changes — see `docs/adding-a-mouse.md` for the mouse descriptor walkthrough.
+        Place descriptors in `devices/` for mice, `devices/audio/` for audio devices, or `devices/keyboards/` for keyboards.
+        Fill in the details below and we can add the `devices/**/*.toml` descriptor.
+  - type: dropdown
+    id: category
+    attributes:
+      label: Device category
+      options:
+        - Mouse
+        - Audio
+        - Keyboard
+    validations:
+      required: true
   - type: input
     id: model-name
     attributes:
-      label: Mouse model name
-      placeholder: "Logitech G502 X PLUS"
+      label: Device model name
+      placeholder: "Logitech G502 X PLUS / Logitech G733 LIGHTSPEED / Logitech G915 TKL LIGHTSPEED"
+    validations:
+      required: true
+  - type: input
+    id: descriptor-path
+    attributes:
+      label: Suggested descriptor path
+      description: "For example devices/my-mouse.toml, devices/audio/my-headset.toml or devices/keyboards/my-keyboard.toml."
+      placeholder: "devices/my-device.toml"
     validations:
       required: true
   - type: input
@@ -21,50 +40,48 @@ body:
       placeholder: "USB 0xc095, wireless 0x4099, receiver 0xc547"
     validations:
       required: true
+  - type: textarea
+    id: capabilities
+    attributes:
+      label: Capabilities and hardware limits
+      description: Include relevant capabilities (for example buttons/DPI/profiles/lighting for mice; EQ/sidetone/mic controls/battery for audio; Game Mode/G-keys/per-key RGB/battery for keyboards) and any protocol limits such as non-HID++ or GLightsync hardware.
+    validations:
+      required: true
   - type: input
     id: buttons
     attributes:
-      label: Number of assignable buttons
+      label: Mouse assignable buttons (mouse only, if applicable)
       placeholder: "11"
     validations:
-      required: true
+      required: false
   - type: input
     id: dpi
     attributes:
-      label: DPI range (min / max / step)
+      label: Mouse DPI range (min / max / step; mouse only, if applicable)
       placeholder: "100 / 25600 / 50"
     validations:
-      required: true
+      required: false
   - type: input
     id: polling
     attributes:
-      label: Supported polling rates (Hz)
+      label: Supported polling rates (Hz; mouse only, if applicable)
       placeholder: "125, 250, 500, 1000"
     validations:
-      required: true
+      required: false
   - type: input
     id: profiles
     attributes:
-      label: Onboard profile slots
+      label: Mouse onboard profile slots (mouse only, if applicable)
       placeholder: "5"
     validations:
-      required: true
-  - type: dropdown
-    id: battery
-    attributes:
-      label: Battery powered?
-      options:
-        - "No"
-        - "Yes"
-    validations:
-      required: true
+      required: false
   - type: input
     id: rgb
     attributes:
-      label: RGB zone count
+      label: RGB zone count (if applicable)
       placeholder: "0"
     validations:
-      required: true
+      required: false
   - type: textarea
     id: diagnostics
     attributes:

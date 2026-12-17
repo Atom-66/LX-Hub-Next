@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Have an idea? Describe the problem you want solved, not just the solution.
-        Missing a mouse model? Use the **Add a mouse model** template instead.
+        Missing a mouse, audio or keyboard model? Use the **Add a device model** template instead and place descriptors under `devices/**/*.toml`.
   - type: textarea
     id: problem
     attributes:
@@ -28,8 +28,10 @@ body:
       options:
         - Desktop app (lxhub-gui)
         - CLI (lxhub)
+        - Audio (lxhub-audio / PipeWire)
+        - Keyboard controls (HID++)
         - Daemon (lighting / macros / rules)
-        - Device descriptors (devices/*.toml)
+        - Device descriptors (devices/**/*.toml)
         - Packaging / docs
     validations:
       required: true

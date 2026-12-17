@@ -55,7 +55,7 @@ footer{border-top:1px solid var(--line);margin-top:48px;padding:28px 0;color:var
   <h2>Privacy</h2>
   <ul>
     <li>Zero telemetry, zero analytics, zero cookies.</li>
-    <li>All device communication happens locally over <code>/dev/hidraw*</code>.</li>
+    <li>Device control happens locally over <code>/dev/hidraw*</code> and, for audio controls not exposed over HID++ or devices without a HID++ interface, through local PipeWire/PulseAudio.</li>
     <li>The diagnostics report never includes serial numbers, raw HID report-descriptor bytes, or udev rule contents.</li>
     <li>The optional Valve GSI HTTP server binds to <code>127.0.0.1</code> only and is disabled unless configured.</li>
     <li>This static website sets no cookies and loads no third-party trackers or analytics.</li>

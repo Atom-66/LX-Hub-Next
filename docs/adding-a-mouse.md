@@ -84,6 +84,8 @@ badge = [37.9, 29.7]
 
 Each spot needs a unique `button`, non-empty `label`, `x`/`y` within `0..100` and `side` of `left` or `right`. If you provide `polygon`, it must contain at least 3 `[x, y]` vertices within `0..100`.
 
+To adjust spots interactively, use the development-only calibration overlay: run the frontend dev server (for example `npm --prefix crates/lxhub-gui/frontend run dev` with a debug Tauri build), open the mouse stage with `?calibrate=1` or press `Ctrl+Shift+E`, and save the resulting coordinates. The overlay is gated by `import.meta.env.DEV` and its commands by `#[cfg(debug_assertions)]`, so it is not available in production builds.
+
 ## 5. Find the product IDs
 
 Run the CLI while the mouse is plugged in (or paired through its receiver):
@@ -104,7 +106,7 @@ For LIGHTSPEED/Bolt receivers, list the receiver's `idProduct` under `receiver_p
 ## 6. Validate and test
 
 ```bash
-# Rebuild the registry tests — this loads and validates every devices/*.toml
+# Rebuild the registry tests — this loads and validates every devices/**/*.toml
 cargo test -p lxhub-devices
 
 # Verify the mouse is discovered and matched
@@ -116,11 +118,12 @@ If a descriptor is malformed, `cargo test -p lxhub-devices` prints the exact val
 
 ## 7. Update the udev rule
 
-The packaged `udev/70-lx-hub.rules` is generated strictly from the descriptors under `devices/` and `devices/audio/`. After adding a mouse, regenerate it so the new PID is covered:
+The packaged `udev/70-lx-hub.rules` is generated strictly from the descriptors under `devices/`, `devices/audio/` and `devices/keyboards/`. After adding a mouse, regenerate it so the new PID is covered:
 
 ```bash
-cargo run -p lxhub-daemon --example gen_udev.
+cargo run -p lxhub-daemon --example gen_udev
+```
 
 ## 8. Submit a pull request
 
-Attach the new `devices/<model>.toml`, confirm `cargo test --workspace` passes, and include the `lxhub diagnose` output (privacy-safe) so we can verify the feature set. You can also open an issue with the **Add a mouse model** template.
+Attach the new `devices/<model>.toml`, confirm `cargo test --workspace` passes, and include the `lxhub diagnose` output (privacy-safe) so we can verify the feature set. You can also open an issue with the **Add a device model** template.

@@ -4,10 +4,10 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>LX-Hub — Native Logitech G HUB alternative for Linux</title>
-<meta name="description" content="LX-Hub is a native Rust + Tauri v2 control panel for Logitech HID++ mice on Linux: onboard profiles, G-Shift, DPI ruler, macros, live lighting and diagnostics. Zero telemetry." />
+<meta name="description" content="LX-Hub is a native Rust + Tauri v2 control panel for Logitech HID++ mice, headsets, microphones and G-series keyboards on Linux: onboard profiles, DPI ruler, 5-band DAC EQ, macros, live lighting and diagnostics. Zero telemetry." />
 <meta name="color-scheme" content="dark" />
 <meta property="og:title" content="LX-Hub — Native Logitech G HUB alternative for Linux" />
-<meta property="og:description" content="Native Rust + Tauri v2 control for Logitech HID++ mice. Zero telemetry, zero cookies." />
+<meta property="og:description" content="Native Rust + Tauri v2 control for Logitech mice, audio devices and G-series keyboards. Zero telemetry, zero cookies." />
 <meta property="og:type" content="website" />
 <meta property="og:url" content="https://atomicmc.pl" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2322d3ee'/%3E%3Ctext x='32' y='43' font-family='monospace' font-size='28' font-weight='700' text-anchor='middle' fill='%2307090e'%3ELX%3C/text%3E%3C/svg%3E" />
@@ -167,7 +167,7 @@ footer{border-top:1px solid var(--line); padding:40px 0; margin-top:40px}
       LX-Hub
     </a>
     <nav class="nav-links" aria-label="Primary">
-      <a href="#mice">Supported mice</a>
+      <a href="#devices">Supported devices</a>
       <a href="#features">Features</a>
       <a href="#install">Install</a>
       <a href="#faq">FAQ</a>
@@ -180,9 +180,9 @@ footer{border-top:1px solid var(--line); padding:40px 0; margin-top:40px}
 <section class="hero">
   <div class="wrap hero-grid">
     <div>
-      <span class="eyebrow">Rust · Tauri v2 · HID++ 2.0 / 4.2</span>
-      <h1>Your Logitech mouse,<br><span class="accent">without the bloat.</span></h1>
-      <p class="lead">LX-Hub is a native, clean-room replacement for Logitech G HUB on Linux. It talks directly to your mouse over <code>/dev/hidraw*</code> — no proprietary daemon, no cloud account, no telemetry.</p>
+      <span class="eyebrow">Rust · Tauri v2 · HID++ 2.0 / 4.2 · PipeWire</span>
+      <h1>Your Logitech gear,<br><span class="accent">without the bloat.</span></h1>
+      <p class="lead">LX-Hub is a native, clean-room replacement for Logitech G HUB on Linux. It talks directly to supported mice, headsets, microphones and G-series keyboards over <code>/dev/hidraw*</code> and PipeWire — no proprietary daemon, no cloud account, no telemetry.</p>
       <div class="cta-row">
         <a class="btn btn-primary" href="#install">Install LX-Hub</a>
         <a class="btn btn-ghost" href="https://github.com/Atom-66/LX-Hub-Next" target="_blank" rel="noopener">View source</a>
@@ -192,9 +192,9 @@ footer{border-top:1px solid var(--line); padding:40px 0; margin-top:40px}
         <button class="copy-btn" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/Atom-66/LX-Hub-Next/main/install.sh | bash"><span class="copy-label">Copy</span></button>
       </div>
       <div class="hero-stats">
-        <div><b>6</b><span>G502 models</span></div>
+        <div><b>31</b><span>Device descriptors</span></div>
         <div><b>0</b><span>Telemetry</span></div>
-        <div><b>100%</b><span>Local HID++</span></div>
+        <div><b>100%</b><span>Local control</span></div>
         <div><b>GPL-3.0</b><span>Open source</span></div>
       </div>
     </div>
@@ -233,12 +233,42 @@ footer{border-top:1px solid var(--line); padding:40px 0; margin-top:40px}
   </div>
 </section>
 
-<section id="mice">
+<section id="devices">
   <div class="wrap">
     <div class="section-head">
       <span class="eyebrow">Supported hardware</span>
-      <h2>Six G502 models, one descriptor each.</h2>
-      <p>Every model is declared in <code>devices/*.toml</code>. The badges below are derived from those descriptors — LX-Hub never shows a control the hardware does not expose.</p>
+      <h2>Mice, audio, and keyboards.</h2>
+      <p>LX-Hub ships <strong>31 declarative descriptors</strong>: 19 mice, 5 audio devices and 7 keyboards. Every capability badge and control is driven by those descriptors and live HID++ probes — LX-Hub never shows a control the hardware does not expose.</p>
+    </div>
+    <div class="cards" style="margin-bottom:28px">
+      <article class="mouse-card">
+        <div><h3>19 mice</h3><div class="pid">devices/*.toml</div></div>
+        <p class="muted" style="font-size:14px">HID++ 2.0 / 4.2 gaming and MX mice with DPI, assignments, onboard profiles and lighting where the model supports them.</p>
+        <div class="spec-row">
+          <span class="badge on">HID++</span>
+          <span class="badge">G502 · G903 · MX · G PRO</span>
+        </div>
+      </article>
+      <article class="mouse-card">
+        <div><h3>5 audio devices</h3><div class="pid">devices/audio/*.toml</div></div>
+        <p class="muted" style="font-size:14px">Four headsets with a 5-band onboard DAC EQ (80 / 240 / 750 / 2200 / 6600 Hz, −12 to +12 dB) plus the Blue Yeti microphone via the PipeWire mixer.</p>
+        <div class="spec-row">
+          <span class="badge on">5-band DAC EQ</span>
+          <span class="badge">PipeWire fallback</span>
+        </div>
+      </article>
+      <article class="mouse-card">
+        <div><h3>7 keyboards</h3><div class="pid">devices/keyboards/*.toml</div></div>
+        <p class="muted" style="font-size:14px">G-series keyboards with Game Mode, G-Keys and lighting where exposed. The G213 is a non-HID++ GLightsync board and is recognized as descriptor-only without Game Mode or G-keys.</p>
+        <div class="spec-row">
+          <span class="badge on">Game Mode · G-Keys</span>
+          <span class="badge off">G213: no HID++</span>
+        </div>
+      </article>
+    </div>
+    <div class="section-head" style="margin-bottom:20px">
+      <h3 style="font-size:1.25rem; margin:0 0 6px">G502 family (6 of 19 mouse descriptors)</h3>
+      <p style="font-size:14px">The full list of mice, audio devices and keyboards lives in the README. These six cards are a G502 subset, not the complete support list.</p>
     </div>
     <div class="cards">
       <article class="mouse-card">
@@ -345,8 +375,8 @@ footer{border-top:1px solid var(--line); padding:40px 0; margin-top:40px}
   <div class="wrap">
     <div class="section-head">
       <span class="eyebrow">What it does</span>
-      <h2>Everything G HUB does, natively on Linux.</h2>
-      <p>No Electron shell, no background telemetry, no cloud sync. Just a fast Rust core and a Tauri v2 desktop app with a dedicated HID++ worker thread.</p>
+      <h2>Core controls, natively on Linux.</h2>
+      <p>No Electron shell, no background telemetry, no cloud sync. Just a fast Rust core, a Tauri v2 desktop app with a dedicated HID++ worker thread, and capability-driven UI in English and Polish.</p>
     </div>
     <div class="features">
       <article class="feature">
@@ -357,7 +387,7 @@ footer{border-top:1px solid var(--line); padding:40px 0; margin-top:40px}
       <article class="feature">
         <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg></div>
         <h3>DPI ruler &amp; polling</h3>
-        <p>An interactive sensitivity-stage editor with draggable glowing nodes across the sensor's full range, plus 125 / 250 / 500 / 1000 Hz polling control.</p>
+        <p>An interactive sensitivity-stage editor with draggable glowing nodes across the sensor's full range, plus descriptor-supported polling rates from 125 Hz up to 1000 Hz (2000 Hz where supported).</p>
       </article>
       <article class="feature">
         <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/><path d="M13 13l6 6"/></svg></div>
@@ -379,6 +409,21 @@ footer{border-top:1px solid var(--line); padding:40px 0; margin-top:40px}
         <h3>Diagnostics &amp; privacy</h3>
         <p>A privacy-safe HID++ and udev report with one-click copy — no serial numbers, no raw descriptor dumps, and zero telemetry ever.</p>
       </article>
+      <article class="feature">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3z"/><path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg></div>
+        <h3>Audio EQ &amp; PipeWire</h3>
+        <p>A 5-band onboard DAC EQ matching G HUB (80 / 240 / 750 / 2200 / 6600 Hz, bipolar −12 to +12 dB), with sidetone, mic gain/mute and a PipeWire mixer fallback for devices like the Blue Yeti.</p>
+      </article>
+      <article class="feature">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg></div>
+        <h3>G-series keyboards</h3>
+        <p>HID++ Game Mode (0x4522), G-Keys (0x8010), M-Keys (0x8020) and brightness/effects (0x8070), with unsupported controls hidden. Handlers are mock-tested; physical verification varies by model.</p>
+      </article>
+      <article class="feature">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/></svg></div>
+        <h3>Capability-driven &amp; localized</h3>
+        <p>Controls appear only when the device advertises them. English is the default UI, with Polish available through a persistent language switcher.</p>
+      </article>
     </div>
   </div>
 </section>
@@ -388,7 +433,7 @@ footer{border-top:1px solid var(--line); padding:40px 0; margin-top:40px}
     <div class="section-head">
       <span class="eyebrow">Get started</span>
       <h2>Three ways to install.</h2>
-      <p>Requires Rust 1.94+, Node.js 20+, and the Tauri v2 system libraries (webkit2gtk-4.1, gtk3, libappindicator-gtk3, librsvg).</p>
+      <p>Requires Rust 1.94+, Node.js 20+, the Tauri v2 system libraries (webkit2gtk-4.1, gtk3, libappindicator-gtk3, librsvg), and PipeWire/PulseAudio tools such as <code>pactl</code> for audio controls.</p>
     </div>
     <div class="tabs" role="tablist">
       <button class="tab-btn active" type="button" role="tab" aria-selected="true" data-tab="arch">Arch Linux (AUR)</button>
@@ -417,7 +462,7 @@ footer{border-top:1px solid var(--line); padding:40px 0; margin-top:40px}
 <span class="c">$</span> cargo build --release --workspace
 <span class="c">$</span> ./install.sh --no-build</div>
     </div>
-    <p class="muted" style="margin-top:22px; font-size:14px">The installer places <code>udev/70-lx-hub.rules</code> in <code>/etc/udev/rules.d/</code> and reloads udev, granting access only to the VID/PIDs declared in <code>devices/*.toml</code>. Replug your mouse to apply.</p>
+    <p class="muted" style="margin-top:22px; font-size:14px">The installer places <code>udev/70-lx-hub.rules</code> in <code>/etc/udev/rules.d/</code> and reloads udev, granting access only to the VID/PIDs declared in <code>devices/**/*.toml</code> across mice, audio devices and keyboards. Replug the device to apply.</p>
   </div>
 </section>
 
@@ -429,12 +474,12 @@ footer{border-top:1px solid var(--line); padding:40px 0; margin-top:40px}
     </div>
     <div class="faq">
       <details open><summary>Is LX-Hub affiliated with Logitech?</summary><p>No. LX-Hub is an independent, clean-room project licensed under GPL-3.0-or-later. "Logitech", "G HUB", "LIGHTSPEED" and "G502" are trademarks of Logitech International S.A. We are not affiliated with, endorsed by, or sponsored by Logitech or Valve.</p></details>
-      <details><summary>Does it work offline?</summary><p>Yes. All mouse communication happens locally over <code>/dev/hidraw*</code>. The app loads product photos from Logitech's CDN when available and falls back to a built-in vector illustration offline. This website loads no third-party resources at all.</p></details>
+      <details><summary>Does it work offline?</summary><p>Yes. Device control happens locally over <code>/dev/hidraw*</code> and PipeWire/PulseAudio for audio controls. The app loads mouse product photos from Logitech's CDN when available and falls back to a built-in vector illustration offline. This website loads no third-party resources at all.</p></details>
       <details><summary>Do I need to remove G HUB first?</summary><p>We recommend it. Both applications write to the mouse's onboard profiles and DPI settings, so running them together can cause changes to be overwritten.</p></details>
-      <details><summary>Which mice are supported?</summary><p>Six Logitech G502 models out of the box (see the cards above). Adding another Logitech HID++ mouse needs only a new <code>devices/*.toml</code> descriptor — no core code changes.</p></details>
-      <details><summary>How do I fix &quot;permission denied&quot; on /dev/hidraw*?</summary><p>Install the scoped udev rules and replug the mouse:</p><div class="code-block"><span class="c">$</span> sudo install -Dm644 udev/70-lx-hub.rules /etc/udev/rules.d/70-lx-hub.rules
+      <details><summary>Which devices are supported?</summary><p>31 descriptors ship in the repository: 19 mice, 5 audio devices and 7 keyboards. See the category cards above and the README for the full model list. The Blue Yeti has no hardware EQ and uses PipeWire mixer controls; the G213 is a non-HID++ GLightsync board with no Game Mode or G-keys. Adding a model needs only a descriptor under <code>devices/</code>, <code>devices/audio/</code> or <code>devices/keyboards/</code> — no core code changes.</p></details>
+      <details><summary>How do I fix &quot;permission denied&quot; on /dev/hidraw*?</summary><p>Install the scoped udev rules and replug the device:</p><div class="code-block"><span class="c">$</span> sudo install -Dm644 udev/70-lx-hub.rules /etc/udev/rules.d/70-lx-hub.rules
 <span class="c">$</span> sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger</div></details>
-      <details><summary>Does LX-Hub phone home?</summary><p>Never. There is zero telemetry, zero analytics and zero cookies. The optional Valve GSI HTTP server binds to <code>127.0.0.1</code> only and is disabled unless you enable it.</p></details>
+      <details><summary>Does LX-Hub phone home?</summary><p>No. There is zero telemetry, zero analytics and zero cookies. Device control is local, optional mouse product photos come from Logitech's CDN when online, and the optional Valve GSI HTTP server binds to <code>127.0.0.1</code> only.</p></details>
     </div>
   </div>
 </section>
