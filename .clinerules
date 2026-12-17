@@ -9,8 +9,8 @@
 - English is the project's source and default language. Keep documentation, code comments, identifiers, and configuration examples in English. User-facing UI may be localized through translation resources; English must remain the default, with Polish supported by the localization stage in `PROMPTS.md`. Keep user conversations in the language the user uses unless they request otherwise.
 
 ## Modularity & Token Efficiency
-- Work on ONE crate at a time (`lxhub-core`, `lxhub-hidpp`, `lxhub-devices`, `lxhub-daemon`, `lxhub-cli`, `lxhub-gui`).
-- Never hardcode mouse-specific constants in `lxhub-hidpp` or `lxhub-gui`; every mouse model belongs in `devices/*.toml` loaded by `lxhub-devices`.
+- Work on ONE crate at a time (`lxhub-core`, `lxhub-hidpp`, `lxhub-audio`, `lxhub-devices`, `lxhub-daemon`, `lxhub-cli`, `lxhub-gui`).
+- Never hardcode device-specific constants in `lxhub-hidpp`, `lxhub-audio`, or `lxhub-gui`; every model descriptor belongs in `devices/**/*.toml` (mice, `devices/audio/`, `devices/keyboards/`) loaded by `lxhub-devices`.
 - Keep files focused (<300 lines each) so context stays small and prompt cache hits stay high.
 - Run `cargo check -p <crate>` and `cargo test -p <crate>` after every logical change before moving on.
 
@@ -19,3 +19,8 @@
 - Premium dark hardware-studio aesthetic inspired by Logitech G HUB / Linear (`#07090e` void, `#0e121b` panel, `#141925` cards, `#22d3ee` cyan accent, subtle 1px borders `#1e2636`, crisp Inter/JetBrains Mono typography, Lucide SVG icons — NEVER Unicode emoji/glyph placeholders).
 - 3-pane desktop layout: slim 72px icon rail + ~340px settings panel + expansive dark radial-spotlight mouse stage on the right; responsive 800x600..3840x2160.
 - Never fake hardware capabilities: hide Lighting tab/controls when `rgb_zones == 0`, hide Battery when `!has_battery`, hide G-Shift when `!has_gshift`.
+
+## Guardrails (Required)
+- **Keep all unit tests:** Do **not** delete, skip, or comment out any existing or newly written unit tests after running verification. Leave all tests in the repository.
+- **Strict scope:** Only modify files, functions, and types directly required for this stage. Do not refactor unrelated code, change existing public signatures outside scope, or touch `devices/*.toml` (including `devices/audio/*.toml` and `devices/keyboards/*.toml`) unless explicitly instructed.
+- **No drive-by cleanups:** Do not rename, reformat, or "improve" unrelated modules, comments, or imports.
