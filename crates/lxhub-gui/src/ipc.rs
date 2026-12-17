@@ -506,6 +506,28 @@ pub async fn set_g_key(
     state.send(Command::SetGKey { key, pressed })
 }
 
+/// Press or release one M-key (0-based index) as a mode key.
+#[tauri::command]
+pub async fn set_m_key(
+    key: u8,
+    pressed: bool,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::SetMKey { key, pressed })
+}
+
+/// Set one per-key RGB zone and commit the frame.
+#[tauri::command]
+pub async fn set_per_key_color(
+    zone: u8,
+    r: u8,
+    g: u8,
+    b: u8,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::SetPerKeyColor { zone, r, g, b })
+}
+
 /// Set keyboard backlight brightness, 0..=100.
 #[tauri::command]
 pub async fn set_keyboard_brightness(

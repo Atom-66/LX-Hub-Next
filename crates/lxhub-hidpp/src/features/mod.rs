@@ -11,6 +11,7 @@ pub mod g_keys;
 pub mod hi_res_wheel;
 pub mod m_keys;
 pub mod onboard;
+pub mod per_key_illumination;
 pub mod report_rate;
 pub mod rgb_effects;
 pub mod smart_shift;
@@ -25,7 +26,8 @@ pub use g_keys::{GKey, GKeyCapabilities};
 pub use hi_res_wheel::{HiResWheel, HiResWheelCapabilities, HiResWheelMode};
 pub use m_keys::{MKey, MKeyCapabilities};
 pub use onboard::{CurrentProfile, OnboardMode, OnboardProfiles, ProfilesDesc};
-pub use report_rate::ReportRate;
+pub use per_key_illumination::PerKeyIllumination;
+pub use report_rate::{ConnectionType, ExtendedReportRate, ReportRate};
 pub use rgb_effects::{RgbClusterInfo, RgbEffectInfo, RgbEffects, RgbEffectsInfo};
 pub use smart_shift::{SmartShift, SmartShiftEnhanced, SmartShiftMode, SmartShiftState};
 

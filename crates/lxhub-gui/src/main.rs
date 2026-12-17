@@ -116,6 +116,8 @@ fn main() {
             ipc::refresh_audio,
             ipc::set_game_mode,
             ipc::set_g_key,
+            ipc::set_m_key,
+            ipc::set_per_key_color,
             ipc::set_keyboard_brightness,
             ipc::get_automation_state,
             ipc::set_automation_enabled,

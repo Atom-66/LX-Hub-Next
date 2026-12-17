@@ -6,6 +6,7 @@ use lxhub_devices::MouseDescriptor;
 use lxhub_hidpp::features::color_led::ColorLedEffects;
 use lxhub_hidpp::features::game_mode::GameMode;
 use lxhub_hidpp::features::g_keys::GKey;
+use lxhub_hidpp::features::m_keys::MKey;
 use lxhub_hidpp::features::rgb_effects::RgbEffects;
 use lxhub_hidpp::{HidppDevice, HidrawDeviceInfo, HidrawTransport};
 
@@ -88,10 +89,23 @@ pub(crate) fn apply_keyboard_state(
     let g_key_states = (0..g_key_count)
         .map(|key| device.g_key_state(key).unwrap_or(false))
         .collect();
+    let m_key_count = if device.has_feature(MKey::FEATURE_ID) {
+        device
+            .m_key_capabilities()
+            .map(|caps| caps.key_count)
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let m_key_states = (0..m_key_count)
+        .map(|key| device.m_key_state(key).unwrap_or(false))
+        .collect();
 
     snapshot.game_mode = game_mode;
     snapshot.keyboard_brightness = brightness;
     snapshot.g_key_states = g_key_states;
+    snapshot.m_key_count = m_key_count;
+    snapshot.m_key_states = m_key_states;
 }
 
 /// Builds a keyboard session from the opened device (if any) and resolved capabilities.

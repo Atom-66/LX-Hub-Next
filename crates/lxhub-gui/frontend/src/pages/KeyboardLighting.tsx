@@ -121,14 +121,26 @@ export function KeyboardLighting() {
   const { state, dispatch, call } = useApp();
   const { device, ledZone, effect, color, brightness, breathingPeriod } = state;
   const [brightnessDraft, setBrightnessDraft] = useState(0);
+  const [mode, setMode] = useState<"zone" | "perKey">("zone");
+  const [perKeyId, setPerKeyId] = useState(1);
+  const [perKeyColor, setPerKeyColor] = useState<Rgb>({ r: 34, g: 211, b: 238 });
 
   const devicePath = device?.path;
-  const deviceBrightness = device?.keyboard.brightness ?? 0;
+  const keyboard = device?.keyboard;
+  const deviceBrightness = keyboard?.brightness ?? 0;
   useEffect(() => {
     setBrightnessDraft(deviceBrightness);
   }, [devicePath, deviceBrightness]);
 
-  if (!device || !device.connected || !device.hasRgb || device.rgbZones === 0) {
+  const zoneAvailable = Boolean(device && device.hasRgb && device.rgbZones > 0);
+  const perKeyAvailable = Boolean(keyboard?.hasPerKeyRgb);
+
+  if (
+    !device ||
+    !device.connected ||
+    !keyboard ||
+    (!zoneAvailable && !perKeyAvailable)
+  ) {
     return (
       <Page>
         <Stage>
@@ -142,15 +154,22 @@ export function KeyboardLighting() {
     );
   }
 
-  const scaled = scaleBrightness(color, brightness);
+  const effectiveMode =
+    perKeyAvailable && (mode === "perKey" || !zoneAvailable) ? "perKey" : "zone";
+  const zoneMode = effectiveMode === "zone" && zoneAvailable;
+  const perKeyMode = effectiveMode === "perKey" && perKeyAvailable;
+  const scaled = perKeyMode ? perKeyColor : scaleBrightness(color, brightness);
   const scaledCss = rgbToCss(scaled);
-  const periodsUsed = effect >= 2;
-  const animated = effect >= 2;
-  const keyboard = device.keyboard;
+  const periodsUsed = zoneMode && effect >= 2;
+  const animated = zoneMode && effect >= 2;
   const zoneOptions = Array.from({ length: Math.max(device.ledZones, 1) }, (_, index) => ({
     value: index,
     label: t("Zone {number}", { number: index + 1 }),
   }));
+  const modeOptions: Array<{ value: "zone" | "perKey"; label: string }> = [
+    ...(zoneAvailable ? [{ value: "zone" as const, label: t("Zone") }] : []),
+    { value: "perKey", label: t("Per-Key") },
+  ];
 
   const commitBrightness = () => {
     if (brightnessDraft !== keyboard.brightness) {
@@ -161,6 +180,11 @@ export function KeyboardLighting() {
     const period = periodsUsed ? breathingPeriod : 0;
     void call(api.applyLighting(ledZone, effect, scaled.r, scaled.g, scaled.b, period));
   };
+  const applyPerKey = () => {
+    const id = Math.min(254, Math.max(1, Math.trunc(perKeyId)));
+    setPerKeyId(id);
+    void call(api.setPerKeyColor(id, perKeyColor.r, perKeyColor.g, perKeyColor.b));
+  };
 
   return (
     <Page>
@@ -168,125 +192,209 @@ export function KeyboardLighting() {
         <SectionTitle
           icon={<Keyboard size={18} />}
           title={t("Keyboard lighting")}
-          subtitle={t("Backlight brightness and per-zone RGB effects.")}
+          subtitle={
+            perKeyMode
+              ? t("Static RGB written to one key through HID++ 0x8081.")
+              : t("Backlight brightness and per-zone RGB effects.")
+          }
         />
 
-        <Card>
-          <SectionTitle
-            icon={<Gauge size={16} />}
-            title={t("Backlight")}
-            subtitle={t("Written to the keyboard through HID++ 0x8070.")}
-          />
-          <div className="flex items-center justify-between text-[11px] text-inkMuted">
-            <span>{t("Brightness")}</span>
-            <span className="font-mono text-inkFaint">{brightnessDraft}%</span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            step={1}
-            value={brightnessDraft}
-            aria-label={t("Keyboard brightness")}
-            onChange={(event) => setBrightnessDraft(Number(event.target.value))}
-            onPointerUp={commitBrightness}
-            onKeyUp={commitBrightness}
-            className="mt-1.5 w-full accent-accent"
-          />
-        </Card>
+        {perKeyAvailable ? (
+          <Card>
+            <SectionTitle icon={<Sparkles size={16} />} title={t("Mode")} />
+            <Segmented<"zone" | "perKey">
+              value={effectiveMode}
+              options={modeOptions}
+              onChange={setMode}
+            />
+          </Card>
+        ) : null}
 
-        <Card>
-          <SectionTitle icon={<Sparkles size={16} />} title={t("Zone")} />
-          <Segmented<number>
-            value={ledZone}
-            options={zoneOptions}
-            onChange={(value) => dispatch({ type: "ledZone", payload: value })}
-          />
-        </Card>
-
-        <Card>
-          <SectionTitle icon={<Zap size={16} />} title={t("Effect")} />
-          <div className="grid grid-cols-2 gap-1.5">
-            {EFFECTS.map((entry) => {
-              const active = entry.kind === effect;
-              return (
-                <button
-                  key={entry.kind}
-                  type="button"
-                  onClick={() => dispatch({ type: "effect", payload: entry.kind })}
-                  className={cn(
-                    "flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors",
-                    active
-                      ? "border-accent/70 bg-accent/15 text-accent"
-                      : "border-line bg-panel/50 text-inkMuted hover:border-lineStrong hover:text-ink",
-                  )}
-                >
-                  {effectIcon(entry.kind)}
-                  {entry.label}
-                </button>
-              );
-            })}
-          </div>
-        </Card>
-
-        <Card>
-          <SectionTitle icon={<Lightbulb size={16} />} title={t("Color")} />
-          <ColorWheel
-            color={color}
-            onChange={(next) => dispatch({ type: "color", payload: next })}
-          />
-          <div className="mt-4 grid grid-cols-4 gap-2">
-            {PRESETS.map((preset) => {
-              const selected = rgbToHex(preset.color) === rgbToHex(color);
-              return (
-                <button
-                  key={preset.label}
-                  type="button"
-                  title={preset.label}
-                  onClick={() => dispatch({ type: "color", payload: preset.color })}
-                  className={cn(
-                    "h-8 rounded-lg border-2 transition-transform hover:scale-105",
-                    selected ? "border-white" : "border-white/10",
-                  )}
-                  style={{ background: rgbToCss(preset.color) }}
-                />
-              );
-            })}
-          </div>
-          {periodsUsed ? (
-            <div className="mt-4">
-              <div className="flex items-center justify-between text-[11px] text-inkMuted">
-                <span>{t("Period")}</span>
-                <span className="font-mono text-inkFaint">
-                  {(breathingPeriod / 1000).toLocaleString(language, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s
-                </span>
-              </div>
-              <input
-                type="range"
-                min={500}
-                max={8000}
-                step={100}
-                value={breathingPeriod}
-                aria-label={t("Period")}
-                onChange={(event) =>
-                  dispatch({
-                    type: "breathingPeriod",
-                    payload: Number(event.target.value),
-                  })
-                }
-                className="mt-1.5 w-full accent-accent"
-              />
+        {zoneMode ? (
+          <Card>
+            <SectionTitle
+              icon={<Gauge size={16} />}
+              title={t("Backlight")}
+              subtitle={t("Written to the keyboard through HID++ 0x8070.")}
+            />
+            <div className="flex items-center justify-between text-[11px] text-inkMuted">
+              <span>{t("Brightness")}</span>
+              <span className="font-mono text-inkFaint">{brightnessDraft}%</span>
             </div>
-          ) : null}
-          <Button
-            variant="primary"
-            className="mt-5 w-full"
-            icon={<Check size={16} />}
-            onClick={apply}
-          >
-            {t("Apply to zone {number}", { number: ledZone + 1 })}
-          </Button>
-        </Card>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={brightnessDraft}
+              aria-label={t("Keyboard brightness")}
+              onChange={(event) => setBrightnessDraft(Number(event.target.value))}
+              onPointerUp={commitBrightness}
+              onKeyUp={commitBrightness}
+              className="mt-1.5 w-full accent-accent"
+            />
+          </Card>
+        ) : null}
+
+        {zoneMode ? (
+          <Card>
+            <SectionTitle icon={<Sparkles size={16} />} title={t("Zone")} />
+            <Segmented<number>
+              value={ledZone}
+              options={zoneOptions}
+              onChange={(value) => dispatch({ type: "ledZone", payload: value })}
+            />
+          </Card>
+        ) : null}
+
+        {zoneMode ? (
+          <Card>
+            <SectionTitle icon={<Zap size={16} />} title={t("Effect")} />
+            <div className="grid grid-cols-2 gap-1.5">
+              {EFFECTS.map((entry) => {
+                const active = entry.kind === effect;
+                return (
+                  <button
+                    key={entry.kind}
+                    type="button"
+                    onClick={() => dispatch({ type: "effect", payload: entry.kind })}
+                    className={cn(
+                      "flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors",
+                      active
+                        ? "border-accent/70 bg-accent/15 text-accent"
+                        : "border-line bg-panel/50 text-inkMuted hover:border-lineStrong hover:text-ink",
+                    )}
+                  >
+                    {effectIcon(entry.kind)}
+                    {entry.label}
+                  </button>
+                );
+              })}
+            </div>
+          </Card>
+        ) : null}
+
+        {zoneMode ? (
+          <Card>
+            <SectionTitle icon={<Lightbulb size={16} />} title={t("Color")} />
+            <ColorWheel
+              color={color}
+              onChange={(next) => dispatch({ type: "color", payload: next })}
+            />
+            <div className="mt-4 grid grid-cols-4 gap-2">
+              {PRESETS.map((preset) => {
+                const selected = rgbToHex(preset.color) === rgbToHex(color);
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    title={preset.label}
+                    onClick={() => dispatch({ type: "color", payload: preset.color })}
+                    className={cn(
+                      "h-8 rounded-lg border-2 transition-transform hover:scale-105",
+                      selected ? "border-white" : "border-white/10",
+                    )}
+                    style={{ background: rgbToCss(preset.color) }}
+                  />
+                );
+              })}
+            </div>
+            {periodsUsed ? (
+              <div className="mt-4">
+                <div className="flex items-center justify-between text-[11px] text-inkMuted">
+                  <span>{t("Period")}</span>
+                  <span className="font-mono text-inkFaint">
+                    {(breathingPeriod / 1000).toLocaleString(language, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={500}
+                  max={8000}
+                  step={100}
+                  value={breathingPeriod}
+                  aria-label={t("Period")}
+                  onChange={(event) =>
+                    dispatch({
+                      type: "breathingPeriod",
+                      payload: Number(event.target.value),
+                    })
+                  }
+                  className="mt-1.5 w-full accent-accent"
+                />
+              </div>
+            ) : null}
+            <Button
+              variant="primary"
+              className="mt-5 w-full"
+              icon={<Check size={16} />}
+              onClick={apply}
+            >
+              {t("Apply to zone {number}", { number: ledZone + 1 })}
+            </Button>
+          </Card>
+        ) : null}
+
+        {perKeyMode ? (
+          <Card>
+            <SectionTitle
+              icon={<Lightbulb size={16} />}
+              title={t("Per-key RGB")}
+              subtitle={t("Static per-key color written through HID++ 0x8081.")}
+            />
+            <label className="flex flex-col gap-1 text-[11px] text-inkMuted">
+              <span>{t("Key ID")}</span>
+              <input
+                type="number"
+                min={1}
+                max={254}
+                step={1}
+                value={perKeyId}
+                aria-label={t("Key ID")}
+                onChange={(event) => {
+                  const next = Number(event.target.value);
+                  if (Number.isFinite(next)) {
+                    setPerKeyId(Math.min(254, Math.max(1, Math.trunc(next))));
+                  }
+                }}
+                className="rounded-lg border border-line bg-panel/60 px-3 py-2 font-mono text-sm text-ink outline-none focus:border-accent"
+              />
+              <span className="mt-1 text-[11px] leading-relaxed text-inkFaint">
+                {t("LED/zone ID reported by the device (1–254). ID 0 and 255 are reserved.")}
+              </span>
+            </label>
+            <div className="mt-4">
+              <span className="text-[11px] text-inkMuted">{t("Color")}</span>
+              <ColorWheel color={perKeyColor} onChange={setPerKeyColor} />
+            </div>
+            <div className="mt-4 grid grid-cols-4 gap-2">
+              {PRESETS.map((preset) => {
+                const selected = rgbToHex(preset.color) === rgbToHex(perKeyColor);
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    title={preset.label}
+                    onClick={() => setPerKeyColor(preset.color)}
+                    className={cn(
+                      "h-8 rounded-lg border-2 transition-transform hover:scale-105",
+                      selected ? "border-white" : "border-white/10",
+                    )}
+                    style={{ background: rgbToCss(preset.color) }}
+                  />
+                );
+              })}
+            </div>
+            <Button
+              variant="primary"
+              className="mt-5 w-full"
+              icon={<Check size={16} />}
+              onClick={applyPerKey}
+            >
+              {t("Apply to key {id}", { id: perKeyId })}
+            </Button>
+          </Card>
+        ) : null}
       </LeftPanel>
 
       <Stage>
@@ -298,12 +406,13 @@ export function KeyboardLighting() {
                 animated && "animate-glow-pulse",
               )}
               style={{
-                background: effect === 0 ? "transparent" : rgbToCss(scaled, 0.26),
+                background:
+                  zoneMode && effect === 0 ? "transparent" : rgbToCss(scaled, 0.26),
               }}
             />
             <KeyboardVisual
               layout={keyboard.layout}
-              color={effect === 0 ? { r: 42, g: 52, b: 70 } : scaled}
+              color={zoneMode && effect === 0 ? { r: 42, g: 52, b: 70 } : scaled}
             />
           </div>
           <div className="flex items-center gap-3 rounded-2xl border border-line bg-card/80 px-5 py-3">
@@ -315,7 +424,7 @@ export function KeyboardLighting() {
               {keyboard.layout === "full" ? t("Full-size") : t("Tenkeyless")}
             </span>
             <span className="font-mono text-xs text-inkFaint">
-              {keyboard.hasPerKeyRgb ? t("Per-key RGB") : t("Zone RGB")}
+              {perKeyMode ? t("Per-key RGB") : t("Zone RGB")}
             </span>
           </div>
         </div>

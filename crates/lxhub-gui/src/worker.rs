@@ -247,6 +247,12 @@ impl Worker {
             Command::SetGKey { key, pressed } => {
                 self.with_session(None, |session| session.set_g_key(key, pressed))
             }
+            Command::SetMKey { key, pressed } => {
+                self.with_session(None, |session| session.set_m_key(key, pressed))
+            }
+            Command::SetPerKeyColor { zone, r, g, b } => {
+                self.with_session(None, |session| session.set_per_key_color(zone, r, g, b))
+            }
             Command::SetKeyboardBrightness(brightness) => self
                 .with_session(None, |session| session.set_keyboard_brightness(brightness)),
             Command::RefreshProfiles => self.refresh_profiles(),

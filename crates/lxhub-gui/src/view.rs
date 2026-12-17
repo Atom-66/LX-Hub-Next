@@ -163,6 +163,10 @@ pub struct KeyboardView {
     pub g_key_count: u8,
     /// Per-G-key pressed states, always length-matched to `g_key_count`.
     pub g_key_states: Vec<bool>,
+    /// Live M-key count from feature 0x8020; 0 hides the M-key surface.
+    pub m_key_count: u8,
+    /// Per-M-key pressed states, always length-matched to `m_key_count`.
+    pub m_key_states: Vec<bool>,
     /// Physical layout family (`full` or `tkl`).
     pub layout: String,
     /// Current backlight brightness, 0..=100.
@@ -701,12 +705,17 @@ fn keyboard_view(snapshot: &DeviceSnapshot) -> KeyboardView {
     };
     let mut g_key_states = snapshot.g_key_states.clone();
     g_key_states.resize(usize::from(g_key_count), false);
+    let m_key_count = snapshot.m_key_count;
+    let mut m_key_states = snapshot.m_key_states.clone();
+    m_key_states.resize(usize::from(m_key_count), false);
     KeyboardView {
         has_per_key_rgb: caps.has_per_key_rgb,
         has_game_mode: caps.supports_game_mode(),
         game_mode: snapshot.game_mode,
         g_key_count,
         g_key_states,
+        m_key_count,
+        m_key_states,
         layout: caps.layout.as_str().to_string(),
         brightness: snapshot.keyboard_brightness.min(100),
     }
@@ -1309,6 +1318,8 @@ mod tests {
         });
         snapshot.game_mode = true;
         snapshot.g_key_states = vec![true, false];
+        snapshot.m_key_count = 3;
+        snapshot.m_key_states = vec![false, true];
         snapshot.keyboard_brightness = 60;
         let view = snapshot_view(&snapshot);
         assert_eq!(view.category, "keyboard");
@@ -1320,11 +1331,15 @@ mod tests {
             view.keyboard.g_key_states,
             vec![true, false, false, false, false]
         );
+        assert_eq!(view.keyboard.m_key_count, 3);
+        assert_eq!(view.keyboard.m_key_states, vec![false, true, false]);
         assert_eq!(view.keyboard.layout, "full");
         assert_eq!(view.keyboard.brightness, 60);
 
         let json = serde_json::to_value(from_event(Event::Snapshot(snapshot))).unwrap();
         assert_eq!(json["keyboard"]["gKeyCount"], 5);
+        assert_eq!(json["keyboard"]["mKeyCount"], 3);
+        assert_eq!(json["keyboard"]["mKeyStates"][1], true);
         assert_eq!(json["keyboard"]["hasGameMode"], true);
         assert_eq!(json["keyboard"]["brightness"], 60);
     }

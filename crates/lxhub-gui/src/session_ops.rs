@@ -376,6 +376,46 @@ impl Session {
         Ok(())
     }
 
+    pub fn set_m_key(&mut self, key: u8, pressed: bool) -> Result<(), String> {
+        let m_key_count = self.snapshot.m_key_count;
+        if key >= m_key_count {
+            return Err(format!("M-key index {key} is out of range"));
+        }
+        self.hidpp()?
+            .set_m_key_state(key, pressed)
+            .map_err(|err| err.to_string())?;
+        let slot = usize::from(key);
+        if self.snapshot.m_key_states.len() <= slot {
+            self.snapshot.m_key_states.resize(slot + 1, false);
+        }
+        self.snapshot.m_key_states[slot] = pressed;
+        Ok(())
+    }
+
+    pub fn set_per_key_color(
+        &mut self,
+        zone: u8,
+        r: u8,
+        g: u8,
+        b: u8,
+    ) -> Result<(), String> {
+        if !self
+            .snapshot
+            .capabilities
+            .keyboard()
+            .is_some_and(|keyboard| keyboard.has_per_key_rgb)
+        {
+            return Err("this keyboard has no per-key RGB controller".into());
+        }
+        if zone == 0x00 || zone == 0xFF {
+            return Err(format!("per-key zone ID 0x{zone:02X} is reserved"));
+        }
+        self.hidpp()?
+            .set_per_key_color(zone, r, g, b)
+            .map_err(|err| err.to_string())?;
+        Ok(())
+    }
+
     pub fn set_keyboard_brightness(&mut self, brightness: u8) -> Result<(), String> {
         if !self.snapshot.capabilities.supports_rgb() {
             return Err("this keyboard has no lighting controller".into());
@@ -436,5 +476,29 @@ mod tests {
         session.snapshot.has_hi_res_wheel = false;
         assert!(session.set_smart_shift(0, 10).is_err());
         assert!(session.set_wheel_mode(false, true).is_err());
+    }
+
+    #[test]
+    fn m_key_rejects_out_of_range_index_before_hidpp() {
+        let mut session = test_session();
+        session.snapshot.m_key_count = 3;
+        let err = session.set_m_key(3, true).unwrap_err();
+        assert_eq!(err, "M-key index 3 is out of range");
+    }
+
+    #[test]
+    fn per_key_rejects_missing_capability_and_sentinels_before_hidpp() {
+        let mut session = test_session();
+        let err = session.set_per_key_color(4, 1, 2, 3).unwrap_err();
+        assert_eq!(err, "this keyboard has no per-key RGB controller");
+
+        session.snapshot.capabilities.keyboard = Some(lxhub_core::KeyboardCapabilities {
+            has_per_key_rgb: true,
+            ..lxhub_core::KeyboardCapabilities::default()
+        });
+        for zone in [0x00, 0xFF] {
+            let err = session.set_per_key_color(zone, 1, 2, 3).unwrap_err();
+            assert!(err.contains("reserved"));
+        }
     }
 }

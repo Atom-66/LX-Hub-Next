@@ -9,7 +9,7 @@ use lxhub_core::{DeviceCapabilities, DpiRange, PollingRate, Profile};
 use lxhub_devices::{DeviceRegistry, MouseDescriptor};
 use lxhub_hidpp::features::dpi::AdjustableDpi;
 use lxhub_hidpp::features::onboard::{OnboardProfiles, ProfileDirectoryEntry};
-use lxhub_hidpp::features::report_rate::ReportRate;
+use lxhub_hidpp::features::report_rate::{ExtendedReportRate, ReportRate};
 use lxhub_hidpp::features::rgb_effects::RgbEffects;
 use lxhub_hidpp::{HidppDevice, HidrawTransport, discover_devices};
 
@@ -146,7 +146,8 @@ impl Session {
         let smartshift = read_smartshift(dev, &capabilities);
         let has_hi_res_wheel = hires_wheel_supported(dev);
         let has_dpi = dev.has_feature(AdjustableDpi::FEATURE_ID);
-        let has_report_rate = dev.has_feature(ReportRate::FEATURE_ID);
+        let has_report_rate = dev.has_feature(ReportRate::FEATURE_ID)
+            || dev.has_feature(ExtendedReportRate::FEATURE_ID);
         let has_onboard_profiles = dev.has_feature(OnboardProfiles::FEATURE_ID);
         let wheel_mode = read_wheel_mode(dev, has_hi_res_wheel);
         let device_name = dev
@@ -269,8 +270,10 @@ fn probe_capabilities(
         .and_then(|d| d.capabilities().ok())
         .unwrap_or_default();
 
-    caps.polling_rates = if device.has_feature(ReportRate::FEATURE_ID) {
-        ReportRate::supported_rates(device.client_mut()).unwrap_or_default()
+    caps.polling_rates = if device.has_feature(ReportRate::FEATURE_ID)
+        || device.has_feature(ExtendedReportRate::FEATURE_ID)
+    {
+        device.supported_report_rates().unwrap_or_default()
     } else {
         Vec::new()
     };

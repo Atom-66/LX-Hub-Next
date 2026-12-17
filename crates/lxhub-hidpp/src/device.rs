@@ -14,7 +14,8 @@ use crate::features::g_keys::{GKey, GKeyCapabilities};
 use crate::features::hi_res_wheel::{HiResWheel, HiResWheelCapabilities, HiResWheelMode};
 use crate::features::m_keys::{MKey, MKeyCapabilities};
 use crate::features::onboard::{OnboardProfiles, PROFILE_DIRECTORY_SECTOR, ProfilesDesc};
-use crate::features::report_rate::ReportRate;
+use crate::features::per_key_illumination::PerKeyIllumination;
+use crate::features::report_rate::{ConnectionType, ExtendedReportRate, ReportRate};
 use crate::features::rgb_effects::{RgbClusterInfo, RgbEffectInfo, RgbEffects, RgbEffectsInfo};
 use crate::features::smart_shift::{SmartShift, SmartShiftEnhanced, SmartShiftState};
 use crate::profiles;
@@ -82,11 +83,30 @@ impl<T: Transport> HidppDevice<T> {
         AdjustableDpi::set_sensor_dpi(&mut self.client, sensor, dpi)
     }
 
+    fn report_rate_connection(&self) -> ConnectionType {
+        ConnectionType::from_device_index(self.client.device_index())
+    }
+
+    pub fn supported_report_rates(&mut self) -> Result<Vec<PollingRate>, HidppError> {
+        if self.has_feature(ExtendedReportRate::FEATURE_ID) {
+            return ExtendedReportRate::supported_rates(&mut self.client);
+        }
+        ReportRate::supported_rates(&mut self.client)
+    }
+
     pub fn report_rate(&mut self) -> Result<PollingRate, HidppError> {
+        if self.has_feature(ExtendedReportRate::FEATURE_ID) {
+            let connection = self.report_rate_connection();
+            return ExtendedReportRate::rate(&mut self.client, connection);
+        }
         ReportRate::rate(&mut self.client)
     }
 
     pub fn set_report_rate(&mut self, rate: PollingRate) -> Result<(), HidppError> {
+        if self.has_feature(ExtendedReportRate::FEATURE_ID) {
+            let connection = self.report_rate_connection();
+            return ExtendedReportRate::set_rate(&mut self.client, connection, rate);
+        }
         ReportRate::set_rate(&mut self.client, rate)
     }
 
@@ -151,6 +171,17 @@ impl<T: Transport> HidppDevice<T> {
     /// Writes one M-key state (0-based index).
     pub fn set_m_key_state(&mut self, key: u8, pressed: bool) -> Result<(), HidppError> {
         MKey::set_key_state(&mut self.client, key, pressed)
+    }
+
+    /// Writes one per-key RGB zone and commits the frame via feature 0x8081.
+    pub fn set_per_key_color(
+        &mut self,
+        zone: u8,
+        r: u8,
+        g: u8,
+        b: u8,
+    ) -> Result<(), HidppError> {
+        PerKeyIllumination::set_color(&mut self.client, zone, r, g, b)
     }
 
     pub fn rgb_effects_info(&mut self) -> Result<RgbEffectsInfo, HidppError> {

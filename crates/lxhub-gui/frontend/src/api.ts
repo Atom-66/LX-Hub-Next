@@ -136,6 +136,14 @@ export const api = {
   setGKey: (key: number, pressed: boolean) =>
     invoke<void>("set_g_key", { key, pressed }),
 
+  /** Presses or releases one M-key (0-based index) as a mode key. */
+  setMKey: (key: number, pressed: boolean) =>
+    invoke<void>("set_m_key", { key, pressed }),
+
+  /** Sets one per-key RGB zone and commits the frame. */
+  setPerKeyColor: (zone: number, r: number, g: number, b: number) =>
+    invoke<void>("set_per_key_color", { zone, r, g, b }),
+
   /** Sets keyboard backlight brightness, 0..=100. */
   setKeyboardBrightness: (brightness: number) =>
     invoke<void>("set_keyboard_brightness", { brightness }),

@@ -120,6 +120,10 @@ export interface KeyboardView {
   gKeyCount: number;
   /** Per-G-key pressed states, always length-matched to `gKeyCount`. */
   gKeyStates: boolean[];
+  /** Live M-key count from feature 0x8020; 0 hides the M-key surface. */
+  mKeyCount: number;
+  /** Per-M-key pressed states, always length-matched to `mKeyCount`. */
+  mKeyStates: boolean[];
   layout: string;
   brightness: number;
 }

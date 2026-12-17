@@ -9,6 +9,7 @@ use lxhub_core::PollingRate;
 
 use crate::client::HidppClient;
 use crate::error::HidppError;
+use crate::features::require_params;
 use crate::transport::Transport;
 
 pub const FEATURE_ID: u16 = 0x8060;
@@ -16,6 +17,56 @@ pub const FEATURE_ID: u16 = 0x8060;
 const FN_GET_REPORT_RATE_LIST: u8 = 0;
 const FN_GET_REPORT_RATE: u8 = 1;
 const FN_SET_REPORT_RATE: u8 = 2;
+
+const EXTENDED_FEATURE_ID: u16 = 0x8061;
+const FN_GET_ACTUAL_REPORT_RATE_LIST: u8 = 1;
+const FN_GET_ACTUAL_REPORT_RATE: u8 = 2;
+const FN_SET_ACTUAL_REPORT_RATE: u8 = 3;
+
+/// Connection queried by the extended report-rate feature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionType {
+    Wired = 0,
+    GamingWireless = 1,
+}
+
+impl ConnectionType {
+    pub const fn from_device_index(index: u8) -> Self {
+        if index == crate::framing::DEVICE_INDEX_DIRECT {
+            ConnectionType::Wired
+        } else {
+            ConnectionType::GamingWireless
+        }
+    }
+
+    pub const fn code(self) -> u8 {
+        self as u8
+    }
+}
+
+/// Extended rate codes: `0..=6` correspond to 125, 250, 500, 1000, 2000,
+/// 4000 and 8000 Hz.
+pub fn extended_rate_to_code(rate: PollingRate) -> u8 {
+    match rate {
+        PollingRate::Hz125 => 0,
+        PollingRate::Hz250 => 1,
+        PollingRate::Hz500 => 2,
+        PollingRate::Hz1000 => 3,
+        PollingRate::Hz2000 => 4,
+    }
+}
+
+/// Maps an extended rate code to a modeled [`PollingRate`].
+pub fn extended_code_to_rate(code: u8) -> Option<PollingRate> {
+    match code {
+        0 => Some(PollingRate::Hz125),
+        1 => Some(PollingRate::Hz250),
+        2 => Some(PollingRate::Hz500),
+        3 => Some(PollingRate::Hz1000),
+        4 => Some(PollingRate::Hz2000),
+        _ => None,
+    }
+}
 
 /// Converts a polling interval in milliseconds to a domain [`PollingRate`].
 pub fn interval_ms_to_rate(interval_ms: u8) -> Option<PollingRate> {
@@ -104,6 +155,77 @@ impl ReportRate {
     }
 }
 
+/// Handler namespace for feature 0x8061 – ExtendedAdjustableReportRate.
+///
+/// This feature can represent 2000 Hz (500 µs). Its supported-rate mask is
+/// carried in reply byte 1; byte 0 is not part of the mask.
+pub struct ExtendedReportRate;
+
+impl ExtendedReportRate {
+    pub const FEATURE_ID: u16 = EXTENDED_FEATURE_ID;
+
+    /// `getActualReportRateList()` – the one-byte supported-rate mask.
+    pub fn supported_mask<T: Transport>(
+        client: &mut HidppClient<T>,
+    ) -> Result<u8, HidppError> {
+        let reply =
+            client.request_feature(EXTENDED_FEATURE_ID, FN_GET_ACTUAL_REPORT_RATE_LIST, &[])?;
+        let params = reply.params();
+        require_params(params, 2, "ExtendedReportRate.getActualReportRateList")?;
+        Ok(params[1])
+    }
+
+    /// `getActualReportRateList()` mapped to modeled polling rates.
+    pub fn supported_rates<T: Transport>(
+        client: &mut HidppClient<T>,
+    ) -> Result<Vec<PollingRate>, HidppError> {
+        let mask = Self::supported_mask(client)?;
+        Ok((0..=6u8)
+            .filter(|bit| mask & (1 << bit) != 0)
+            .filter_map(extended_code_to_rate)
+            .collect())
+    }
+
+    /// `getReportRate(connection)` mapped to a [`PollingRate`].
+    pub fn rate<T: Transport>(
+        client: &mut HidppClient<T>,
+        connection: ConnectionType,
+    ) -> Result<PollingRate, HidppError> {
+        let reply = client.request_feature(
+            EXTENDED_FEATURE_ID,
+            FN_GET_ACTUAL_REPORT_RATE,
+            &[connection.code()],
+        )?;
+        let params = reply.params();
+        require_params(params, 1, "ExtendedReportRate.getReportRate")?;
+        extended_code_to_rate(params[0]).ok_or_else(|| {
+            HidppError::InvalidData(format!(
+                "device reported unsupported extended report-rate code {}",
+                params[0]
+            ))
+        })
+    }
+
+    /// `setReportRate(connection, rate)`, rejected unless the current mask
+    /// advertises the requested rate.
+    pub fn set_rate<T: Transport>(
+        client: &mut HidppClient<T>,
+        _connection: ConnectionType,
+        rate: PollingRate,
+    ) -> Result<(), HidppError> {
+        let code = extended_rate_to_code(rate);
+        let mask = Self::supported_mask(client)?;
+        if mask & (1 << code) == 0 {
+            return Err(HidppError::InvalidData(format!(
+                "polling rate {} Hz is not advertised by feature 0x8061",
+                rate.as_hz()
+            )));
+        }
+        client.request_feature(EXTENDED_FEATURE_ID, FN_SET_ACTUAL_REPORT_RATE, &[code])?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,5 +291,103 @@ mod tests {
             Err(HidppError::InvalidData(_))
         ));
         assert!(client.transport().written().is_empty());
+    }
+
+    fn extended_client<F>(handler: F) -> HidppClient<MockTransport>
+    where
+        F: FnMut(&Report) -> Result<Report, HidppError> + Send + 'static,
+    {
+        let mut client = HidppClient::new(MockTransport::new(handler), DEVICE_INDEX_DIRECT);
+        client.features_mut().insert(EXTENDED_FEATURE_ID, 8);
+        client
+    }
+
+    #[test]
+    fn extended_rate_codes_include_2000_hz() {
+        assert_eq!(extended_rate_to_code(PollingRate::Hz125), 0);
+        assert_eq!(extended_rate_to_code(PollingRate::Hz1000), 3);
+        assert_eq!(extended_rate_to_code(PollingRate::Hz2000), 4);
+        assert_eq!(extended_code_to_rate(0), Some(PollingRate::Hz125));
+        assert_eq!(extended_code_to_rate(4), Some(PollingRate::Hz2000));
+        assert_eq!(extended_code_to_rate(5), None);
+    }
+
+    #[test]
+    fn extended_mask_uses_byte_one_and_ignores_byte_zero() {
+        let mut client = extended_client(|req| {
+            assert_eq!(req.function_id(), 1);
+            req.reply(&[0xFF, 0b0001_0000])
+        });
+        assert_eq!(
+            ExtendedReportRate::supported_rates(&mut client).unwrap(),
+            vec![PollingRate::Hz2000]
+        );
+    }
+
+    #[test]
+    fn extended_decodes_2000_hz_and_queries_connection() {
+        let mut client = HidppClient::new(
+            MockTransport::new(|req| {
+                assert_eq!(req.function_id(), 2);
+                assert_eq!(req.params()[0], ConnectionType::GamingWireless.code());
+                req.reply(&[4])
+            }),
+            2,
+        );
+        client.features_mut().insert(EXTENDED_FEATURE_ID, 8);
+        assert_eq!(
+            ExtendedReportRate::rate(&mut client, ConnectionType::GamingWireless).unwrap(),
+            PollingRate::Hz2000
+        );
+    }
+
+    #[test]
+    fn extended_sets_2000_hz_only_when_mask_advertises_it() {
+        let mut client = extended_client(|req| match req.function_id() {
+            1 => req.reply(&[0, 0b0001_0000]),
+            3 => req.reply(&[]),
+            _ => Err(HidppError::InvalidData("unexpected function".into())),
+        });
+        ExtendedReportRate::set_rate(&mut client, ConnectionType::Wired, PollingRate::Hz2000)
+            .unwrap();
+        let written = client.transport().written();
+        assert_eq!(written.len(), 2);
+        assert_eq!(written[0].function_id(), 1);
+        assert_eq!(written[1].function_id(), 3);
+        assert_eq!(written[1].params()[0], 4);
+    }
+
+    #[test]
+    fn extended_rejects_2000_hz_when_mask_lacks_it() {
+        let mut client = extended_client(|req| {
+            assert_eq!(req.function_id(), 1);
+            req.reply(&[0xFF, 0b0000_1000])
+        });
+        assert!(matches!(
+            ExtendedReportRate::set_rate(
+                &mut client,
+                ConnectionType::Wired,
+                PollingRate::Hz2000
+            ),
+            Err(HidppError::InvalidData(_))
+        ));
+        let written = client.transport().written();
+        assert_eq!(written.len(), 1);
+        assert_eq!(written[0].function_id(), 1);
+    }
+
+    #[test]
+    fn extended_filters_unmodeled_high_rates() {
+        let mut client = extended_client(|req| req.reply(&[0, 0b0111_1111]));
+        assert_eq!(
+            ExtendedReportRate::supported_rates(&mut client).unwrap(),
+            vec![
+                PollingRate::Hz125,
+                PollingRate::Hz250,
+                PollingRate::Hz500,
+                PollingRate::Hz1000,
+                PollingRate::Hz2000,
+            ]
+        );
     }
 }
