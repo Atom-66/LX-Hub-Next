@@ -12,6 +12,7 @@
 mod actions;
 mod audio;
 mod autostart;
+mod automation;
 mod backup;
 #[cfg(debug_assertions)]
 mod calibration;
@@ -95,6 +96,13 @@ fn main() {
             ipc::set_game_mode,
             ipc::set_g_key,
             ipc::set_keyboard_brightness,
+            ipc::get_automation_state,
+            ipc::set_automation_enabled,
+            ipc::list_rules,
+            ipc::save_rule,
+            ipc::delete_rule,
+            ipc::set_live_lighting_mode,
+            ipc::set_gsi_enabled,
             ipc::refresh_diagnostics,
             ipc::get_autostart,
             ipc::set_autostart,
@@ -124,7 +132,7 @@ fn main() {
                 let payload = view::from_event(event);
                 let _ = handle.emit("lxhub://event", payload);
             });
-            let _worker = worker::spawn_worker(rx_cmd, emitter);
+            let _worker = worker::spawn_worker(rx_cmd, tx_cmd.clone(), emitter);
             // Kick off initial discovery once the worker is running.
             let _ = tx_cmd.send(Command::RefreshDevices);
 

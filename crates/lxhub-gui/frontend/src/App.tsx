@@ -3,6 +3,7 @@ import { Toast } from "./components/Toast";
 import { TopBar } from "./components/TopBar";
 import { AboutPage } from "./pages/AboutPage";
 import { AssignmentsPage } from "./pages/AssignmentsPage";
+import { AutomationPage } from "./pages/AutomationPage";
 import { DiagnosticsPage } from "./pages/DiagnosticsPage";
 import { EqualizerPage } from "./pages/EqualizerPage";
 import { GameModePage } from "./pages/GameModePage";
@@ -32,6 +33,8 @@ function CurrentPage() {
       return <EqualizerPage />;
     case "microphone":
       return <MicrophonePage />;
+    case "automation":
+      return <AutomationPage />;
     case "diagnostics":
       return <DiagnosticsPage />;
     case "settings":

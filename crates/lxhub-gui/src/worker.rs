@@ -1,13 +1,14 @@
 //! The dedicated HID++ worker thread. It owns the device session and is the
 //! only code that ever performs blocking I/O; the UI thread never waits on it.
 
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, Sender};
 use std::thread::JoinHandle;
 
 use lxhub_core::DeviceCategory;
 use lxhub_devices::DeviceRegistry;
 use lxhub_hidpp::{HidrawDeviceInfo, LOGITECH_VID, discover_devices};
 
+use crate::automation::{AutomationManager, DeviceState, LightingFrame};
 use crate::backup;
 use crate::messages::{Command, DeviceEntry, Event};
 use crate::report::{FeatureLine, KNOWN_FEATURES, ReportInput, build_report};
@@ -17,10 +18,14 @@ use crate::session::Session;
 pub type Emitter = Box<dyn Fn(Event) + Send + 'static>;
 
 /// Spawns the worker thread that consumes `rx` until shutdown.
-pub fn spawn_worker(rx: Receiver<Command>, emitter: Emitter) -> Option<JoinHandle<()>> {
+pub fn spawn_worker(
+    rx: Receiver<Command>,
+    tx: Sender<Command>,
+    emitter: Emitter,
+) -> Option<JoinHandle<()>> {
     std::thread::Builder::new()
         .name("lxhub-hidpp".into())
-        .spawn(move || Worker::new(emitter).run(rx))
+        .spawn(move || Worker::new(emitter, tx).run(rx))
         .ok()
 }
 
@@ -28,14 +33,19 @@ struct Worker {
     emitter: Emitter,
     registry: Option<DeviceRegistry>,
     session: Option<Session>,
+    automation: AutomationManager,
+    automation_lighting_driven: bool,
 }
 
 impl Worker {
-    fn new(emitter: Emitter) -> Self {
+    fn new(emitter: Emitter, tx: Sender<Command>) -> Self {
+        let automation = AutomationManager::new(crate::audio::config_dir(), tx);
         Self {
             emitter,
             registry: DeviceRegistry::load_default().ok(),
             session: None,
+            automation,
+            automation_lighting_driven: false,
         }
     }
 
@@ -55,6 +65,7 @@ impl Worker {
         use std::time::{Duration, Instant};
         let interval = Duration::from_secs(60);
         let mut deadline = Instant::now() + interval;
+        self.publish_automation();
         loop {
             match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                 Err(RecvTimeoutError::Timeout) => {
@@ -65,7 +76,10 @@ impl Worker {
                     self.handle(command);
                     deadline = Instant::now() + interval;
                 }
-                Ok(Command::Shutdown) | Err(_) => break,
+                Ok(Command::Shutdown) | Err(_) => {
+                    self.automation.stop();
+                    return;
+                }
                 Ok(command) => self.handle(command),
             }
         }
@@ -207,8 +221,114 @@ impl Worker {
             Command::RefreshProfiles => self.refresh_profiles(),
             Command::Backup(path) => self.backup(&path),
             Command::Restore(path) => self.restore(&path),
+            Command::GetAutomationState | Command::ListRules => self.publish_automation(),
+            Command::SetAutomationEnabled(enabled) => {
+                let result = self.automation.set_enabled(enabled);
+                self.automation_result(result);
+            }
+            Command::SaveRule(draft) => {
+                let result = self.automation.save_rule(draft).map(|_| ());
+                self.automation_result(result);
+            }
+            Command::DeleteRule(id) => {
+                let result = self.automation.delete_rule(&id);
+                self.automation_result(result);
+            }
+            Command::SetLiveLightingMode(mode) => {
+                let result = self.automation.set_live_lighting_mode(mode);
+                self.automation_result(result);
+            }
+            Command::SetGsiEnabled(enabled) => {
+                let result = self.automation.set_gsi_enabled(enabled);
+                self.automation_result(result);
+            }
+            Command::AutomationStatusUpdated => self.publish_automation(),
+            Command::AutomationFrameReady => self.apply_automation_frame(),
+            Command::AutomationActivateProfile { slot } => self.apply_automation_profile(slot),
             Command::BuildDiagnostics => self.build_diagnostics(),
             Command::Shutdown => {}
+        }
+    }
+
+    fn publish_automation(&self) {
+        let snapshot = self.automation.snapshot();
+        self.emit(Event::Automation(snapshot));
+    }
+
+    fn automation_result(&mut self, result: Result<(), String>) {
+        self.publish_automation();
+        if let Err(err) = result {
+            self.toast(format!("Automation: {err}"), true);
+        }
+    }
+
+    fn sync_automation_device(&self) {
+        let state = self
+            .session
+            .as_ref()
+            .map(|session| {
+                let snapshot = &session.snapshot;
+                let caps = &snapshot.capabilities;
+                DeviceState {
+                    connected: true,
+                    rgb_zones: if caps.supports_rgb() {
+                        caps.rgb_zones
+                    } else {
+                        0
+                    },
+                    profile_slots: if snapshot.has_onboard_profiles {
+                        caps.onboard_profiles
+                    } else {
+                        0
+                    },
+                    current_dpi: snapshot.current_dpi,
+                }
+            })
+            .unwrap_or_default();
+        self.automation.set_device_state(state);
+    }
+
+    fn apply_automation_profile(&mut self, slot: u8) {
+        if self.session.is_none() {
+            return;
+        }
+        let result = {
+            let session = self.session.as_mut().expect("checked above");
+            session
+                .activate_profile(slot)
+                .map(|()| session.snapshot.clone())
+        };
+        match result {
+            Ok(snapshot) => {
+                self.sync_automation_device();
+                self.emit(Event::Snapshot(snapshot));
+            }
+            Err(err) => self.toast(format!("Automation: {err}"), true),
+        }
+    }
+
+    fn apply_automation_frame(&mut self) {
+        let Some(frame) = self.automation.take_frame() else {
+            return;
+        };
+        match frame {
+            LightingFrame::On(colors) => {
+                let applied = self
+                    .session
+                    .as_mut()
+                    .map(|session| session.apply_live_frame(&colors));
+                if matches!(applied, Some(Ok(()))) {
+                    self.automation_lighting_driven = true;
+                }
+            }
+            LightingFrame::Off => {
+                if self.automation_lighting_driven {
+                    if let Some(session) = self.session.as_mut() {
+                        let _ = session.clear_live_frame();
+                    }
+                    self.automation_lighting_driven = false;
+                }
+            }
         }
     }
 
@@ -227,6 +347,7 @@ impl Worker {
         };
         match result {
             Ok(snapshot) => {
+                self.sync_automation_device();
                 self.emit(Event::Snapshot(snapshot));
                 if let Some(message) = success {
                     self.toast(message, false);
@@ -253,6 +374,7 @@ impl Worker {
         };
         match result {
             Ok((profiles, snapshot, active)) => {
+                self.sync_automation_device();
                 self.emit(Event::Snapshot(snapshot));
                 self.emit(Event::Profiles { profiles, active });
             }
@@ -282,6 +404,7 @@ impl Worker {
         };
         match result {
             Ok((profiles, snapshot, active)) => {
+                self.sync_automation_device();
                 self.emit(Event::Snapshot(snapshot));
                 if let Some(profiles) = profiles {
                     self.emit(Event::Profiles { profiles, active });
@@ -375,6 +498,7 @@ impl Worker {
 
         if self.session.as_ref().is_some_and(|s| !entries.iter().any(|e| e.path == s.snapshot.path)) {
             self.session = None;
+            self.sync_automation_device();
             self.emit(Event::Disconnected);
         }
         let auto = if self.session.is_none() {
@@ -424,11 +548,13 @@ impl Worker {
                 let snapshot = session.snapshot.clone();
                 let name = snapshot.device_name.clone();
                 self.session = Some(session);
+                self.sync_automation_device();
                 self.emit(Event::Snapshot(snapshot));
                 self.toast(format!("Connected to {name}"), false);
             }
             Err(err) => {
                 self.session = None;
+                self.sync_automation_device();
                 self.emit(Event::Disconnected);
                 self.toast(err, true);
             }
@@ -467,6 +593,7 @@ impl Worker {
         };
         match result {
             Ok((message, snapshot, profiles, active)) => {
+                self.sync_automation_device();
                 self.emit(Event::Snapshot(snapshot));
                 if let Some(profiles) = profiles {
                     self.emit(Event::Profiles { profiles, active });

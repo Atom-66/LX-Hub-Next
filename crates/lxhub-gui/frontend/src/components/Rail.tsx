@@ -11,6 +11,7 @@ import {
   Mouse,
   Settings,
   SlidersHorizontal,
+  Workflow,
   type LucideIcon,
 } from "lucide-react";
 
@@ -43,6 +44,7 @@ export function Rail({
     { tab: "gkeys", label: t("G-Keys"), icon: KeyRound },
     { tab: "equalizer", label: t("Equalizer"), icon: SlidersHorizontal },
     { tab: "microphone", label: t("Mic"), icon: Mic },
+    { tab: "automation", label: t("Automation"), icon: Workflow },
     { tab: "diagnostics", label: t("Diagnostics"), icon: Activity },
     { tab: "settings", label: t("Devices"), icon: Settings },
     { tab: "about", label: t("About"), icon: Info },

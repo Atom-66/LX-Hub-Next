@@ -13,6 +13,7 @@ use tauri::State;
 use lxhub_core::{Key, KeyModifiers, KeyboardBinding, PollingRate};
 
 use crate::autostart;
+use crate::automation::{LiveLightingMode, RuleDraft};
 use crate::messages::Command;
 use crate::view::{AutostartView, BootstrapView};
 
@@ -389,4 +390,58 @@ pub async fn set_keyboard_brightness(
     state: State<'_, WorkerChannel>,
 ) -> Result<(), String> {
     state.send(Command::SetKeyboardBrightness(brightness.min(100)))
+}
+
+/// Request the current automation state and rule list over the event channel.
+#[tauri::command]
+pub async fn get_automation_state(state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::GetAutomationState)
+}
+
+/// Start or stop background automation.
+#[tauri::command]
+pub async fn set_automation_enabled(
+    enabled: bool,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::SetAutomationEnabled(enabled))
+}
+
+/// Request the current automation rule list over the event channel.
+#[tauri::command]
+pub async fn list_rules(state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::ListRules)
+}
+
+/// Create or update one automation rule.
+#[tauri::command]
+pub async fn save_rule(
+    rule: RuleDraft,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::SaveRule(rule))
+}
+
+/// Delete one automation rule by id.
+#[tauri::command]
+pub async fn delete_rule(id: String, state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::DeleteRule(id))
+}
+
+/// Change the global live lighting mode.
+#[tauri::command]
+pub async fn set_live_lighting_mode(
+    mode: LiveLightingMode,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::SetLiveLightingMode(mode))
+}
+
+/// Enable or disable the Valve GSI listener.
+#[tauri::command]
+pub async fn set_gsi_enabled(
+    enabled: bool,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::SetGsiEnabled(enabled))
 }

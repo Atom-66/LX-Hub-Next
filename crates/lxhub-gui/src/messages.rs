@@ -8,6 +8,8 @@ use lxhub_core::{
 };
 use lxhub_devices::ButtonSpotDef;
 
+use crate::automation::{AutomationSnapshot, LiveLightingMode, RuleDraft};
+
 /// Requests sent from the UI thread to the HID++ worker thread.
 #[derive(Debug, Clone)]
 pub enum Command {
@@ -98,8 +100,28 @@ pub enum Command {
     SetGKey { key: u8, pressed: bool },
     /// Set keyboard backlight brightness, 0..=100.
     SetKeyboardBrightness(u8),
+    /// Publish the current automation status and rule list.
+    GetAutomationState,
+    /// Start or stop background automation.
+    SetAutomationEnabled(bool),
+    /// Publish the current rule list.
+    ListRules,
+    /// Create or update an automation rule.
+    SaveRule(RuleDraft),
+    /// Delete an automation rule by id.
+    DeleteRule(String),
+    /// Change the global live lighting mode.
+    SetLiveLightingMode(LiveLightingMode),
+    /// Enable or disable the Valve GSI listener.
+    SetGsiEnabled(bool),
     /// Build a privacy-safe diagnostics report from the current session.
     BuildDiagnostics,
+    /// Internal: the automation runtime published fresh status.
+    AutomationStatusUpdated,
+    /// Internal: a coalesced live lighting frame is ready to apply.
+    AutomationFrameReady,
+    /// Internal: activate an onboard profile slot selected by a rule.
+    AutomationActivateProfile { slot: u8 },
     /// Stop the worker loop.
     Shutdown,
 }
@@ -118,6 +140,8 @@ pub enum Event {
     Profiles { profiles: Vec<Profile>, active: u8 },
     /// Privacy-safe diagnostics text.
     Diagnostics(String),
+    /// Background automation status and saved rules.
+    Automation(AutomationSnapshot),
     /// A short user-facing status / error message.
     Toast { message: String, error: bool },
 }

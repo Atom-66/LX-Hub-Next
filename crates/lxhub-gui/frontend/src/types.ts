@@ -184,6 +184,61 @@ export interface AutostartView {
   trayAvailable: boolean;
 }
 
+export type LiveLightingMode = "off" | "screen" | "audio" | "wave" | "dpi" | "game";
+
+export interface AutomationRuleView {
+  id: string;
+  name: string;
+  enabled: boolean;
+  process: string | null;
+  windowTitle: string | null;
+  steamAppId: number | null;
+  target: "profile" | "lighting" | string;
+  profileSlot: number | null;
+  lightingMode: LiveLightingMode | null;
+}
+
+export interface RuleDraft {
+  id: string;
+  name: string;
+  enabled: boolean;
+  process: string | null;
+  windowTitle: string | null;
+  steamAppId: number | null;
+  target: "profile" | "lighting";
+  profileSlot: number | null;
+  lightingMode: LiveLightingMode | null;
+}
+
+export interface GsiStatusView {
+  enabled: boolean;
+  listening: boolean;
+  bind: string;
+  port: number;
+  lastGame: string | null;
+  error: string | null;
+}
+
+export interface AutomationView {
+  enabled: boolean;
+  running: boolean;
+  rules: AutomationRuleView[];
+  liveLighting: LiveLightingMode;
+  effectiveLighting: LiveLightingMode;
+  activeRuleId: string | null;
+  activeRuleName: string | null;
+  activeGame: string | null;
+  gsi: GsiStatusView;
+  contextAvailable: boolean;
+  contextSource: string | null;
+  contextError: string | null;
+  samplerActive: boolean;
+  samplerAvailable: boolean;
+  samplerError: string | null;
+  warnings: string[];
+  error: string | null;
+}
+
 export type UiEvent =
   | { type: "disconnected" }
   | { type: "busy"; busy: boolean }
@@ -191,6 +246,7 @@ export type UiEvent =
   | ({ type: "snapshot" } & SnapshotView)
   | { type: "profiles"; profiles: ProfileView[]; active: number }
   | { type: "diagnostics"; text: string; lines: number }
+  | ({ type: "automation" } & AutomationView)
   | { type: "toast"; message: string; error: boolean };
 
 export type Tab =
@@ -202,6 +258,7 @@ export type Tab =
   | "gkeys"
   | "equalizer"
   | "microphone"
+  | "automation"
   | "diagnostics"
   | "settings"
   | "about";

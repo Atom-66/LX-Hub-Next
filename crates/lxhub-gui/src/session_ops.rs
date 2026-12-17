@@ -306,6 +306,41 @@ impl Session {
         Ok(())
     }
 
+    /// Writes one per-zone static color frame used by live lighting automation.
+    pub fn apply_live_frame(&mut self, colors: &[RgbColor]) -> Result<(), String> {
+        if !self.snapshot.capabilities.supports_rgb() {
+            return Err("this device has no RGB lighting".into());
+        }
+        let zones = usize::from(self.snapshot.capabilities.rgb_zones);
+        if colors.len() != zones {
+            return Err(format!(
+                "live lighting frame has {} zone(s), device exposes {zones}",
+                colors.len()
+            ));
+        }
+        for (zone, color) in colors.iter().enumerate() {
+            self.apply_lighting(
+                zone as u8,
+                1,
+                (color.r, color.g, color.b),
+                0,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Turns off every RGB zone previously driven by live lighting.
+    pub fn clear_live_frame(&mut self) -> Result<(), String> {
+        if !self.snapshot.capabilities.supports_rgb() {
+            return Ok(());
+        }
+        let zones = self.snapshot.capabilities.rgb_zones;
+        for zone in 0..zones {
+            self.apply_lighting(zone, 0, (0, 0, 0), 0)?;
+        }
+        Ok(())
+    }
+
     pub fn set_game_mode(&mut self, enabled: bool) -> Result<(), String> {
         if !self
             .snapshot

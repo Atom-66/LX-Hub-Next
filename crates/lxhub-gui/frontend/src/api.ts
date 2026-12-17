@@ -1,7 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-import type { AutostartView, BootstrapView, KeyModifiers, UiEvent } from "./types";
+import type {
+  AutostartView,
+  BootstrapView,
+  KeyModifiers,
+  LiveLightingMode,
+  RuleDraft,
+  UiEvent,
+} from "./types";
 
 /**
  * Typed wrappers around the Rust `#[tauri::command]` handlers.
@@ -118,6 +125,17 @@ export const api = {
   getAutostart: () => invoke<AutostartView>("get_autostart"),
   setAutostart: (enabled: boolean) =>
     invoke<AutostartView>("set_autostart", { enabled }),
+
+  getAutomationState: () => invoke<void>("get_automation_state"),
+  setAutomationEnabled: (enabled: boolean) =>
+    invoke<void>("set_automation_enabled", { enabled }),
+  listRules: () => invoke<void>("list_rules"),
+  saveRule: (rule: RuleDraft) => invoke<void>("save_rule", { rule }),
+  deleteRule: (id: string) => invoke<void>("delete_rule", { id }),
+  setLiveLightingMode: (mode: LiveLightingMode) =>
+    invoke<void>("set_live_lighting_mode", { mode }),
+  setGsiEnabled: (enabled: boolean) =>
+    invoke<void>("set_gsi_enabled", { enabled }),
 
   onEvent: (handler: (event: UiEvent) => void): Promise<UnlistenFn> =>
     listen<UiEvent>("lxhub://event", (event) => handler(event.payload)),

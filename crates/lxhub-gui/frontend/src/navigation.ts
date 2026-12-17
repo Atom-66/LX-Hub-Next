@@ -57,7 +57,7 @@ export function visibleTabs(device: SnapshotView | null): Tab[] {
     }
   }
 
-  tabs.push("diagnostics", "settings", "about");
+  tabs.push("automation", "diagnostics", "settings", "about");
   return tabs;
 }
 

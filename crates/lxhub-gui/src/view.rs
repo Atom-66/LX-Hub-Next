@@ -10,6 +10,7 @@ use lxhub_core::{ButtonAssignment, Profile, ProfileSummary, eq_band_labels};
 use lxhub_devices::ButtonSpotDef;
 
 use crate::actions::{action_label, assignable_actions, button_spots};
+use crate::automation::{AutomationRule, AutomationSnapshot, RuleTarget};
 use crate::messages::{DeviceEntry, DeviceSnapshot, Event};
 
 /// One discovered device node shown in the top-bar switcher.
@@ -255,6 +256,57 @@ pub struct AutostartView {
     pub tray_available: bool,
 }
 
+/// One automation rule projected with flat trigger fields for the form.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationRuleView {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub process: Option<String>,
+    pub window_title: Option<String>,
+    pub steam_app_id: Option<u32>,
+    /// `profile` or `lighting`.
+    pub target: String,
+    pub profile_slot: Option<u8>,
+    pub lighting_mode: Option<String>,
+}
+
+/// Valve GSI listener state shown on the Automation page.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GsiStatusView {
+    pub enabled: bool,
+    pub listening: bool,
+    pub bind: String,
+    pub port: u16,
+    pub last_game: Option<String>,
+    pub error: Option<String>,
+}
+
+/// Complete automation state delivered to the frontend.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomationView {
+    pub enabled: bool,
+    pub running: bool,
+    pub rules: Vec<AutomationRuleView>,
+    pub live_lighting: String,
+    pub effective_lighting: String,
+    pub active_rule_id: Option<String>,
+    pub active_rule_name: Option<String>,
+    pub active_game: Option<String>,
+    pub gsi: GsiStatusView,
+    pub context_available: bool,
+    pub context_source: Option<String>,
+    pub context_error: Option<String>,
+    pub sampler_active: bool,
+    pub sampler_available: bool,
+    pub sampler_error: Option<String>,
+    pub warnings: Vec<String>,
+    pub error: Option<String>,
+}
+
 /// The event envelope pushed to the WebView over the `lxhub://event` channel.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -275,6 +327,7 @@ pub enum UiEvent {
         text: String,
         lines: usize,
     },
+    Automation(AutomationView),
     Toast {
         message: String,
         error: bool,
@@ -299,9 +352,59 @@ pub fn from_event(event: Event) -> UiEvent {
             let lines = text.lines().count();
             UiEvent::Diagnostics { text, lines }
         }
+        Event::Automation(snapshot) => UiEvent::Automation(automation_view(&snapshot)),
         Event::Toast { message, error } => UiEvent::Toast { message, error },
         Event::Disconnected => UiEvent::Disconnected,
         Event::Snapshot(snapshot) => UiEvent::Snapshot(snapshot_view(&snapshot)),
+    }
+}
+
+fn automation_rule_view(rule: &AutomationRule) -> AutomationRuleView {
+    let (target, profile_slot, lighting_mode) = match &rule.target {
+        RuleTarget::Profile { slot } => ("profile".to_string(), Some(*slot), None),
+        RuleTarget::Lighting { mode } => {
+            ("lighting".to_string(), None, Some(mode.as_str().to_string()))
+        }
+    };
+    AutomationRuleView {
+        id: rule.id.clone(),
+        name: rule.name.clone(),
+        enabled: rule.enabled,
+        process: rule.matcher.process.clone(),
+        window_title: rule.matcher.window_title.clone(),
+        steam_app_id: rule.matcher.steam_app_id,
+        target,
+        profile_slot,
+        lighting_mode,
+    }
+}
+
+fn automation_view(snapshot: &AutomationSnapshot) -> AutomationView {
+    AutomationView {
+        enabled: snapshot.enabled,
+        running: snapshot.running,
+        rules: snapshot.rules.iter().map(automation_rule_view).collect(),
+        live_lighting: snapshot.live_lighting.as_str().to_string(),
+        effective_lighting: snapshot.effective_lighting.as_str().to_string(),
+        active_rule_id: snapshot.active_rule_id.clone(),
+        active_rule_name: snapshot.active_rule_name.clone(),
+        active_game: snapshot.active_game.clone(),
+        gsi: GsiStatusView {
+            enabled: snapshot.gsi.enabled,
+            listening: snapshot.gsi.listening,
+            bind: snapshot.gsi.bind.clone(),
+            port: snapshot.gsi.port,
+            last_game: snapshot.gsi.last_game.clone(),
+            error: snapshot.gsi.error.clone(),
+        },
+        context_available: snapshot.context_available,
+        context_source: snapshot.context_source.clone(),
+        context_error: snapshot.context_error.clone(),
+        sampler_active: snapshot.sampler_active,
+        sampler_available: snapshot.sampler_available,
+        sampler_error: snapshot.sampler_error.clone(),
+        warnings: snapshot.warnings.clone(),
+        error: snapshot.error.clone(),
     }
 }
 
@@ -1025,5 +1128,63 @@ mod tests {
         assert_eq!(json["keyboard"]["gKeyCount"], 5);
         assert_eq!(json["keyboard"]["hasGameMode"], true);
         assert_eq!(json["keyboard"]["brightness"], 60);
+    }
+
+    #[test]
+    fn automation_event_projects_rules_and_runtime_status() {
+        use crate::automation::{AutomationSnapshot, GsiRuntimeStatus, LiveLightingMode, RuleTarget};
+        use lxhub_daemon::AppMatcher;
+
+        let snapshot = AutomationSnapshot {
+            enabled: true,
+            running: true,
+            rules: vec![AutomationRule {
+                id: "rule-1".into(),
+                name: "CS2".into(),
+                enabled: true,
+                matcher: AppMatcher {
+                    process: Some("cs2".into()),
+                    window_title: None,
+                    steam_app_id: Some(730),
+                },
+                target: RuleTarget::Lighting {
+                    mode: LiveLightingMode::Game,
+                },
+            }],
+            live_lighting: LiveLightingMode::Wave,
+            effective_lighting: LiveLightingMode::Game,
+            active_rule_id: Some("rule-1".into()),
+            active_rule_name: Some("CS2".into()),
+            active_game: Some("Counter-Strike 2".into()),
+            gsi: GsiRuntimeStatus {
+                enabled: true,
+                listening: true,
+                bind: "127.0.0.1".into(),
+                port: 3000,
+                last_game: Some("Counter-Strike 2".into()),
+                error: None,
+            },
+            context_available: true,
+            context_source: Some("Valve GSI".into()),
+            context_error: None,
+            sampler_active: false,
+            sampler_available: false,
+            sampler_error: None,
+            warnings: vec!["warning".into()],
+            error: None,
+        };
+        let json = serde_json::to_value(from_event(Event::Automation(snapshot))).unwrap();
+        assert_eq!(json["type"], "automation");
+        assert_eq!(json["running"], true);
+        assert_eq!(json["liveLighting"], "wave");
+        assert_eq!(json["effectiveLighting"], "game");
+        assert_eq!(json["activeRuleId"], "rule-1");
+        assert_eq!(json["rules"][0]["steamAppId"], 730);
+        assert_eq!(json["rules"][0]["target"], "lighting");
+        assert_eq!(json["rules"][0]["lightingMode"], "game");
+        assert!(json["rules"][0]["profileSlot"].is_null());
+        assert_eq!(json["gsi"]["listening"], true);
+        assert_eq!(json["gsi"]["port"], 3000);
+        assert_eq!(json["contextSource"], "Valve GSI");
     }
 }

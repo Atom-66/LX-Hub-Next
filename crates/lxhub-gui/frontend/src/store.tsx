@@ -13,6 +13,7 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { api } from "./api";
 import { defaultTab, isMouseCategory, supportsLighting, visibleTabs } from "./navigation";
 import type {
+  AutomationView,
   BootstrapView,
   DeviceView,
   Layer,
@@ -30,6 +31,7 @@ export interface AppState {
   profiles: ProfileView[];
   activeProfile: number;
   diagnostics: { text: string; lines: number };
+  automation: AutomationView | null;
   busy: boolean;
   toast: { message: string; error: boolean; id: number } | null;
   tab: Tab;
@@ -64,6 +66,7 @@ const initialState: AppState = {
   profiles: [],
   activeProfile: 0,
   diagnostics: { text: "", lines: 0 },
+  automation: null,
   busy: false,
   toast: null,
   tab: "sensitivity",
@@ -117,6 +120,8 @@ function applyEvent(state: AppState, event: UiEvent): AppState {
       return { ...state, profiles: event.profiles, activeProfile: event.active };
     case "diagnostics":
       return { ...state, diagnostics: { text: event.text, lines: event.lines } };
+    case "automation":
+      return { ...state, automation: event };
     case "toast":
       return {
         ...state,
@@ -185,6 +190,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       .then((fn) => {
         if (active) {
           unlisten = fn;
+          void call(api.getAutomationState());
         } else {
           fn();
         }
