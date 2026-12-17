@@ -8,6 +8,26 @@ fn devices_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../devices")
 }
 
+fn frontend_public_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../lxhub-gui/frontend/public")
+}
+
+fn point_in_polygon(x: f32, y: f32, polygon: &[[f32; 2]]) -> bool {
+    let mut inside = false;
+    let mut j = polygon.len() - 1;
+    for i in 0..polygon.len() {
+        let [xi, yi] = polygon[i];
+        let [xj, yj] = polygon[j];
+        let crosses = (yi > y) != (yj > y)
+            && x < (xj - xi) * (y - yi) / (yj - yi) + xi;
+        if crosses {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
 #[test]
 fn real_devices_directory_loads() {
     let reg = DeviceRegistry::load_dir(devices_dir()).expect("devices dir should load");
@@ -90,7 +110,16 @@ fn every_model_exposes_visual_photo_and_spots() {
             .photo_url
             .as_deref()
             .unwrap_or_else(|| panic!("{} should define photo_url", device.id));
-        assert!(url.starts_with("https://"), "{} photo_url must be https", device.id);
+        assert!(
+            url.starts_with("https://") || url.starts_with("/mice/"),
+            "{} photo_url must be https or a local /mice/ asset",
+            device.id
+        );
+        if url.starts_with("/mice/") {
+            assert!(url.ends_with(".svg"), "{} local photo_url must be svg", device.id);
+            let asset = frontend_public_dir().join(url.trim_start_matches('/'));
+            assert!(asset.is_file(), "{} missing local preview asset {}", device.id, asset.display());
+        }
         assert!(!visual.spots.is_empty(), "{} should define spots", device.id);
         assert_eq!(
             visual.spots.len(),
@@ -124,6 +153,136 @@ fn every_model_exposes_visual_photo_and_spots() {
             assert!(matches!(spot.side.as_str(), "left" | "right"));
         }
     }
+}
+
+#[test]
+fn local_mouse_previews_are_self_contained_svgs() {
+    let reg = DeviceRegistry::load_dir(devices_dir()).unwrap();
+    let mut referenced = std::collections::HashSet::new();
+
+    for device in reg.devices() {
+        let Some(url) = device
+            .visual
+            .as_ref()
+            .and_then(|visual| visual.photo_url.as_deref())
+        else {
+            continue;
+        };
+        if !url.starts_with("/mice/") {
+            continue;
+        }
+
+        assert!(referenced.insert(url.to_string()), "duplicate preview asset {url}");
+        let asset = frontend_public_dir().join(url.trim_start_matches('/'));
+        let svg = std::fs::read_to_string(&asset)
+            .unwrap_or_else(|err| panic!("{} should be readable: {err}", asset.display()));
+        assert!(svg.len() <= 16 * 1024, "{url} should stay lightweight");
+        for expected in [
+            "<svg",
+            "width=\"300\"",
+            "height=\"420\"",
+            "viewBox=\"0 0 300 420\"",
+        ] {
+            assert!(svg.contains(expected), "{url} missing {expected}");
+        }
+        for forbidden in [
+            "<image",
+            "<script",
+            "<foreignObject",
+            "@import",
+            "xlink:href",
+            "href=\"http",
+            "href='http",
+            "url(http",
+            "url(\"http",
+            "url('http",
+        ] {
+            assert!(!svg.contains(forbidden), "{url} must be self-contained, found {forbidden}");
+        }
+    }
+
+    assert!(!referenced.is_empty(), "expected local mouse preview assets");
+    let assets_dir = frontend_public_dir().join("mice");
+    let mut disk_count = 0;
+    for entry in std::fs::read_dir(&assets_dir).expect("public/mice should exist") {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|ext| ext.to_str()) == Some("svg") {
+            disk_count += 1;
+            let name = path.file_name().unwrap().to_str().unwrap();
+            let url = format!("/mice/{name}");
+            assert!(referenced.contains(&url), "unreferenced mouse preview asset {name}");
+        }
+    }
+    assert_eq!(
+        disk_count,
+        referenced.len(),
+        "every local mouse preview asset should be referenced exactly once"
+    );
+}
+
+#[test]
+fn local_mouse_visual_spots_are_anchored_and_separated() {
+    let reg = DeviceRegistry::load_dir(devices_dir()).unwrap();
+    let mut local_models = 0;
+
+    for device in reg.devices() {
+        let Some(visual) = &device.visual else { continue };
+        let Some(url) = visual.photo_url.as_deref() else { continue };
+        if !url.starts_with("/mice/") {
+            continue;
+        }
+        local_models += 1;
+        assert_eq!(url, format!("/mice/{}.svg", device.id));
+
+        for spot in &visual.spots {
+            assert!(
+                spot.polygon.len() >= 3,
+                "{} spot {} should trace the physical button polygon",
+                device.id,
+                spot.button
+            );
+            assert!(
+                point_in_polygon(spot.x, spot.y, &spot.polygon),
+                "{} spot {} anchor ({}, {}) must lie inside its polygon",
+                device.id,
+                spot.button,
+                spot.x,
+                spot.y
+            );
+            let badge = spot.badge.unwrap_or_else(|| {
+                panic!("{} spot {} should define an explicit badge", device.id, spot.button)
+            });
+            assert!(
+                (-21.3..=103.3).contains(&badge[0]) && (2.7..=97.3).contains(&badge[1]),
+                "{} spot {} badge {:?} should stay inside the stage bounds",
+                device.id,
+                spot.button,
+                badge
+            );
+        }
+
+        for (index, spot) in visual.spots.iter().enumerate() {
+            let badge = spot.badge.unwrap();
+            for other in visual.spots.iter().skip(index + 1) {
+                let other_badge = other.badge.unwrap();
+                let dx = badge[0] - other_badge[0];
+                let dy = (badge[1] - other_badge[1]) * 1.4;
+                let distance = (dx * dx + dy * dy).sqrt();
+                assert!(
+                    distance >= 5.6,
+                    "{} spots {} and {} badges overlap (distance {distance:.2})",
+                    device.id,
+                    spot.button,
+                    other.button
+                );
+            }
+        }
+    }
+
+    assert!(
+        local_models >= 13,
+        "expected local preview metadata for placeholder mice"
+    );
 }
 
 #[test]

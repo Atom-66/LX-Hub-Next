@@ -16,109 +16,139 @@ sector_size = 255
 max_macros = 0
 
 [visual]
-photo_url = "https://resource.logitechg.com/content/dam/gaming/en/products/g604/g604-gallery-1.png"
+photo_url = "/mice/g604-lightspeed.svg"
 
 [[visual.spots]]
 button = 1
 label = "G1"
-x = 26.0
-y = 12.0
+x = 36.0
+y = 18.1
 side = "left"
+polygon = [[31.3, 5.7], [48.7, 5.7], [48.7, 35.2], [31.3, 35.2]]
+badge = [36.0, 18.1]
 
 [[visual.spots]]
 button = 2
 label = "G2"
-x = 26.0
-y = 22.9
-side = "left"
+x = 65.3
+y = 18.1
+side = "right"
+polygon = [[51.3, 5.7], [74.7, 5.7], [74.7, 35.2], [51.3, 35.2]]
+badge = [65.3, 18.1]
 
 [[visual.spots]]
 button = 3
 label = "G3"
-x = 26.0
-y = 33.7
-side = "left"
+x = 50.0
+y = 24.8
+side = "right"
+polygon = [[46.0, 18.1], [54.0, 18.1], [54.0, 31.0], [46.0, 31.0]]
+badge = [50.0, 24.8]
 
 [[visual.spots]]
 button = 4
 label = "G4"
-x = 26.0
-y = 44.6
+x = 21.3
+y = 39.5
 side = "left"
+polygon = [[18.0, 36.7], [24.7, 36.7], [24.7, 42.4], [18.0, 42.4]]
+badge = [-11.0, 33.0]
 
 [[visual.spots]]
 button = 5
 label = "G5"
-x = 26.0
-y = 55.4
+x = 29.3
+y = 39.5
 side = "left"
+polygon = [[26.0, 36.7], [32.7, 36.7], [32.7, 42.4], [26.0, 42.4]]
+badge = [-11.0, 40.0]
 
 [[visual.spots]]
 button = 6
 label = "G6"
-x = 26.0
-y = 66.3
+x = 21.3
+y = 46.7
 side = "left"
+polygon = [[18.0, 43.8], [24.7, 43.8], [24.7, 49.5], [18.0, 49.5]]
+badge = [-11.0, 47.0]
 
 [[visual.spots]]
 button = 7
 label = "G7"
-x = 26.0
-y = 77.1
+x = 29.3
+y = 46.7
 side = "left"
+polygon = [[26.0, 43.8], [32.7, 43.8], [32.7, 49.5], [26.0, 49.5]]
+badge = [-11.0, 54.0]
 
 [[visual.spots]]
 button = 8
 label = "G8"
-x = 26.0
-y = 88.0
+x = 21.3
+y = 53.8
 side = "left"
+polygon = [[18.0, 51.0], [24.7, 51.0], [24.7, 56.7], [18.0, 56.7]]
+badge = [-11.0, 61.0]
 
 [[visual.spots]]
 button = 9
 label = "G9"
-x = 74.0
-y = 12.0
-side = "right"
+x = 29.3
+y = 53.8
+side = "left"
+polygon = [[26.0, 51.0], [32.7, 51.0], [32.7, 56.7], [26.0, 56.7]]
+badge = [-11.0, 68.0]
 
 [[visual.spots]]
 button = 10
 label = "G10"
-x = 74.0
-y = 24.7
-side = "right"
+x = 22.0
+y = 61.4
+side = "left"
+polygon = [[18.0, 58.6], [26.0, 58.6], [26.0, 64.3], [18.0, 64.3]]
+badge = [-11.0, 75.0]
 
 [[visual.spots]]
 button = 11
 label = "G11"
-x = 74.0
-y = 37.3
-side = "right"
+x = 45.3
+y = 44.3
+side = "left"
+polygon = [[41.7, 41.9], [49.0, 41.9], [49.0, 46.7], [41.7, 46.7]]
+badge = [42.0, 44.0]
 
 [[visual.spots]]
 button = 12
 label = "G12"
-x = 74.0
-y = 50.0
+x = 54.7
+y = 44.3
 side = "right"
+polygon = [[51.0, 41.9], [58.3, 41.9], [58.3, 46.7], [51.0, 46.7]]
+badge = [58.0, 44.0]
 
 [[visual.spots]]
 button = 13
 label = "G13"
-x = 74.0
-y = 62.7
-side = "right"
+x = 44.0
+y = 25.2
+side = "left"
+polygon = [[41.3, 20.5], [46.7, 20.5], [46.7, 30.0], [41.3, 30.0]]
+badge = [42.0, 17.0]
 
 [[visual.spots]]
 button = 14
 label = "G14"
-x = 74.0
-y = 75.3
+x = 56.0
+y = 25.2
 side = "right"
+polygon = [[53.3, 20.5], [58.7, 20.5], [58.7, 30.0], [53.3, 30.0]]
+badge = [58.0, 17.0]
 
 [[visual.spots]]
 button = 15
 label = "G15"
-x = 74.0
-y = 88.0
-side = "right"
+x = 50.0
+y = 36.7
+side = "left"
+polygon = [[45.7, 34.3], [54.3, 34.3], [54.3, 39.0], [45.7, 39.0]]
+badge = [50.0, 36.7]

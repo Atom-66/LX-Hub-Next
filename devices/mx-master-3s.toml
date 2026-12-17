@@ -16,53 +16,67 @@ sector_size = 255
 max_macros = 0
 
 [visual]
-photo_url = "https://resource.logitech.com/content/dam/logitech/en/products/mice/mx-master-3s/gallery/mx-master-3s-top-angle-graphite.png"
+photo_url = "/mice/mx-master-3s.svg"
 
 [[visual.spots]]
 button = 1
 label = "Left"
-x = 26.0
-y = 12.0
+x = 36.0
+y = 18.1
 side = "left"
+polygon = [[31.3, 6.7], [49.3, 6.7], [49.3, 35.2], [31.3, 35.2]]
+badge = [36.0, 18.1]
 
 [[visual.spots]]
 button = 2
 label = "Right"
-x = 26.0
-y = 37.3
-side = "left"
+x = 64.0
+y = 18.1
+side = "right"
+polygon = [[50.7, 6.7], [74.7, 6.7], [74.7, 35.2], [50.7, 35.2]]
+badge = [64.0, 18.1]
 
 [[visual.spots]]
 button = 3
 label = "Wheel"
-x = 26.0
-y = 62.7
-side = "left"
+x = 50.7
+y = 26.0
+side = "right"
+polygon = [[46.7, 19.5], [54.7, 19.5], [54.7, 32.4], [46.7, 32.4]]
+badge = [50.7, 26.0]
 
 [[visual.spots]]
 button = 4
 label = "Mode Shift"
-x = 26.0
-y = 88.0
-side = "left"
+x = 50.0
+y = 38.8
+side = "right"
+polygon = [[45.7, 36.2], [54.3, 36.2], [54.3, 41.4], [45.7, 41.4]]
+badge = [50.0, 38.8]
 
 [[visual.spots]]
 button = 5
 label = "Back"
-x = 74.0
-y = 12.0
-side = "right"
+x = 29.7
+y = 47.4
+side = "left"
+polygon = [[25.3, 44.3], [34.0, 44.3], [34.0, 50.5], [25.3, 50.5]]
+badge = [-11.0, 47.4]
 
 [[visual.spots]]
 button = 6
 label = "Forward"
-x = 74.0
-y = 50.0
-side = "right"
+x = 29.7
+y = 39.3
+side = "left"
+polygon = [[25.3, 36.2], [34.0, 36.2], [34.0, 42.4], [25.3, 42.4]]
+badge = [-11.0, 39.3]
 
 [[visual.spots]]
 button = 7
 label = "Gesture"
-x = 74.0
-y = 88.0
-side = "right"
+x = 27.7
+y = 69.8
+side = "left"
+polygon = [[20.7, 64.3], [34.7, 64.3], [34.7, 75.2], [20.7, 75.2]]
+badge = [-11.0, 69.8]

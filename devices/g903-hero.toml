@@ -17,81 +17,103 @@ sector_size = 255
 max_macros = 0
 
 [visual]
-photo_url = "https://resource.logitechg.com/content/dam/gaming/en/products/g903/g903-hero-gallery-1.png"
+photo_url = "/mice/g903-hero.svg"
 
 [[visual.spots]]
 button = 1
 label = "G1"
-x = 26.0
-y = 12.0
+x = 35.0
+y = 18.1
 side = "left"
+polygon = [[27.3, 6.2], [48.7, 6.2], [48.7, 35.2], [27.3, 35.2]]
+badge = [35.0, 18.1]
 
 [[visual.spots]]
 button = 2
 label = "G2"
-x = 26.0
-y = 27.2
-side = "left"
+x = 65.0
+y = 18.1
+side = "right"
+polygon = [[51.3, 6.2], [72.7, 6.2], [72.7, 35.2], [51.3, 35.2]]
+badge = [65.0, 18.1]
 
 [[visual.spots]]
 button = 3
 label = "G3"
-x = 26.0
-y = 42.4
-side = "left"
+x = 50.0
+y = 24.8
+side = "right"
+polygon = [[46.0, 18.1], [54.0, 18.1], [54.0, 31.0], [46.0, 31.0]]
+badge = [50.0, 24.8]
 
 [[visual.spots]]
 button = 4
 label = "G4"
-x = 26.0
-y = 57.6
+x = 27.7
+y = 47.6
 side = "left"
+polygon = [[24.0, 44.8], [31.3, 44.8], [31.3, 50.5], [24.0, 50.5]]
+badge = [-11.0, 47.6]
 
 [[visual.spots]]
 button = 5
 label = "G5"
-x = 26.0
-y = 72.8
+x = 27.7
+y = 40.0
 side = "left"
+polygon = [[24.0, 37.1], [31.3, 37.1], [31.3, 42.9], [24.0, 42.9]]
+badge = [-11.0, 40.0]
 
 [[visual.spots]]
 button = 6
 label = "G6"
-x = 26.0
-y = 88.0
-side = "left"
+x = 72.3
+y = 47.6
+side = "right"
+polygon = [[68.7, 44.8], [76.0, 44.8], [76.0, 50.5], [68.7, 50.5]]
+badge = [103.0, 47.6]
 
 [[visual.spots]]
 button = 7
 label = "G7"
-x = 74.0
-y = 12.0
+x = 72.3
+y = 40.0
 side = "right"
+polygon = [[68.7, 37.1], [76.0, 37.1], [76.0, 42.9], [68.7, 42.9]]
+badge = [103.0, 40.0]
 
 [[visual.spots]]
 button = 8
 label = "G8"
-x = 74.0
-y = 31.0
-side = "right"
+x = 45.3
+y = 39.8
+side = "left"
+polygon = [[42.0, 36.9], [49.0, 36.9], [49.0, 42.6], [42.0, 42.6]]
+badge = [41.5, 38.5]
 
 [[visual.spots]]
 button = 9
 label = "G9"
-x = 74.0
-y = 50.0
+x = 54.7
+y = 39.8
 side = "right"
+polygon = [[51.0, 36.9], [58.0, 36.9], [58.0, 42.6], [51.0, 42.6]]
+badge = [58.5, 38.5]
 
 [[visual.spots]]
 button = 10
 label = "G10"
-x = 74.0
-y = 69.0
-side = "right"
+x = 44.0
+y = 24.8
+side = "left"
+polygon = [[41.3, 20.0], [46.7, 20.0], [46.7, 29.5], [41.3, 29.5]]
+badge = [43.0, 16.0]
 
 [[visual.spots]]
 button = 11
 label = "G11"
-x = 74.0
-y = 88.0
+x = 56.0
+y = 24.8
 side = "right"
+polygon = [[53.3, 20.0], [58.7, 20.0], [58.7, 29.5], [53.3, 29.5]]
+badge = [57.0, 16.0]

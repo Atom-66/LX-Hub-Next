@@ -17,32 +17,40 @@ sector_size = 255
 max_macros = 0
 
 [visual]
-photo_url = "https://resource.logitech.com/content/dam/logitech/en/products/mice/mx-vertical/gallery/mx-vertical-top-angle-graphite.png"
+photo_url = "/mice/mx-vertical.svg"
 
 [[visual.spots]]
 button = 1
 label = "Left"
-x = 26.0
-y = 12.0
+x = 40.7
+y = 24.3
 side = "left"
+polygon = [[33.3, 10.0], [50.0, 7.1], [56.7, 37.1], [38.7, 37.6]]
+badge = [40.7, 24.3]
 
 [[visual.spots]]
 button = 2
 label = "Right"
-x = 26.0
-y = 88.0
-side = "left"
+x = 65.3
+y = 25.2
+side = "right"
+polygon = [[51.3, 8.6], [73.3, 20.0], [71.3, 37.1], [58.0, 36.7]]
+badge = [65.3, 25.2]
 
 [[visual.spots]]
 button = 3
 label = "Wheel"
-x = 74.0
-y = 12.0
+x = 55.0
+y = 25.7
 side = "right"
+polygon = [[50.0, 19.0], [60.0, 19.0], [60.0, 31.9], [50.0, 31.9]]
+badge = [55.0, 25.7]
 
 [[visual.spots]]
 button = 4
 label = "Speed Switch"
-x = 74.0
-y = 88.0
+x = 58.7
+y = 39.5
 side = "right"
+polygon = [[54.7, 36.7], [62.7, 36.7], [62.7, 42.4], [54.7, 42.4]]
+badge = [58.7, 39.5]
