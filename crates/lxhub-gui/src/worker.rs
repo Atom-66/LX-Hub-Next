@@ -156,6 +156,30 @@ impl Worker {
                 .with_session(Some("Equalizer preset applied"), |session| {
                     session.apply_eq_preset(&name)
                 }),
+            Command::SaveEqProfile { name, bands } => self
+                .with_session(Some("EQ profile saved"), |session| {
+                    session.save_eq_profile(&name, &bands)
+                }),
+            Command::UpdateEqProfile { id, name, bands } => self
+                .with_session(Some("EQ profile updated"), |session| {
+                    session.update_eq_profile(&id, &name, &bands)
+                }),
+            Command::DeleteEqProfile { id } => self
+                .with_session(Some("EQ profile deleted"), |session| {
+                    session.delete_eq_profile(&id)
+                }),
+            Command::ApplyEqProfile { id } => self
+                .with_session(Some("EQ profile applied"), |session| {
+                    session.apply_eq_profile(&id)
+                }),
+            Command::ResetEqProfile { id } => self
+                .with_session(Some("EQ profile reset"), |session| {
+                    session.reset_eq_profile(&id)
+                }),
+            Command::RestoreDefaultEqProfiles => self.with_session(
+                Some("Default EQ profiles restored"),
+                |session| session.restore_default_eq_profiles(),
+            ),
             Command::SetSidetone(level) => self.with_session(Some("Sidetone updated"), |session| {
                 session.set_sidetone(level)
             }),

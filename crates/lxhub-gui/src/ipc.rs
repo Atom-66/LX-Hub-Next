@@ -289,6 +289,53 @@ pub async fn apply_eq_preset(name: String, state: State<'_, WorkerChannel>) -> R
     state.send(Command::ApplyEqPreset(name))
 }
 
+/// Save the current equalizer curve as a custom profile.
+#[tauri::command]
+pub async fn save_eq_profile(
+    name: String,
+    bands: Vec<i8>,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::SaveEqProfile { name, bands })
+}
+
+/// Rename and/or update the bands of an existing custom equalizer profile.
+#[tauri::command]
+pub async fn update_eq_profile(
+    id: String,
+    name: String,
+    bands: Vec<i8>,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::UpdateEqProfile { id, name, bands })
+}
+
+/// Delete a custom equalizer profile (built-in presets are rejected).
+#[tauri::command]
+pub async fn delete_eq_profile(id: String, state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::DeleteEqProfile { id })
+}
+
+/// Apply an equalizer profile (built-in or custom) by id.
+#[tauri::command]
+pub async fn apply_eq_profile(id: String, state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::ApplyEqProfile { id })
+}
+
+/// Reset an equalizer profile (built-in: factory curve; custom: flat).
+#[tauri::command]
+pub async fn reset_eq_profile(id: String, state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::ResetEqProfile { id })
+}
+
+/// Remove all custom equalizer profiles and restore factory presets.
+#[tauri::command]
+pub async fn restore_default_eq_profiles(
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::RestoreDefaultEqProfiles)
+}
+
 /// Set the headset sidetone (mic monitoring) level, 0..=100.
 #[tauri::command]
 pub async fn set_sidetone(level: u8, state: State<'_, WorkerChannel>) -> Result<(), String> {

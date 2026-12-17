@@ -47,6 +47,25 @@ impl Default for Profile {
     }
 }
 
+/// Cross-category summary of one selectable profile.
+///
+/// Mice (onboard `0x8100`), audio (EQ presets) and future keyboard profiles
+/// project their profile lists through this shared contract so the UI can use
+/// one consistent selector / toolbar pattern.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileSummary {
+    /// Stable profile identifier within its category/feature store.
+    pub id: String,
+    pub name: String,
+    /// Built-in presets are read-only defaults that cannot be deleted.
+    #[serde(default)]
+    pub is_builtin: bool,
+    /// Whether this profile is the currently selected one.
+    #[serde(default)]
+    pub is_active: bool,
+}
+
 /// The set of onboard profiles plus which one is currently active.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct OnboardProfileSet {
@@ -104,6 +123,22 @@ mod tests {
         }"#;
         let profile: Profile = serde_json::from_str(json).unwrap();
         assert!(profile.gshift_buttons.is_empty());
+    }
+
+    #[test]
+    fn profile_summary_round_trips_with_camel_case_fields() {
+        let summary = ProfileSummary {
+            id: "custom-mine".into(),
+            name: "Mine".into(),
+            is_builtin: false,
+            is_active: true,
+        };
+        let json = serde_json::to_value(&summary).unwrap();
+        assert_eq!(json["id"], "custom-mine");
+        assert_eq!(json["isBuiltin"], false);
+        assert_eq!(json["isActive"], true);
+        let back: ProfileSummary = serde_json::from_value(json).unwrap();
+        assert_eq!(back, summary);
     }
 
     #[test]

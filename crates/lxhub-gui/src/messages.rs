@@ -70,6 +70,18 @@ pub enum Command {
     SetEqBand { band: u8, gain_db: i8 },
     /// Apply a built-in equalizer preset by name (flat, fps, bass, voice).
     ApplyEqPreset(String),
+    /// Save the current curve as a custom equalizer profile (overwrites a same-named custom).
+    SaveEqProfile { name: String, bands: Vec<i8> },
+    /// Rename and/or update the bands of an existing custom equalizer profile.
+    UpdateEqProfile { id: String, name: String, bands: Vec<i8> },
+    /// Delete a custom equalizer profile (built-in presets are rejected).
+    DeleteEqProfile { id: String },
+    /// Apply an equalizer profile (built-in or custom) by id.
+    ApplyEqProfile { id: String },
+    /// Reset an equalizer profile (built-in: factory curve; custom: flat).
+    ResetEqProfile { id: String },
+    /// Remove all custom equalizer profiles and restore factory presets.
+    RestoreDefaultEqProfiles,
     /// Set the headset sidetone (mic monitoring) level, 0..=100.
     SetSidetone(u8),
     /// Set the microphone gain as a percentage, 0..=100.
@@ -168,6 +180,10 @@ pub struct DeviceSnapshot {
     pub wheel_inverted: bool,
     /// Equalizer band gains in dB (empty when the device has no equalizer).
     pub eq_gains: Vec<i8>,
+    /// Equalizer profiles: read-only factory presets plus user custom profiles.
+    pub eq_profiles: Vec<lxhub_audio::EqProfile>,
+    /// Id of the active equalizer profile (empty when the device has no equalizer).
+    pub eq_active_profile_id: String,
     /// Current sidetone (mic monitoring) level, 0..=100.
     pub sidetone: u8,
     /// Current microphone gain percentage, 0..=100.
@@ -216,6 +232,8 @@ impl Default for DeviceSnapshot {
             wheel_hi_res: false,
             wheel_inverted: false,
             eq_gains: Vec::new(),
+            eq_profiles: Vec::new(),
+            eq_active_profile_id: String::new(),
             sidetone: 0,
             mic_gain: 100,
             mic_muted: false,
@@ -239,6 +257,8 @@ mod tests {
         assert!(!snap.capabilities.supports_rgb());
         assert!(snap.buttons.is_empty());
         assert!(snap.eq_gains.is_empty());
+        assert!(snap.eq_profiles.is_empty());
+        assert!(snap.eq_active_profile_id.is_empty());
         assert_eq!(snap.mic_gain, 100);
         assert!(!snap.mic_muted);
         assert!(!snap.game_mode);

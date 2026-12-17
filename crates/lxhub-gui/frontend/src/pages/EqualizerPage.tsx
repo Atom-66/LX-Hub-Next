@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { RefreshCw, SlidersHorizontal } from "lucide-react";
 
 import { api } from "../api";
+import { ProfileToolbar } from "../components/ProfileToolbar";
 import {
   Button,
   Card,
@@ -11,23 +12,20 @@ import {
   Metric,
   Page,
   SectionTitle,
-  Segmented,
   Stage,
 } from "../components/ui";
 import { useApp } from "../store";
-import type { EqPreset } from "../types";
 
 const MIN_DB = -12;
 const MAX_DB = 12;
 
+function sameBands(left: number[], right: number[]): boolean {
+  if (left.length !== right.length) return false;
+  return left.every((value, index) => value === (right[index] ?? 0));
+}
+
 export function EqualizerPage() {
   const { t } = useLanguage();
-  const PRESETS: Array<{ value: EqPreset; label: string }> = [
-    { value: "flat", label: t("Flat") },
-    { value: "fps", label: "FPS" },
-    { value: "bass", label: t("Bass") },
-    { value: "voice", label: t("Voice") },
-  ];
   const { state, call } = useApp();
   const { device } = state;
   const [draft, setDraft] = useState<number[]>([]);
@@ -53,6 +51,23 @@ export function EqualizerPage() {
   }
 
   const audio = device.audio;
+  const activeProfile =
+    audio.profiles.find((profile) => profile.id === audio.activeProfileId) ??
+    audio.profiles.find((profile) => profile.isActive) ??
+    null;
+  const activeBands = activeProfile?.bands ?? audio.eqGains;
+  const dirty = draft.length > 0 && !sameBands(draft, activeBands);
+  const activeLabel = !activeProfile
+    ? t("Custom")
+    : activeProfile.isBuiltin
+      ? activeProfile.name === "Flat"
+        ? t("Flat")
+        : activeProfile.name === "Bass"
+          ? t("Bass")
+          : activeProfile.name === "Voice"
+            ? t("Voice")
+            : activeProfile.name
+      : activeProfile.name;
   const commit = (index: number) => {
     const value = draft[index] ?? 0;
     const current = audio.eqGains[index] ?? 0;
@@ -80,25 +95,49 @@ export function EqualizerPage() {
           }
         />
 
-        <Card>
-          <SectionTitle title={t("Presets")} subtitle={t("One-click curves applied to every band.")} />
-          <Segmented<string>
-            value={peak === 0 ? "flat" : ""}
-            options={PRESETS}
-            onChange={(preset) => void call(api.applyEqPreset(preset))}
-          />
-          <p className="mt-3 text-[11px] leading-relaxed text-inkFaint">
-            {t("Band gains range from {min} dB to +{max} dB. The curve is written to the PipeWire filter-chain configuration for this device.", { min: MIN_DB, max: MAX_DB })}
-          </p>
-        </Card>
+        <ProfileToolbar
+          icon={<SlidersHorizontal size={16} />}
+          title={t("Profiles")}
+          subtitle={t("Choose a profile to apply, or save the current curve as a new one.")}
+          profiles={audio.profiles.map((profile) => ({
+            id: profile.id,
+            name: profile.name,
+            isBuiltin: profile.isBuiltin,
+            isActive:
+              profile.id === audio.activeProfileId || profile.isActive,
+          }))}
+          dirty={dirty}
+          onSelect={(profile) => void call(api.applyEqProfile(profile.id))}
+          onSaveNew={(name) => void call(api.saveEqProfile(name, draft))}
+          onEdit={(profile, name) => {
+            const stored =
+              audio.profiles.find((item) => item.id === profile.id)?.bands ?? draft;
+            void call(api.updateEqProfile(profile.id, name, stored));
+          }}
+          onUpdate={() => {
+            if (!activeProfile) return;
+            void call(
+              api.updateEqProfile(activeProfile.id, activeProfile.name, draft),
+            );
+          }}
+          onDelete={(profile) => void call(api.deleteEqProfile(profile.id))}
+          onReset={(profile) => void call(api.resetEqProfile(profile.id))}
+          onRestoreDefaults={() => void call(api.restoreDefaultEqProfiles())}
+        />
 
         <Card>
           <SectionTitle title={t("Curve")} />
           <div className="grid grid-cols-3 gap-3">
             <Metric label={t("Bands")} value={`${audio.eqBands}`} />
             <Metric label={t("Peak")} value={`${peak} dB`} />
-            <Metric label={t("Status")} value={peak === 0 ? t("Flat") : t("Custom")} />
+            <Metric
+              label={t("Status")}
+              value={dirty ? t("Unsaved changes") : activeLabel}
+            />
           </div>
+          <p className="mt-3 text-[11px] leading-relaxed text-inkFaint">
+            {t("Band gains range from {min} dB to +{max} dB. The curve is written to the PipeWire filter-chain configuration for this device.", { min: MIN_DB, max: MAX_DB })}
+          </p>
         </Card>
       </LeftPanel>
 

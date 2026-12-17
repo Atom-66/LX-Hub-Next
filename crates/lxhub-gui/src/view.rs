@@ -6,7 +6,7 @@
 
 use serde::Serialize;
 
-use lxhub_core::{ButtonAssignment, Profile, eq_band_labels};
+use lxhub_core::{ButtonAssignment, Profile, ProfileSummary, eq_band_labels};
 use lxhub_devices::ButtonSpotDef;
 
 use crate::actions::{action_label, assignable_actions, button_spots};
@@ -89,6 +89,16 @@ pub struct ProfileView {
     pub active: bool,
 }
 
+/// One selectable equalizer profile (factory preset or user custom profile).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioProfileView {
+    #[serde(flatten)]
+    pub summary: ProfileSummary,
+    /// Stored per-band gains, length-matched to the device's band count.
+    pub bands: Vec<i8>,
+}
+
 /// Audio controls projected from the device descriptor and live audio state.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -101,6 +111,10 @@ pub struct AudioView {
     pub eq_gains: Vec<i8>,
     /// Human-readable centre-frequency labels for each band.
     pub eq_labels: Vec<String>,
+    /// Available equalizer profiles: read-only factory presets plus custom profiles.
+    pub profiles: Vec<AudioProfileView>,
+    /// Id of the active equalizer profile (empty when no equalizer is present).
+    pub active_profile_id: String,
     pub has_sidetone: bool,
     pub has_mic_gain: bool,
     pub has_mic_mute: bool,
@@ -437,11 +451,19 @@ fn audio_view(snapshot: &DeviceSnapshot) -> AudioView {
     let mut eq_gains = snapshot.eq_gains.clone();
     eq_gains.resize(usize::from(bands), 0);
     let eq_labels = eq_labels(bands);
+    let profiles = eq_profile_views(snapshot, bands);
+    let active_profile_id = if caps.supports_eq() {
+        snapshot.eq_active_profile_id.clone()
+    } else {
+        String::new()
+    };
     AudioView {
         has_eq: caps.supports_eq(),
         eq_bands: bands,
         eq_gains,
         eq_labels,
+        profiles,
+        active_profile_id,
         has_sidetone: caps.has_sidetone,
         has_mic_gain: caps.has_mic_gain,
         has_mic_mute: caps.has_mic_mute,
@@ -452,6 +474,32 @@ fn audio_view(snapshot: &DeviceSnapshot) -> AudioView {
         mic_muted: snapshot.mic_muted,
         auto_sleep_minutes: snapshot.auto_sleep_minutes,
     }
+}
+
+/// Projects stored EQ profiles through the shared `ProfileSummary` contract.
+fn eq_profile_views(snapshot: &DeviceSnapshot, bands: u8) -> Vec<AudioProfileView> {
+    if bands == 0 {
+        return Vec::new();
+    }
+    let active_id = snapshot.eq_active_profile_id.as_str();
+    snapshot
+        .eq_profiles
+        .iter()
+        .map(|profile| {
+            let gains = (0..usize::from(bands))
+                .map(|index| lxhub_core::clamp_eq_db(profile.bands.get(index).copied().unwrap_or(0)))
+                .collect();
+            AudioProfileView {
+                summary: ProfileSummary {
+                    id: profile.id.clone(),
+                    name: profile.name.clone(),
+                    is_builtin: profile.is_builtin,
+                    is_active: profile.id == active_id,
+                },
+                bands: gains,
+            }
+        })
+        .collect()
 }
 
 /// Projects keyboard capabilities and live state into length-matched G-key states.
@@ -894,6 +942,57 @@ mod tests {
         assert_eq!(json["category"], "headset");
         assert_eq!(json["audio"]["eqGains"][0], 3);
         assert_eq!(json["audio"]["micMuted"], true);
+    }
+
+    #[test]
+    fn snapshot_view_projects_eq_profiles_and_active_profile_id() {
+        let mut snapshot = test_snapshot();
+        snapshot.capabilities.category = lxhub_core::DeviceCategory::Headset;
+        snapshot.capabilities.audio = Some(lxhub_core::AudioCapabilities {
+            has_eq: true,
+            eq_bands: 5,
+            has_sidetone: false,
+            has_mic_gain: false,
+            has_mic_mute: false,
+            has_auto_sleep: false,
+            has_surround: false,
+        });
+        snapshot.eq_profiles = vec![
+            lxhub_audio::EqProfile {
+                id: "flat".into(),
+                name: "Flat".into(),
+                is_builtin: true,
+                bands: vec![0, 0, 0, 0, 0],
+                sidetone: None,
+                mic_gain: None,
+                auto_sleep: None,
+            },
+            lxhub_audio::EqProfile {
+                id: "custom-mine".into(),
+                name: "Mine".into(),
+                is_builtin: false,
+                bands: vec![4, 2],
+                sidetone: Some(20),
+                mic_gain: Some(80),
+                auto_sleep: Some(10),
+            },
+        ];
+        snapshot.eq_active_profile_id = "custom-mine".into();
+        let view = snapshot_view(&snapshot);
+        assert_eq!(view.audio.active_profile_id, "custom-mine");
+        assert_eq!(view.audio.profiles.len(), 2);
+        assert!(view.audio.profiles[0].summary.is_builtin);
+        assert!(!view.audio.profiles[0].summary.is_active);
+        assert!(!view.audio.profiles[1].summary.is_builtin);
+        assert!(view.audio.profiles[1].summary.is_active);
+        assert_eq!(view.audio.profiles[1].bands, vec![4, 2, 0, 0, 0]);
+
+        let json = serde_json::to_value(from_event(Event::Snapshot(snapshot))).unwrap();
+        assert_eq!(json["audio"]["activeProfileId"], "custom-mine");
+        assert_eq!(json["audio"]["profiles"][0]["isBuiltin"], true);
+        assert_eq!(json["audio"]["profiles"][1]["isActive"], true);
+        assert_eq!(json["audio"]["profiles"][1]["id"], "custom-mine");
+        assert_eq!(json["audio"]["profiles"][1]["bands"][0], 4);
     }
 
     #[test]

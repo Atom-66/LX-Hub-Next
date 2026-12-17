@@ -39,6 +39,48 @@ impl Session {
         Ok(())
     }
 
+    pub fn save_eq_profile(&mut self, name: &str, bands: &[i8]) -> Result<(), String> {
+        let audio = self.audio.as_mut().ok_or("this device has no equalizer")?;
+        audio.save_eq_profile(name, bands)?;
+        audio.apply_snapshot(&mut self.snapshot);
+        Ok(())
+    }
+
+    pub fn update_eq_profile(&mut self, id: &str, name: &str, bands: &[i8]) -> Result<(), String> {
+        let audio = self.audio.as_mut().ok_or("this device has no equalizer")?;
+        audio.update_eq_profile(id, name, bands)?;
+        audio.apply_snapshot(&mut self.snapshot);
+        Ok(())
+    }
+
+    pub fn delete_eq_profile(&mut self, id: &str) -> Result<(), String> {
+        let audio = self.audio.as_mut().ok_or("this device has no equalizer")?;
+        audio.delete_eq_profile(id)?;
+        audio.apply_snapshot(&mut self.snapshot);
+        Ok(())
+    }
+
+    pub fn apply_eq_profile(&mut self, id: &str) -> Result<(), String> {
+        let audio = self.audio.as_mut().ok_or("this device has no equalizer")?;
+        audio.apply_eq_profile(id)?;
+        audio.apply_snapshot(&mut self.snapshot);
+        Ok(())
+    }
+
+    pub fn reset_eq_profile(&mut self, id: &str) -> Result<(), String> {
+        let audio = self.audio.as_mut().ok_or("this device has no equalizer")?;
+        audio.reset_eq_profile(id)?;
+        audio.apply_snapshot(&mut self.snapshot);
+        Ok(())
+    }
+
+    pub fn restore_default_eq_profiles(&mut self) -> Result<(), String> {
+        let audio = self.audio.as_mut().ok_or("this device has no equalizer")?;
+        audio.restore_default_eq_profiles()?;
+        audio.apply_snapshot(&mut self.snapshot);
+        Ok(())
+    }
+
     pub fn set_mic_gain(&mut self, percent: u8) -> Result<(), String> {
         let audio = self
             .audio

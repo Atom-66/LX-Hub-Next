@@ -67,6 +67,26 @@ export const api = {
   /** Applies a built-in equalizer preset (flat, fps, bass, voice). */
   applyEqPreset: (name: string) => invoke<void>("apply_eq_preset", { name }),
 
+  /** Saves the current curve as a custom equalizer profile (overwrites a same-named custom). */
+  saveEqProfile: (name: string, bands: number[]) =>
+    invoke<void>("save_eq_profile", { name, bands }),
+
+  /** Renames and/or updates the bands of an existing custom equalizer profile. */
+  updateEqProfile: (id: string, name: string, bands: number[]) =>
+    invoke<void>("update_eq_profile", { id, name, bands }),
+
+  /** Deletes a custom equalizer profile (built-in presets are rejected). */
+  deleteEqProfile: (id: string) => invoke<void>("delete_eq_profile", { id }),
+
+  /** Applies an equalizer profile (built-in or custom) by id. */
+  applyEqProfile: (id: string) => invoke<void>("apply_eq_profile", { id }),
+
+  /** Resets an equalizer profile (built-in: factory curve; custom: flat). */
+  resetEqProfile: (id: string) => invoke<void>("reset_eq_profile", { id }),
+
+  /** Removes all custom equalizer profiles and restores factory presets. */
+  restoreDefaultEqProfiles: () => invoke<void>("restore_default_eq_profiles"),
+
   /** Sets the headset sidetone (mic monitoring) level, 0..=100. */
   setSidetone: (level: number) => invoke<void>("set_sidetone", { level }),
 

@@ -53,6 +53,7 @@ pub(crate) fn open_audio(
         capabilities.audio().copied().unwrap_or_default(),
         capabilities.has_battery,
     );
+    audio.load_profiles(&model_id);
     if let Some(dev) = device.as_mut() {
         audio.probe_battery(dev);
     }

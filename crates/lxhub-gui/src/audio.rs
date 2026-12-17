@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use lxhub_audio::PactlMixer;
 use lxhub_audio::eq::EqState;
 use lxhub_audio::hidpp::{self, AudioHidppProfile};
+use lxhub_audio::profiles::EqProfileStore;
 use lxhub_core::{AudioCapabilities, EqPreset};
 use lxhub_hidpp::{HidppDevice, HidrawTransport};
 
@@ -19,6 +20,9 @@ pub struct AudioControl {
     profile: Option<AudioHidppProfile>,
     pub mixer: PactlMixer,
     pub eq: EqState,
+    /// Factory presets plus user custom EQ profiles for this device.
+    pub profiles: EqProfileStore,
+    profile_key: String,
     pub caps: AudioCapabilities,
     /// Battery reporting capability (shared with the mouse/device capabilities).
     pub has_battery: bool,
@@ -32,12 +36,17 @@ pub struct AudioControl {
 
 impl AudioControl {
     /// Builds audio state for `pid`, sized from the descriptor's capabilities.
+    /// Does not touch the filesystem; [`AudioControl::load_profiles`] loads
+    /// persisted custom profiles when a session is opened.
     pub fn new(pid: u16, caps: AudioCapabilities, has_battery: bool) -> Self {
+        let bands = caps.eq_band_count() as u8;
         Self {
             pid,
             profile: hidpp::profile_for_pid(pid),
             mixer: PactlMixer::new(),
-            eq: EqState::new(caps.eq_band_count() as u8),
+            eq: EqState::new(bands),
+            profiles: EqProfileStore::new(bands),
+            profile_key: format!("audio-{pid:04x}-eq"),
             caps,
             has_battery,
             config_dir: config_dir(),
@@ -46,6 +55,24 @@ impl AudioControl {
             mic_muted: false,
             auto_sleep_minutes: 0,
             battery_text: String::new(),
+        }
+    }
+
+    /// Loads persisted custom EQ profiles for this device and applies the
+    /// active profile's curve. A missing/invalid file keeps factory defaults.
+    pub fn load_profiles(&mut self, model_id: &str) {
+        if !self.caps.supports_eq() {
+            return;
+        }
+        if !model_id.trim().is_empty() {
+            self.profile_key = sanitize_key(&format!("{model_id}-audio-eq"));
+        }
+        let Some(path) = self.profile_path() else {
+            return;
+        };
+        if let Ok(store) = EqProfileStore::load_file(&path, self.eq.bands()) {
+            self.profiles = store;
+            self.sync_active_curve();
         }
     }
 
@@ -118,8 +145,92 @@ impl AudioControl {
     pub fn apply_preset(&mut self, name: &str) -> Result<(), String> {
         let preset = EqPreset::from_name(name)
             .ok_or_else(|| format!("unknown equalizer preset '{name}'"))?;
+        let _ = self.profiles.set_active(preset.as_str());
         self.eq.apply_preset(preset);
         self.persist_eq();
+        self.persist_profiles();
+        Ok(())
+    }
+
+    /// Saves the curve as a custom profile (overwriting a same-named custom)
+    /// and activates it.
+    pub fn save_eq_profile(&mut self, name: &str, bands: &[i8]) -> Result<String, String> {
+        self.require_eq()?;
+        let profile = self
+            .profiles
+            .save_profile(name, bands)
+            .map_err(|err| err.to_string())?;
+        let id = profile.id.clone();
+        self.capture_metadata(&id);
+        self.profiles
+            .set_active(&id)
+            .map_err(|err| err.to_string())?;
+        self.sync_active_curve();
+        self.persist_profiles();
+        Ok(id)
+    }
+
+    /// Renames and/or updates the bands of an existing custom profile.
+    pub fn update_eq_profile(
+        &mut self,
+        id: &str,
+        name: &str,
+        bands: &[i8],
+    ) -> Result<(), String> {
+        self.require_eq()?;
+        self.profiles
+            .rename_or_update_profile(id, name, bands)
+            .map_err(|err| err.to_string())?;
+        self.capture_metadata(id);
+        if self.profiles.active_id() == id {
+            self.sync_active_curve();
+        }
+        self.persist_profiles();
+        Ok(())
+    }
+
+    /// Deletes a custom profile (built-ins are rejected by the store).
+    pub fn delete_eq_profile(&mut self, id: &str) -> Result<(), String> {
+        self.require_eq()?;
+        let was_active = self.profiles.active_id() == id;
+        self.profiles
+            .delete_profile(id)
+            .map_err(|err| err.to_string())?;
+        if was_active {
+            self.sync_active_curve();
+        }
+        self.persist_profiles();
+        Ok(())
+    }
+
+    /// Applies an existing profile (built-in or custom) by id.
+    pub fn apply_eq_profile(&mut self, id: &str) -> Result<(), String> {
+        self.require_eq()?;
+        self.profiles
+            .set_active(id)
+            .map_err(|err| err.to_string())?;
+        self.sync_active_curve();
+        self.persist_profiles();
+        Ok(())
+    }
+
+    /// Resets a profile (built-in: factory curve; custom: flat 0 dB curve).
+    pub fn reset_eq_profile(&mut self, id: &str) -> Result<(), String> {
+        self.require_eq()?;
+        self.profiles
+            .reset_profile(id)
+            .map_err(|err| err.to_string())?;
+        self.sync_active_curve();
+        self.persist_profiles();
+        Ok(())
+    }
+
+    /// Drops every custom profile and restores the factory presets.
+    pub fn restore_default_eq_profiles(&mut self) -> Result<(), String> {
+        self.require_eq()?;
+        self.profiles.restore_defaults();
+        self.sync_active_curve();
+        self.persist_profiles();
         Ok(())
     }
 
@@ -143,6 +254,13 @@ impl AudioControl {
     /// Copies audio state into the device snapshot shown by the UI.
     pub fn apply_snapshot(&self, snapshot: &mut DeviceSnapshot) {
         snapshot.eq_gains = self.eq.gains().to_vec();
+        if self.caps.supports_eq() {
+            snapshot.eq_profiles = self.profiles.profiles().to_vec();
+            snapshot.eq_active_profile_id = self.profiles.active_id().to_string();
+        } else {
+            snapshot.eq_profiles = Vec::new();
+            snapshot.eq_active_profile_id = String::new();
+        }
         snapshot.sidetone = self.sidetone;
         snapshot.mic_gain = self.mic_gain;
         snapshot.mic_muted = self.mic_muted;
@@ -152,12 +270,65 @@ impl AudioControl {
         }
     }
 
+    fn require_eq(&self) -> Result<(), String> {
+        if self.eq.bands() == 0 {
+            Err("this device has no equalizer".to_string())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Copies the active profile's stored curve into the live EQ state.
+    fn sync_active_curve(&mut self) {
+        let gains = self
+            .profiles
+            .active_profile()
+            .map(|profile| profile.bands.clone())
+            .unwrap_or_default();
+        self.eq.apply_gains(&gains);
+        self.persist_eq();
+    }
+
+    /// Records the live mixer/headset metadata on a custom profile when supported.
+    fn capture_metadata(&mut self, id: &str) {
+        let sidetone = self.caps.has_sidetone.then_some(self.sidetone);
+        let mic_gain = self.caps.has_mic_gain.then_some(self.mic_gain);
+        let auto_sleep = self.caps.has_auto_sleep.then_some(self.auto_sleep_minutes);
+        self.profiles
+            .set_metadata(id, sidetone, mic_gain, auto_sleep);
+    }
+
+    fn profile_path(&self) -> Option<PathBuf> {
+        self.config_dir
+            .as_ref()
+            .map(|dir| dir.join("profiles").join(format!("{}.json", self.profile_key)))
+    }
+
+    fn persist_profiles(&self) {
+        if let Some(path) = self.profile_path() {
+            let _ = self.profiles.save_file(&path);
+        }
+    }
+
     /// Persists the equalizer curve when a config directory is available.
     fn persist_eq(&self) {
         if let Some(dir) = &self.config_dir {
             let _ = self.eq.save_filter_chain(dir);
         }
     }
+}
+
+/// Sanitizes a device key into a filesystem-safe profile file stem.
+fn sanitize_key(raw: &str) -> String {
+    raw.chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                ch.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect()
 }
 
 /// Resolves the LX-Hub config directory (`LXHUB_CONFIG_DIR`, `$XDG_CONFIG_HOME`,
@@ -243,5 +414,115 @@ mod tests {
         let mut yeti = AudioControl::new(0x0ab7, AudioCapabilities::default(), false);
         yeti.config_dir = None;
         assert!(yeti.set_sidetone(None, 50).is_err());
+    }
+
+    fn temp_config(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "lxhub-gui-audio-test-{}-{name}",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn eq_profiles_persist_reload_update_and_delete() {
+        let dir = temp_config("persist");
+        let mut control = AudioControl::new(0x0aaa, caps(), true);
+        control.config_dir = Some(dir.clone());
+        let id = control.save_eq_profile("Game", &[4, 3, 2, 1, 0]).unwrap();
+        assert_eq!(id, "custom-game");
+        assert_eq!(control.eq.gains(), &[4, 3, 2, 1, 0]);
+        assert!(dir.join("profiles").join("audio-0aaa-eq.json").exists());
+
+        let mut reloaded = AudioControl::new(0x0aaa, caps(), true);
+        reloaded.config_dir = Some(dir.clone());
+        reloaded.load_profiles("");
+        assert_eq!(reloaded.profiles.active_id(), "custom-game");
+        assert_eq!(reloaded.eq.gains(), &[4, 3, 2, 1, 0]);
+        assert_eq!(reloaded.profiles.profiles().len(), 5);
+
+        reloaded
+            .update_eq_profile("custom-game", "Game 2", &[1, 1, 1, 1, 1])
+            .unwrap();
+        assert_eq!(reloaded.eq.gains(), &[1, 1, 1, 1, 1]);
+        assert_eq!(
+            reloaded.profiles.profile("custom-game").unwrap().name,
+            "Game 2"
+        );
+
+        reloaded.delete_eq_profile("custom-game").unwrap();
+        assert_eq!(reloaded.profiles.active_id(), "flat");
+        assert_eq!(reloaded.eq.gains(), &[0, 0, 0, 0, 0]);
+
+        let mut check = AudioControl::new(0x0aaa, caps(), true);
+        check.config_dir = Some(dir.clone());
+        check.load_profiles("");
+        assert_eq!(check.profiles.profiles().len(), 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn delete_and_edit_builtin_eq_profiles_are_rejected() {
+        let mut control = AudioControl::new(0x0aaa, caps(), true);
+        control.config_dir = None;
+        for id in ["flat", "fps", "bass", "voice"] {
+            let err = control.delete_eq_profile(id).unwrap_err();
+            assert!(err.contains("built-in"), "{err}");
+            let err = control.update_eq_profile(id, "Nope", &[9; 5]).unwrap_err();
+            assert!(err.contains("read-only"), "{err}");
+        }
+        assert_eq!(control.profiles.profiles().len(), 4);
+        assert_eq!(control.eq.gains(), &[0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn reset_modified_curve_and_restore_defaults_return_factory_values() {
+        let mut control = AudioControl::new(0x0aaa, caps(), true);
+        control.config_dir = None;
+        control.apply_eq_profile("bass").unwrap();
+        assert_eq!(control.eq.gains(), &[8, 5, 1, 0, 0]);
+        control.set_eq_band(0, -12).unwrap();
+        assert_eq!(control.eq.gains()[0], -12);
+        control.reset_eq_profile("bass").unwrap();
+        assert_eq!(control.eq.gains(), &[8, 5, 1, 0, 0]);
+
+        let id = control.save_eq_profile("Mine", &[2, 2, 2, 2, 2]).unwrap();
+        control.set_eq_band(0, 9).unwrap();
+        control.reset_eq_profile(&id).unwrap();
+        assert_eq!(control.eq.gains(), &[0, 0, 0, 0, 0]);
+
+        control.save_eq_profile("Another", &[1, 1, 1, 1, 1]).unwrap();
+        control.restore_default_eq_profiles().unwrap();
+        assert_eq!(control.eq.gains(), &[0, 0, 0, 0, 0]);
+        assert_eq!(control.profiles.profiles().len(), 4);
+        assert_eq!(control.profiles.active_id(), "flat");
+    }
+
+    #[test]
+    fn apply_snapshot_mirrors_eq_profiles_and_active_id() {
+        let mut control = AudioControl::new(0x0aaa, caps(), true);
+        control.config_dir = None;
+        control.save_eq_profile("Snap", &[3, 2, 1, 0, -1]).unwrap();
+        let mut snapshot = DeviceSnapshot::default();
+        control.apply_snapshot(&mut snapshot);
+        assert_eq!(snapshot.eq_active_profile_id, "custom-snap");
+        assert_eq!(snapshot.eq_profiles.len(), 5);
+        assert!(
+            snapshot
+                .eq_profiles
+                .iter()
+                .any(|profile| profile.id == "custom-snap" && !profile.is_builtin)
+        );
+    }
+
+    #[test]
+    fn eq_profile_operations_require_an_equalizer() {
+        let mut control = AudioControl::new(0x0ab7, AudioCapabilities::default(), false);
+        control.config_dir = None;
+        assert_eq!(
+            control.apply_eq_profile("flat").unwrap_err(),
+            "this device has no equalizer"
+        );
+        assert!(control.save_eq_profile("X", &[]).is_err());
+        assert!(control.restore_default_eq_profiles().is_err());
     }
 }

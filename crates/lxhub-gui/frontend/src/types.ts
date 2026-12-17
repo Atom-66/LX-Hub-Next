@@ -58,6 +58,15 @@ export interface ProfileView {
   active: boolean;
 }
 
+export interface AudioProfileView {
+  id: string;
+  name: string;
+  isBuiltin: boolean;
+  isActive: boolean;
+  /** Stored per-band gains in dB, length-matched to `eqBands`. */
+  bands: number[];
+}
+
 export interface AudioView {
   hasEq: boolean;
   eqBands: number;
@@ -65,6 +74,10 @@ export interface AudioView {
   eqGains: number[];
   /** Centre-frequency labels ("80 Hz", "1 kHz", ...) for each band. */
   eqLabels: string[];
+  /** Available equalizer profiles: built-in presets plus user custom profiles. */
+  profiles: AudioProfileView[];
+  /** Id of the active equalizer profile (empty when no equalizer is present). */
+  activeProfileId: string;
   hasSidetone: boolean;
   hasMicGain: boolean;
   hasMicMute: boolean;

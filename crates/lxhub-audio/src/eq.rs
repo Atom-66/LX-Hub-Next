@@ -64,6 +64,14 @@ impl EqState {
         self.gains = preset.gains(self.bands);
     }
 
+    /// Replaces the whole curve with arbitrary gains, clamping values and
+    /// zero-padding/truncating to the band count.
+    pub fn apply_gains(&mut self, gains: &[i8]) {
+        for (index, slot) in self.gains.iter_mut().enumerate() {
+            *slot = clamp_eq_db(gains.get(index).copied().unwrap_or(0));
+        }
+    }
+
     /// Resets every band to 0 dB.
     pub fn reset(&mut self) {
         self.gains.iter_mut().for_each(|gain| *gain = 0);
@@ -176,6 +184,15 @@ mod tests {
         assert_eq!(state.gains(), &[8, 6, 4, 2, 0, 0, 0, 0, 0, 0]);
         state.reset();
         assert!(state.is_flat());
+    }
+
+    #[test]
+    fn apply_gains_clamps_and_pads_to_band_count() {
+        let mut state = EqState::new(5);
+        state.apply_gains(&[20, -20, 3]);
+        assert_eq!(state.gains(), &[12, -12, 3, 0, 0]);
+        state.apply_gains(&[1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(state.gains(), &[1, 2, 3, 4, 5]);
     }
 
     #[test]
