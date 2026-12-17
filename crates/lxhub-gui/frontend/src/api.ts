@@ -115,6 +115,14 @@ export const api = {
   /** Mutes or unmutes the microphone. */
   setMicMute: (muted: boolean) => invoke<void>("set_mic_mute", { muted }),
 
+  setOutputVolume: (percent: number) => invoke<void>("set_output_volume", { percent }),
+  setOutputMute: (muted: boolean) => invoke<void>("set_output_mute", { muted }),
+  setSurround: (enabled: boolean) => invoke<void>("set_surround", { enabled }),
+  refreshAudioNodes: () => invoke<void>("refresh_audio_nodes"),
+  selectAudioNode: (kind: "sink" | "source", nodeName: string) =>
+    invoke<void>("select_audio_node", { kind, nodeName }),
+  reloadEqGraph: () => invoke<void>("reload_eq_graph"),
+
   /** Sets the headset inactivity auto-sleep timer in minutes (0 = never). */
   setAutoSleep: (minutes: number) => invoke<void>("set_auto_sleep", { minutes }),
 

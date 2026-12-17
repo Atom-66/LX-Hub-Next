@@ -213,6 +213,29 @@ impl Worker {
                 .with_session(Some("Microphone state updated"), |session| {
                     session.set_mic_mute(muted)
                 }),
+            Command::SetOutputVolume(percent) => self
+                .with_session(Some("Playback volume updated"), |session| {
+                    session.set_output_volume(percent)
+                }),
+            Command::SetOutputMute(muted) => self
+                .with_session(Some("Playback state updated"), |session| {
+                    session.set_output_mute(muted)
+                }),
+            Command::SetSurround(enabled) => self
+                .with_session(Some("Surround updated"), |session| {
+                    session.set_surround(enabled)
+                }),
+            Command::RefreshAudioNodes => self
+                .with_session(Some("Audio nodes refreshed"), |session| {
+                    session.refresh_audio_nodes()
+                }),
+            Command::SelectAudioNode { kind, node_name } => self
+                .with_session(Some("Audio routing updated"), |session| {
+                    session.select_audio_node(&kind, &node_name)
+                }),
+            Command::ReloadEqGraph => self.with_session(Some("Equalizer graph reloaded"), |session| {
+                session.reload_eq_graph()
+            }),
             Command::SetAutoSleep(minutes) => self
                 .with_session(Some("Auto-sleep updated"), |session| {
                     session.set_auto_sleep(minutes)
@@ -361,7 +384,12 @@ impl Worker {
                     self.toast(message, false);
                 }
             }
-            Err(err) => self.toast(err, true),
+            Err(err) => {
+                if let Some(session) = self.session.as_ref() {
+                    self.emit(Event::Snapshot(session.snapshot.clone()));
+                }
+                self.toast(err, true);
+            }
         }
         self.emit(Event::Busy(false));
     }
@@ -573,13 +601,16 @@ impl Worker {
             return;
         }
         self.emit(Event::Busy(true));
-        let result = {
+        let (result, snapshot) = {
             let session = self.session.as_mut().expect("checked above");
-            session.refresh_audio().map(|()| session.snapshot.clone())
+            (session.refresh_audio(), session.snapshot.clone())
         };
         match result {
-            Ok(snapshot) => self.emit(Event::Snapshot(snapshot)),
-            Err(err) => self.toast(err, true),
+            Ok(()) => self.emit(Event::Snapshot(snapshot)),
+            Err(err) => {
+                self.emit(Event::Snapshot(snapshot));
+                self.toast(err, true);
+            }
         }
         self.emit(Event::Busy(false));
     }

@@ -48,20 +48,32 @@ pub(crate) fn open_audio(
     model_id: String,
     model_name: String,
 ) -> Session {
-    let mut audio = AudioControl::new(
-        pid,
-        capabilities.audio().copied().unwrap_or_default(),
-        capabilities.has_battery,
-    );
-    audio.load_profiles(&model_id);
-    if let Some(dev) = device.as_mut() {
-        audio.probe_battery(dev);
-    }
     let device_name = descriptor
         .map(|d| d.name.clone())
         .or_else(|| info.map(|node| node.device_name.clone()))
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "Unknown audio device".into());
+    let mut audio = AudioControl::new(
+        pid,
+        capabilities.audio().copied().unwrap_or_default(),
+        capabilities.has_battery,
+    );
+    audio.set_identity(lxhub_audio::DeviceIdentity::new(
+        info.map(|node| node.vendor_id),
+        (pid != 0).then_some(pid),
+        vec![model_name.clone(), device_name.clone()],
+    ));
+    let _ = audio.refresh_audio_nodes();
+    audio.load_profiles(&model_id);
+    if capabilities
+        .audio()
+        .is_some_and(|caps| caps.supports_eq())
+    {
+        let _ = audio.reload_eq_graph();
+    }
+    if let Some(dev) = device.as_mut() {
+        audio.probe_battery(dev);
+    }
     let firmware = device.as_mut().map(read_firmware).unwrap_or_default();
     let mut snapshot = DeviceSnapshot {
         path: path.to_string(),

@@ -3,7 +3,9 @@ import { useEffect, useState } from "react";
 import { RefreshCw, SlidersHorizontal } from "lucide-react";
 
 import { api } from "../api";
+import { AudioRoutingCard } from "../components/AudioRoutingCard";
 import { EQ_MAX_DB, EQ_MIN_DB, EqBandSlider } from "../components/EqBandSlider";
+import { PlaybackControls } from "../components/PlaybackControls";
 import { ProfileToolbar } from "../components/ProfileToolbar";
 import {
   Button,
@@ -153,7 +155,24 @@ export function EqualizerPage() {
           <p className="mt-3 text-[11px] leading-relaxed text-inkFaint">
             {t("Band gains range from {min} dB to +{max} dB. The curve is written to the PipeWire filter-chain configuration for this device.", { min: EQ_MIN_DB, max: EQ_MAX_DB })}
           </p>
+          {audio.eqError ? (
+            <div className="mt-3 rounded-xl border border-danger/40 bg-danger/5 p-3">
+              <p className="text-[11px] leading-relaxed text-danger">
+                {t("Equalizer graph error: {message}", { message: audio.eqError })}
+              </p>
+              <Button
+                variant="ghost"
+                className="mt-2 px-2.5 py-1 text-xs"
+                onClick={() => void call(api.reloadEqGraph())}
+              >
+                {t("Retry")}
+              </Button>
+            </div>
+          ) : null}
         </Card>
+
+        <PlaybackControls />
+        <AudioRoutingCard />
       </LeftPanel>
 
       <Stage>

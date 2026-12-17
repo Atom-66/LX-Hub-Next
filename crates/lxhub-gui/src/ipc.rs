@@ -426,6 +426,58 @@ pub async fn set_mic_mute(muted: bool, state: State<'_, WorkerChannel>) -> Resul
     state.send(Command::SetMicMute(muted))
 }
 
+/// Set playback volume as a percentage, 0..=100.
+#[tauri::command]
+pub async fn set_output_volume(
+    percent: u8,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::SetOutputVolume(percent.min(100)))
+}
+
+/// Mute or unmute playback output.
+#[tauri::command]
+pub async fn set_output_mute(
+    muted: bool,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::SetOutputMute(muted))
+}
+
+/// Enable or disable virtual surround when supported.
+#[tauri::command]
+pub async fn set_surround(
+    enabled: bool,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::SetSurround(enabled))
+}
+
+/// Rediscover matching PipeWire sinks and sources.
+#[tauri::command]
+pub async fn refresh_audio_nodes(state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::RefreshAudioNodes)
+}
+
+/// Select a matching PipeWire sink or source by node name.
+#[tauri::command]
+pub async fn select_audio_node(
+    kind: String,
+    node_name: String,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    if !matches!(kind.as_str(), "sink" | "source") {
+        return Err("audio node kind must be 'sink' or 'source'".to_string());
+    }
+    state.send(Command::SelectAudioNode { kind, node_name })
+}
+
+/// Rewrite and reload the PipeWire equalizer filter-chain graph.
+#[tauri::command]
+pub async fn reload_eq_graph(state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::ReloadEqGraph)
+}
+
 /// Set the headset inactivity auto-sleep timer in minutes (0 = never).
 #[tauri::command]
 pub async fn set_auto_sleep(minutes: u8, state: State<'_, WorkerChannel>) -> Result<(), String> {

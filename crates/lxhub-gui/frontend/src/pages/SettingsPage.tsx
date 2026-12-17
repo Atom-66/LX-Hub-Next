@@ -1,3 +1,4 @@
+import { AudioRoutingCard } from "../components/AudioRoutingCard";
 import { BatteryBadge } from "../components/BatteryBadge";
 import { useLanguage } from "../i18n";
 import { useEffect, useState } from "react";
@@ -134,6 +135,8 @@ export function SettingsPage() {
             </div>
           )}
         </Card>
+
+        <AudioRoutingCard />
 
         <Card>
           <SectionTitle

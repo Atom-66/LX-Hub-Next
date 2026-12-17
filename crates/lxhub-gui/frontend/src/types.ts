@@ -76,6 +76,12 @@ export interface AudioProfileView {
   bands: number[];
 }
 
+export interface AudioNodeView {
+  name: string;
+  description: string;
+  label: string;
+}
+
 export interface AudioView {
   hasEq: boolean;
   eqBands: number;
@@ -95,6 +101,15 @@ export interface AudioView {
   sidetone: number;
   micGain: number;
   micMuted: boolean;
+  outputVolume: number;
+  outputMuted: boolean;
+  surroundEnabled: boolean;
+  sinks: AudioNodeView[];
+  sources: AudioNodeView[];
+  selectedSink: string;
+  selectedSource: string;
+  nodeError: string;
+  eqError: string;
   autoSleepMinutes: number;
 }
 

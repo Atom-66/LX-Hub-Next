@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Mic, MicOff, Moon, Volume2 } from "lucide-react";
 
 import { api } from "../api";
+import { PlaybackControls } from "../components/PlaybackControls";
 import {
   Card,
   EmptyState,
@@ -161,6 +162,8 @@ export function MicrophonePage() {
             />
           </Card>
         ) : null}
+
+        <PlaybackControls />
       </LeftPanel>
 
       <Stage>

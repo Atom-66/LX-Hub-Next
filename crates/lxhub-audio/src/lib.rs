@@ -5,6 +5,7 @@
 pub mod eq;
 pub mod hidpp;
 pub mod mixer;
+pub mod pipewire;
 pub mod profiles;
 
 use std::fmt;
@@ -12,6 +13,9 @@ use std::fmt;
 pub use eq::{EqState, MAX_BANDS};
 pub use hidpp::{AudioBattery, AudioHidppProfile, FeatureRef};
 pub use mixer::PactlMixer;
+pub use pipewire::{
+    discover_audio_nodes, matching_nodes, AudioNode, AudioNodeKind, DeviceIdentity,
+};
 pub use profiles::{EqProfile, EqProfileStore};
 
 /// Errors returned by audio control operations.

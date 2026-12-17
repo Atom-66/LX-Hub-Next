@@ -104,6 +104,15 @@ pub struct AudioProfileView {
     pub bands: Vec<i8>,
 }
 
+/// One matching PipeWire sink or source shown in the routing picker.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioNodeView {
+    pub name: String,
+    pub description: String,
+    pub label: String,
+}
+
 /// Audio controls projected from the device descriptor and live audio state.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -128,6 +137,15 @@ pub struct AudioView {
     pub sidetone: u8,
     pub mic_gain: u8,
     pub mic_muted: bool,
+    pub output_volume: u8,
+    pub output_muted: bool,
+    pub surround_enabled: bool,
+    pub sinks: Vec<AudioNodeView>,
+    pub sources: Vec<AudioNodeView>,
+    pub selected_sink: String,
+    pub selected_source: String,
+    pub node_error: String,
+    pub eq_error: String,
     pub auto_sleep_minutes: u8,
 }
 
@@ -618,7 +636,28 @@ fn audio_view(snapshot: &DeviceSnapshot) -> AudioView {
         sidetone: snapshot.sidetone,
         mic_gain: snapshot.mic_gain,
         mic_muted: snapshot.mic_muted,
+        output_volume: snapshot.output_volume,
+        output_muted: snapshot.output_muted,
+        surround_enabled: snapshot.surround_enabled,
+        sinks: snapshot.audio_sinks.iter().map(audio_node_view).collect(),
+        sources: snapshot
+            .audio_sources
+            .iter()
+            .map(audio_node_view)
+            .collect(),
+        selected_sink: snapshot.selected_sink.clone(),
+        selected_source: snapshot.selected_source.clone(),
+        node_error: snapshot.node_error.clone(),
+        eq_error: snapshot.eq_error.clone(),
         auto_sleep_minutes: snapshot.auto_sleep_minutes,
+    }
+}
+
+fn audio_node_view(node: &lxhub_audio::AudioNode) -> AudioNodeView {
+    AudioNodeView {
+        name: node.name.clone(),
+        description: node.description.clone(),
+        label: node.label(),
     }
 }
 
@@ -1166,6 +1205,45 @@ mod tests {
         assert_eq!(json["category"], "headset");
         assert_eq!(json["audio"]["eqGains"][0], 3);
         assert_eq!(json["audio"]["micMuted"], true);
+    }
+
+    #[test]
+    fn snapshot_view_projects_surround_and_audio_routing_state() {
+        let mut snapshot = test_snapshot();
+        snapshot.capabilities.category = lxhub_core::DeviceCategory::Headset;
+        snapshot.capabilities.audio = Some(lxhub_core::AudioCapabilities {
+            has_surround: true,
+            ..lxhub_core::AudioCapabilities::default()
+        });
+        snapshot.surround_enabled = true;
+        snapshot.output_volume = 64;
+        snapshot.output_muted = true;
+        snapshot.selected_sink = "sink0".into();
+        snapshot.selected_source = "source0".into();
+        snapshot.node_error = "no nodes".into();
+        snapshot.eq_error = "load failed".into();
+        snapshot.audio_sinks = lxhub_audio::pipewire::parse_nodes_json(
+            r#"[{"name":"sink0","description":"G PRO X","properties":{}}]"#,
+            lxhub_audio::AudioNodeKind::Sink,
+        )
+        .unwrap();
+        snapshot.audio_sources = lxhub_audio::pipewire::parse_nodes_json(
+            r#"[{"name":"source0","description":"G PRO X Mic","properties":{}}]"#,
+            lxhub_audio::AudioNodeKind::Source,
+        )
+        .unwrap();
+
+        let view = snapshot_view(&snapshot);
+        assert!(view.audio.has_surround);
+        assert!(view.audio.surround_enabled);
+        assert_eq!(view.audio.output_volume, 64);
+        assert!(view.audio.output_muted);
+        assert_eq!(view.audio.selected_sink, "sink0");
+        assert_eq!(view.audio.selected_source, "source0");
+        assert_eq!(view.audio.sinks.len(), 1);
+        assert_eq!(view.audio.sources.len(), 1);
+        assert_eq!(view.audio.node_error, "no nodes");
+        assert_eq!(view.audio.eq_error, "load failed");
     }
 
     #[test]

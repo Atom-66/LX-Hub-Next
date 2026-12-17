@@ -428,5 +428,22 @@ export const polish = {
   "Profile and DPI notifications": "Powiadomienia o profilu i DPI",
   "Uses the freedesktop notification service when available.": "Korzysta z usługi powiadomień freedesktop, jeśli jest dostępna.",
   "Profile changed": "Zmieniono profil",
-  "DPI stage changed": "Zmieniono poziom DPI"
+  "DPI stage changed": "Zmieniono poziom DPI",
+  "Select an audio node": "Wybierz węzeł audio",
+  "No matching node": "Brak pasującego węzła",
+  "PipeWire routing": "Routing PipeWire",
+  "Choose which Logitech sink and source this device controls.": "Wybierz ujście i źródło Logitech, którymi steruje to urządzenie.",
+  "Refresh audio nodes": "Odśwież węzły audio",
+  "Audio node discovery failed: {message}": "Nie udało się wykryć węzłów audio: {message}",
+  "Playback sink": "Ujście odtwarzania",
+  "Capture source": "Źródło przechwytywania",
+  "Playback": "Odtwarzanie",
+  "Output volume and mute for the selected playback sink.": "Głośność i wyciszenie wybranego ujścia odtwarzania.",
+  "Output volume": "Głośność wyjścia",
+  "Mute output": "Wycisz wyjście",
+  "Choose a playback sink in audio routing to control output.": "Wybierz ujście odtwarzania w routingu audio, aby sterować wyjściem.",
+  "Surround": "Dźwięk przestrzenny",
+  "Enable virtual surround processing for this device.": "Włącz wirtualne przetwarzanie dźwięku przestrzennego dla tego urządzenia.",
+  "Equalizer graph error: {message}": "Błąd grafu korektora: {message}",
+  "Retry": "Ponów"
 } satisfies Partial<Record<Message, string>>;

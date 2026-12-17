@@ -98,6 +98,18 @@ pub enum Command {
     SetMicGain(u8),
     /// Mute or unmute the microphone.
     SetMicMute(bool),
+    /// Set playback volume as a percentage, 0..=100.
+    SetOutputVolume(u8),
+    /// Mute or unmute playback output.
+    SetOutputMute(bool),
+    /// Enable or disable virtual surround when supported.
+    SetSurround(bool),
+    /// Rediscover matching PipeWire sinks and sources.
+    RefreshAudioNodes,
+    /// Select an explicit matching PipeWire node (`sink` or `source`).
+    SelectAudioNode { kind: String, node_name: String },
+    /// Rewrite and reload the PipeWire EQ filter-chain graph.
+    ReloadEqGraph,
     /// Set the headset inactivity auto-sleep timer in minutes (0 = never).
     SetAutoSleep(u8),
     /// Re-probe audio state (battery / mixer) for the active device.
@@ -224,6 +236,24 @@ pub struct DeviceSnapshot {
     pub mic_gain: u8,
     /// Whether the microphone is currently muted.
     pub mic_muted: bool,
+    /// Playback volume percentage, 0..=100.
+    pub output_volume: u8,
+    /// Whether playback output is muted.
+    pub output_muted: bool,
+    /// Whether virtual surround is enabled.
+    pub surround_enabled: bool,
+    /// Matching PipeWire playback sinks for this device.
+    pub audio_sinks: Vec<lxhub_audio::AudioNode>,
+    /// Matching PipeWire capture sources for this device.
+    pub audio_sources: Vec<lxhub_audio::AudioNode>,
+    /// Selected playback sink node name, empty when unresolved.
+    pub selected_sink: String,
+    /// Selected capture source node name, empty when unresolved.
+    pub selected_source: String,
+    /// Last PipeWire node discovery error, empty when healthy.
+    pub node_error: String,
+    /// Last EQ config write or graph load error, empty when healthy.
+    pub eq_error: String,
     /// Inactivity auto-sleep timer in minutes (0 = never).
     pub auto_sleep_minutes: u8,
     /// Whether keyboard Game Mode is currently enabled.
@@ -272,6 +302,15 @@ impl Default for DeviceSnapshot {
             sidetone: 0,
             mic_gain: 100,
             mic_muted: false,
+            output_volume: 100,
+            output_muted: false,
+            surround_enabled: false,
+            audio_sinks: Vec::new(),
+            audio_sources: Vec::new(),
+            selected_sink: String::new(),
+            selected_source: String::new(),
+            node_error: String::new(),
+            eq_error: String::new(),
             auto_sleep_minutes: 0,
             game_mode: false,
             g_key_states: Vec::new(),

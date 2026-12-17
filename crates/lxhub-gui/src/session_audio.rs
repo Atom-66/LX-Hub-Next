@@ -101,15 +101,78 @@ impl Session {
         Ok(())
     }
 
+    pub fn set_output_volume(&mut self, percent: u8) -> Result<(), String> {
+        let audio = self
+            .audio
+            .as_mut()
+            .ok_or("this device has no playback control")?;
+        audio.set_output_volume(percent)?;
+        audio.apply_snapshot(&mut self.snapshot);
+        Ok(())
+    }
+
+    pub fn set_output_mute(&mut self, muted: bool) -> Result<(), String> {
+        let audio = self
+            .audio
+            .as_mut()
+            .ok_or("this device has no playback control")?;
+        audio.set_output_mute(muted)?;
+        audio.apply_snapshot(&mut self.snapshot);
+        Ok(())
+    }
+
+    pub fn set_surround(&mut self, enabled: bool) -> Result<(), String> {
+        let audio = self
+            .audio
+            .as_mut()
+            .ok_or("this device has no surround control")?;
+        audio.set_surround(enabled)?;
+        audio.apply_snapshot(&mut self.snapshot);
+        Ok(())
+    }
+
+    pub fn refresh_audio_nodes(&mut self) -> Result<(), String> {
+        let audio = self
+            .audio
+            .as_mut()
+            .ok_or("this device has no audio controls")?;
+        let result = audio.refresh_audio_nodes();
+        audio.apply_snapshot(&mut self.snapshot);
+        result
+    }
+
+    pub fn select_audio_node(&mut self, kind: &str, node_name: &str) -> Result<(), String> {
+        let kind = lxhub_audio::AudioNodeKind::from_str(kind)
+            .ok_or_else(|| "audio node kind must be 'sink' or 'source'".to_string())?;
+        let audio = self
+            .audio
+            .as_mut()
+            .ok_or("this device has no audio controls")?;
+        let result = audio.select_audio_node(kind, node_name);
+        audio.apply_snapshot(&mut self.snapshot);
+        result
+    }
+
+    pub fn reload_eq_graph(&mut self) -> Result<(), String> {
+        let audio = self
+            .audio
+            .as_mut()
+            .ok_or("this device has no audio controls")?;
+        let result = audio.reload_eq_graph();
+        audio.apply_snapshot(&mut self.snapshot);
+        result
+    }
+
     pub fn refresh_audio(&mut self) -> Result<(), String> {
         let audio = self
             .audio
             .as_mut()
             .ok_or("this device has no audio controls")?;
+        let result = audio.refresh_audio_nodes();
         if let Some(device) = self.device.as_mut() {
             audio.probe_battery(device);
         }
         audio.apply_snapshot(&mut self.snapshot);
-        Ok(())
+        result
     }
 }
