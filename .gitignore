@@ -7,3 +7,4 @@ PROMPTS.md
 node_modules/
 **/dist/
 crates/lxhub-gui/gen/schemas
+/.kilo
