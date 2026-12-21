@@ -99,26 +99,28 @@ impl DemoWorker {
         let profiles = default_profiles(&model_id);
         let active = 0u8;
 
-        let mut snapshot = DeviceSnapshot::default();
-        snapshot.path = DEMO_PATH.into();
-        snapshot.device_name = format!("{model_name} (demo)");
-        snapshot.model_id = model_id.clone();
-        snapshot.model_name = model_name;
-        snapshot.connection = "LIGHTSPEED · demo".into();
-        snapshot.firmware = "43.01.0007 · 14.02.0000".into();
-        snapshot.capabilities = capabilities;
-        snapshot.battery = Some(BatteryReading { percent: Some(78), status: BatteryStatus::Discharging });
-        snapshot.battery_text = "78% · discharging".into();
-        snapshot.photo_url = photo_url;
-        snapshot.spots = spots;
-        snapshot.smartshift_mode = 0;
-        snapshot.smartshift_threshold = 0;
-        snapshot.has_hi_res_wheel = false;
-        snapshot.has_dpi = true;
-        snapshot.has_report_rate = true;
-        snapshot.has_onboard_profiles = true;
-        snapshot.supports_profile_auto_init = true;
-        snapshot.keyboard_brightness = 100;
+        let snapshot = DeviceSnapshot {
+            path: DEMO_PATH.into(),
+            device_name: format!("{model_name} (demo)"),
+            model_id: model_id.clone(),
+            model_name,
+            connection: "LIGHTSPEED · demo".into(),
+            firmware: "43.01.0007 · 14.02.0000".into(),
+            capabilities,
+            battery: Some(BatteryReading { percent: Some(78), status: BatteryStatus::Discharging }),
+            battery_text: "78% · discharging".into(),
+            photo_url,
+            spots,
+            smartshift_mode: 0,
+            smartshift_threshold: 0,
+            has_hi_res_wheel: false,
+            has_dpi: true,
+            has_report_rate: true,
+            has_onboard_profiles: true,
+            supports_profile_auto_init: true,
+            keyboard_brightness: 100,
+            ..DeviceSnapshot::default()
+        };
 
         let mut worker = Self {
             emitter,
@@ -209,11 +211,6 @@ impl DemoWorker {
         }
     }
 
-    fn publish_snapshot(&mut self) {
-        self.apply_active_profile();
-        self.emit(Event::Snapshot(self.snapshot.clone()));
-    }
-
     fn publish_profiles(&mut self) {
         self.apply_active_profile();
         self.emit(Event::Profiles { profiles: self.profiles.clone(), active: self.active });
@@ -263,31 +260,32 @@ impl DemoWorker {
                 let active = self.active;
                 let max_stages = self.max_stages;
                 let range = self.snapshot.capabilities.dpi;
-                if let Some(profile) = self.profiles.iter_mut().find(|p| p.index == active) {
-                    if profile.dpi_levels.len() < max_stages {
-                        let last = profile
-                            .dpi_levels
-                            .last()
-                            .map(|level| level.x)
-                            .unwrap_or(800);
-                        let next = clamp_dpi(range, last.saturating_mul(2).max(last + 100));
-                        profile.dpi_levels.push(DpiLevel::uniform(next));
-                        profile.active_dpi = (profile.dpi_levels.len() - 1) as u8;
-                    }
+                if let Some(profile) = self.profiles.iter_mut().find(|p| p.index == active)
+                    && profile.dpi_levels.len() < max_stages
+                {
+                    let last = profile
+                        .dpi_levels
+                        .last()
+                        .map(|level| level.x)
+                        .unwrap_or(800);
+                    let next = clamp_dpi(range, last.saturating_mul(2).max(last + 100));
+                    profile.dpi_levels.push(DpiLevel::uniform(next));
+                    profile.active_dpi = (profile.dpi_levels.len() - 1) as u8;
                 }
                 self.publish_both();
             }
             Command::RemoveDpiLevel { index } => {
                 let active = self.active;
                 let mut changed = false;
-                if let Some(profile) = self.profiles.iter_mut().find(|p| p.index == active) {
-                    if profile.dpi_levels.len() > 1 && usize::from(index) < profile.dpi_levels.len() {
-                        profile.dpi_levels.remove(usize::from(index));
-                        if usize::from(profile.active_dpi) >= profile.dpi_levels.len() {
-                            profile.active_dpi = (profile.dpi_levels.len() - 1) as u8;
-                        }
-                        changed = true;
+                if let Some(profile) = self.profiles.iter_mut().find(|p| p.index == active)
+                    && profile.dpi_levels.len() > 1
+                    && usize::from(index) < profile.dpi_levels.len()
+                {
+                    profile.dpi_levels.remove(usize::from(index));
+                    if usize::from(profile.active_dpi) >= profile.dpi_levels.len() {
+                        profile.active_dpi = (profile.dpi_levels.len() - 1) as u8;
                     }
+                    changed = true;
                 }
                 if changed {
                     self.publish_both();
@@ -296,11 +294,11 @@ impl DemoWorker {
             Command::ResetDpiLevels => {
                 let defaults = default_profiles(&self.model_id);
                 let active = self.active;
-                if let Some(profile) = self.profiles.iter_mut().find(|p| p.index == active) {
-                    if let Some(source) = defaults.get(usize::from(active)) {
-                        profile.dpi_levels = source.dpi_levels.clone();
-                        profile.active_dpi = 0;
-                    }
+                if let Some(profile) = self.profiles.iter_mut().find(|p| p.index == active)
+                    && let Some(source) = defaults.get(usize::from(active))
+                {
+                    profile.dpi_levels = source.dpi_levels.clone();
+                    profile.active_dpi = 0;
                 }
                 self.publish_both();
             }
