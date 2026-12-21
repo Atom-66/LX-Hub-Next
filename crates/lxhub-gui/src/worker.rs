@@ -23,6 +23,16 @@ pub fn spawn_worker(
     tx: Sender<Command>,
     emitter: Emitter,
 ) -> Option<JoinHandle<()>> {
+    // Opt-in virtual device for hardware-less previews and UI tests.
+    // `LXHUB_DEMO_DEVICE=<model-id>` (or `1` for the default model) replaces the
+    // HID++ worker with the demo worker; unset/empty/0/off keeps real hardware.
+    if let Ok(model) = std::env::var("LXHUB_DEMO_DEVICE") {
+        let model = model.trim();
+        if !model.is_empty() && !matches!(model, "0" | "off" | "false") {
+            let model = if model == "1" { String::new() } else { model.to_string() };
+            return crate::demo::spawn_worker(rx, emitter, model);
+        }
+    }
     std::thread::Builder::new()
         .name("lxhub-hidpp".into())
         .spawn(move || Worker::new(emitter, tx).run(rx))

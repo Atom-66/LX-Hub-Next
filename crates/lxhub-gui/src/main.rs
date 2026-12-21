@@ -16,6 +16,7 @@ mod automation;
 mod backup;
 #[cfg(debug_assertions)]
 mod calibration;
+mod demo;
 mod desktop;
 mod ipc;
 mod macro_service;

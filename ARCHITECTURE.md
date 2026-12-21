@@ -30,6 +30,7 @@ The UI is capability-driven: unsupported features are hidden based on descriptor
 ## UI and Development Modes
 
 - English is the default UI language and Polish is available through a persistent switcher stored under `lxhub.language`.
+- `LXHUB_DEMO_DEVICE=<model-id>` (or `1`) swaps the HID++ worker for a virtual demo device (crates/lxhub-gui/src/demo.rs) that serves the same worker commands/events from a real descriptor with synthetic profiles and DPI stages; unset or `0`/`off` keeps real hardware. Used for UI previews, screenshots and automated UI tests without a Logitech device.
 - The mouse visual calibration overlay is development-only. The frontend gates it with `import.meta.env.DEV`, while the corresponding Tauri commands are gated with `#[cfg(debug_assertions)]`; neither is exposed in production builds.
 
 ## Permissions

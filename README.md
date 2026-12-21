@@ -193,7 +193,13 @@ cargo run -p lxhub-daemon --example gen_udev
 
 ## Development
 
-The GUI includes a development-only visual calibration overlay for mouse hotspot/photo alignment. When running the frontend dev server (for example `npm --prefix crates/lxhub-gui/frontend run dev` with a debug Tauri build), open the mouse stage with `?calibrate=1` or press `Ctrl+Shift+E`. The overlay is gated by `import.meta.env.DEV`, and its Tauri commands are gated by `#[cfg(debug_assertions)]`, so it is not part of production builds.
+For hardware-less previews, screenshots and UI tests, launch the desktop app with a virtual demo device built from the real TOML descriptors — it never opens `/dev/hidraw*` and answers the same worker protocol as real hardware:
+
+```bash
+LXHUB_DEMO_DEVICE=g903-hero cargo run --release -p lxhub-gui
+```
+
+The GUI also includes a development-only visual calibration overlay for mouse hotspot/photo alignment. When running the frontend dev server (for example `npm --prefix crates/lxhub-gui/frontend run dev` with a debug Tauri build), open the mouse stage with `?calibrate=1` or press `Ctrl+Shift+E`. The overlay is gated by `import.meta.env.DEV`, and its Tauri commands are gated by `#[cfg(debug_assertions)]`, so it is not part of production builds.
 
 ## Privacy
 
