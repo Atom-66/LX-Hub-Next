@@ -5,75 +5,58 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>404 — LX-Hub</title>
 <meta name="color-scheme" content="dark" />
-<meta name="theme-color" content="#060911" />
+<meta name="theme-color" content="#0a0c10" />
 <meta name="robots" content="noindex" />
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2322d3ee'/%3E%3Ctext x='32' y='43' font-family='monospace' font-size='28' font-weight='700' text-anchor='middle' fill='%2307090e'%3ELX%3C/text%3E%3C/svg%3E" />
+<link rel="icon" type="image/svg+xml" href="favicon.svg" />
 <style>
 :root{
-  --void:#060911; --panel:rgba(15,23,38,.72); --line:rgba(148,163,184,.14);
-  --accent:#22d3ee; --accent-soft:#67e8f9; --teal:#2dd4bf;
-  --ink:#f3f6fb; --ink-muted:#93a4bc; --ink-faint:#64748b;
-  --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --bg:#0a0c10; --surface:#11161f; --line:#1f2735; --line-strong:#2c3647;
+  --accent:#22d3ee; --accent-soft:#67e8f9;
+  --ink:#eef2f7; --ink-muted:#94a3b8; --ink-faint:#64748b;
+  --sans:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
   --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
 }
 *{box-sizing:border-box}
 html,body{height:100%}
 body{
-  margin:0; display:grid; place-items:center; background:var(--void); color:var(--ink);
-  font-family:var(--sans); text-align:center; padding:24px; position:relative; overflow:hidden;
-  background-image:
-    radial-gradient(700px 460px at 50% 28%, rgba(34,211,238,.14), transparent 62%),
-    radial-gradient(900px 560px at 50% 100%, rgba(45,212,191,.07), transparent 66%);
+  margin:0; display:grid; place-items:center; background:var(--bg); color:var(--ink);
+  font-family:var(--sans); text-align:center; padding:24px;
 }
-body::before{
-  content:""; position:fixed; inset:0; pointer-events:none;
-  background-image:
-    linear-gradient(rgba(148,163,184,.045) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(148,163,184,.045) 1px, transparent 1px);
-  background-size:64px 64px;
-  mask-image:radial-gradient(ellipse 70% 60% at 50% 45%, #000 10%, transparent 80%);
-  -webkit-mask-image:radial-gradient(ellipse 70% 60% at 50% 45%, #000 10%, transparent 80%);
-}
-main{position:relative; z-index:1; max-width:560px}
+main{width:100%; max-width:520px}
 .card{
-  padding:44px 36px; border:1px solid var(--line); border-radius:24px;
-  background:var(--panel); backdrop-filter:blur(14px);
-  box-shadow:0 30px 70px -40px rgba(0,0,0,.95), inset 0 1px 0 rgba(255,255,255,.05);
+  padding:40px 32px; border:1px solid var(--line); border-radius:16px; background:var(--surface);
 }
+.logo{display:block; width:52px; height:52px; margin:0 auto 20px}
 .eyebrow{
-  display:inline-flex; align-items:center; gap:8px; padding:6px 11px; border-radius:999px;
-  border:1px solid var(--line); background:rgba(8,13,23,.6);
-  font-family:var(--mono); font-size:11px; letter-spacing:.16em; text-transform:uppercase;
-  color:var(--accent-soft); font-weight:600; margin-bottom:18px;
+  display:inline-flex; align-items:center; gap:8px; padding:5px 10px; border-radius:6px;
+  border:1px solid var(--line); background:var(--bg); font-family:var(--mono); font-size:11px;
+  letter-spacing:.14em; text-transform:uppercase; color:var(--accent-soft); font-weight:600;
 }
-.eyebrow::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 12px rgba(34,211,238,.9)}
+.eyebrow::before{content:""; width:6px; height:6px; border-radius:50%; background:var(--accent); flex:none}
 .code{
-  font-family:var(--mono); font-size:clamp(4.4rem,18vw,9rem); font-weight:700; line-height:.95;
-  background:linear-gradient(135deg, var(--accent-soft), var(--accent) 50%, var(--teal));
-  -webkit-background-clip:text; background-clip:text; color:transparent;
-  filter:drop-shadow(0 0 32px rgba(34,211,238,.35));
+  font-family:var(--mono); font-size:clamp(4rem,16vw,7.5rem); font-weight:700; line-height:1;
+  color:var(--accent); margin:18px 0 0; letter-spacing:-.04em;
 }
-h1{font-size:clamp(1.35rem,3vw,1.95rem);letter-spacing:-.03em;margin:14px 0 10px;font-weight:800}
-p{color:var(--ink-muted);margin:0 0 28px;font-size:15px}
+h1{font-size:clamp(1.35rem,3vw,1.85rem); letter-spacing:-.03em; margin:16px 0 8px; font-weight:700}
+p{color:var(--ink-muted); margin:0 0 26px; font-size:15px}
 .btn{
-  display:inline-flex; align-items:center; justify-content:center; gap:8px; padding:13px 22px;
-  border-radius:12px; background:linear-gradient(135deg, var(--accent), var(--teal)); color:#031219;
-  font-weight:650; text-decoration:none; box-shadow:0 0 32px -10px rgba(34,211,238,.75), inset 0 1px 0 rgba(255,255,255,.35);
-  transition:transform .18s ease, box-shadow .18s ease;
+  display:inline-flex; align-items:center; justify-content:center; gap:8px; padding:11px 20px;
+  border-radius:10px; background:var(--accent); color:#06141a; font-weight:600; font-size:14.5px;
+  text-decoration:none; transition:background .15s ease;
 }
-.btn:hover{transform:translateY(-2px);box-shadow:0 0 42px -8px rgba(34,211,238,.9), inset 0 1px 0 rgba(255,255,255,.4)}
-.btn:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-@media(max-width:520px){ .card{padding:34px 22px} }
+.btn:hover{background:var(--accent-soft); color:#06141a}
+.btn:focus-visible{outline:2px solid var(--accent); outline-offset:3px}
+@media(max-width:520px){ .card{padding:32px 20px} }
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{transition-duration:.001ms !important; animation-duration:.001ms !important}
-  .btn:hover{transform:none}
 }
 </style>
 </head>
 <body>
 <main>
   <div class="card">
-    <span class="eyebrow">Error · 404</span>
+    <img class="logo" src="logo.svg" width="52" height="52" alt="LX-Hub logo" />
+    <div><span class="eyebrow">Error · 404</span></div>
     <div class="code">404</div>
     <h1>Lost in the void.</h1>
     <p>The page you were looking for does not exist.</p>
