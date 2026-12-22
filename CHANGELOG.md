@@ -4,6 +4,18 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.8.1] - 2026-12-22
+
+### Fixed
+
+- AppImage updates now download into a hidden `.part` file beside the running
+  AppImage instead of the system temporary directory, so the final replacement
+  is an atomic same-filesystem rename and no longer fails with
+  `Invalid cross-device link (os error 18)` when `/tmp` is on another mount.
+- Added a regression test and verified update check, install, backup, rollback,
+  invalid-signature rejection and interrupted downloads against the headless
+  updater with a mock release server.
+
 ## [0.8.0] - 2026-12-22
 
 ### Added

@@ -2183,6 +2183,7 @@ fn apply_cached_status(status: &mut UpdateStatus, meta: &CachedUpdateMeta, size:
 async fn download_asset_to_temp(
     client: &reqwest::Client,
     asset: &SelectedAsset,
+    staging_dir: &Path,
 ) -> Result<PathBuf, UpdateError> {
     let expected_sha = asset.sha256.as_deref().ok_or_else(|| {
         UpdateError::InstallFailed(format!(
@@ -2200,8 +2201,15 @@ async fn download_asset_to_temp(
             "update asset has no download URL".into(),
         ));
     }
-    let dir = std::env::temp_dir();
-    let target = dir.join(format!("lxhub-download-{}", safe_asset_name(&asset.name)));
+    // Stage the download beside the target AppImage so the final replace is
+    // an atomic same-filesystem rename (never EXDEV across /tmp and $HOME).
+    if !staging_dir.is_dir() {
+        return Err(UpdateError::InstallFailed(format!(
+            "staging directory {} does not exist",
+            staging_dir.display()
+        )));
+    }
+    let target = staging_dir.join(format!("lxhub-download-{}", safe_asset_name(&asset.name)));
     let temp = temp_download_path(&target);
     let result: Result<(), UpdateError> = async {
         let mut response = client
@@ -2449,7 +2457,17 @@ async fn install_update_with(
                 "latest.json download URL does not match the release asset URL".into(),
             ));
         }
-        let temp = download_asset_to_temp(client, &asset).await?;
+        let target = normalized_appimage_path(target);
+        let staging_dir = target
+            .parent()
+            .filter(|parent| parent.is_dir())
+            .ok_or_else(|| {
+                UpdateError::InstallFailed(format!(
+                    "target directory for {} is not writable or missing",
+                    target.display()
+                ))
+            })?;
+        let temp = download_asset_to_temp(client, &asset, staging_dir).await?;
         let cleanup_temp = |path: &Path| {
             let _ = fs::remove_file(path);
         };
@@ -2468,11 +2486,11 @@ async fn install_update_with(
             cleanup_temp(&temp);
             return Err(error);
         }
-        if let Err(error) = create_appimage_backup(target, current) {
+        if let Err(error) = create_appimage_backup(&target, current) {
             cleanup_temp(&temp);
             return Err(error);
         }
-        if let Err(err) = fs::rename(&temp, target) {
+        if let Err(err) = fs::rename(&temp, &target) {
             cleanup_temp(&temp);
             return Err(UpdateError::InstallFailed(format!(
                 "cannot replace {} atomically: {err}",
@@ -4482,6 +4500,37 @@ mod tests {
         assert_eq!(fs::read(&target).unwrap(), old);
         assert!(!backup_path_for(&target, "0.1.1").exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn headless_download_stages_next_to_target_for_atomic_rename() {
+        let elf = sample_elf();
+        let sha = sha256_hex(&elf);
+        let payload = elf.clone();
+        let server = start_mock(move |path, _| {
+            if path == "/asset/LX-Hub-Next_0.8.1_amd64.AppImage" {
+                (200, vec![], payload.clone())
+            } else {
+                (404, vec![], vec![])
+            }
+        });
+        let client = build_client("0.8.0", DOWNLOAD_TIMEOUT).unwrap();
+        let asset = SelectedAsset {
+            name: "LX-Hub-Next_0.8.1_amd64.AppImage".into(),
+            url: format!("{}/asset/LX-Hub-Next_0.8.1_amd64.AppImage", server.base),
+            size: Some(elf.len() as u64),
+            sha256: Some(sha),
+        };
+        let staging = unique_temp_dir("staging");
+        fs::create_dir_all(&staging).unwrap();
+        let temp = tauri::async_runtime::block_on(download_asset_to_temp(
+            &client, &asset, &staging,
+        ))
+        .expect("download staged");
+        assert_eq!(temp.parent(), Some(staging.as_path()));
+        assert_ne!(temp.parent(), Some(std::env::temp_dir().as_path()));
+        assert!(temp.file_name().unwrap().to_string_lossy().ends_with(".part"));
+        let _ = fs::remove_dir_all(&staging);
     }
 
     #[test]
