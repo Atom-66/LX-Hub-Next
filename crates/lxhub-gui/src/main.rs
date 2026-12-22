@@ -52,6 +52,30 @@ fn start_hidden() -> bool {
 }
 
 fn main() {
+    // Headless maintenance/test entry points: they do not initialize GTK or
+    // the webview, so they work over SSH and in CI without a display.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--version" || arg == "-V") {
+        println!("{} {}", lxhub_core::APP_NAME, env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    if args.iter().any(|arg| arg == "--update-check") {
+        let view = tauri::async_runtime::block_on(update::check_for_updates());
+        println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
+        if view.status == "failed" {
+            std::process::exit(1);
+        }
+        return;
+    }
+    if args.iter().any(|arg| arg == "--update-install") {
+        let view = tauri::async_runtime::block_on(update::install_update());
+        println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
+        if view.status == "failed" {
+            std::process::exit(1);
+        }
+        return;
+    }
+
     let (tx_cmd, rx_cmd) = mpsc::channel::<Command>();
     let shutdown_tx = tx_cmd.clone();
     let macro_shutdown_tx: Arc<Mutex<Option<macro_service::MacroSender>>> =
@@ -77,6 +101,8 @@ fn main() {
             calibration::save_calibration_spots,
             ipc::get_bootstrap,
             ipc::check_for_updates,
+            ipc::install_update,
+            ipc::restart_app,
             ipc::notify_desktop,
             ipc::refresh_devices,
             ipc::select_device,

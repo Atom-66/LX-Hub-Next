@@ -17,10 +17,20 @@ export interface DpiStageView {
 }
 
 export interface UpdateCheckView {
-  status: "available" | "up_to_date" | "failed" | string;
+  status: "available" | "up_to_date" | "failed" | "installed_restart_required" | string;
   currentVersion: string;
   latestVersion: string | null;
   releaseUrl: string | null;
+  releaseName: string | null;
+  releaseNotes: string | null;
+  publishedAt: string | null;
+  errorCode: string | null;
+  errorDetail: string | null;
+  installMethod: string;
+  canInstall: boolean;
+  updateCommand: string | null;
+  assetName: string | null;
+  canRestart: boolean;
 }
 
 export interface RateView {

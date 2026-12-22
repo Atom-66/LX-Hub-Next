@@ -27,7 +27,7 @@ LX-Hub controls supported Logitech HID++ 2.0 / 4.2 mice, audio devices (headsets
 - **Localization** — English is the default interface language; Polish is available from a persistent switcher (saved under `lxhub.language`).
 - **Automation & live lighting** — animated effects driven by color wave, DPI state, PipeWire screen/audio sampling and a Valve GSI HTTP server on `127.0.0.1`. Rules can match the GSI game name to switch onboard profiles or lighting; focused-window detection is not wired yet, so process and Steam app ID triggers are schema-only and disabled in the UI.
 - **Macro library, recorder & Button Spy** — local macro library, step editor, key/mouse binding storage, passive input recording and physical-button Button Spy. **Macro playback and input grabbing are not implemented yet**; saved macros and button bindings are not executed by LX-Hub, and uinput injection is not wired to a playback engine.
-- **Manual updates & notifications** — an opt-in button checks GitHub Releases only when clicked; no background update polling. Optional freedesktop desktop notifications via D-Bus announce profile and DPI stage changes.
+- **Updates & notifications** — an opt-in button checks GitHub Releases only when clicked; no background update polling. It reports precise errors, shows the release notes, selects the package for the system architecture and installation type, updates AppImage installs in place after SHA-256 verification, and prints the correct package-manager command for deb, RPM, AUR and source installs. Optional freedesktop desktop notifications via D-Bus announce profile and DPI stage changes.
 - **Diagnostics** — privacy-safe hardware / HID++ / udev report with one-click copy; no serial numbers or raw descriptor dumps.
 - **Modular TOML descriptors** — devices live in `devices/*.toml` (mice), `devices/audio/*.toml` (audio) and `devices/keyboards/*.toml` (keyboards); add a supported model without touching core code.
 
@@ -122,6 +122,22 @@ See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the full breakdown.
 
 ## Installation
 
+### Prebuilt packages (GitHub Releases)
+
+Every tagged release publishes `LX-Hub_<version>_amd64.AppImage`, a Debian
+package, an RPM package, a source archive, `SHA256SUMS.txt` and
+`update-manifest.json` on the
+[Releases page](https://github.com/Atom-66/LX-Hub-Next/releases):
+
+```bash
+# Debian / Ubuntu
+sudo apt install ./LX-Hub_0.1.3_amd64.deb
+# Fedora / openSUSE
+sudo dnf install ./LX-Hub-0.1.3-1.x86_64.rpm
+# Portable AppImage (supports verified in-app updates)
+chmod +x LX-Hub_0.1.3_amd64.AppImage && ./LX-Hub_0.1.3_amd64.AppImage
+```
+
 ### Arch Linux (AUR)
 
 ```bash
@@ -156,6 +172,28 @@ cargo build --release --workspace
 # 3. Install
 ./install.sh --no-build
 ```
+
+## Updates
+
+The About page checks GitHub Releases only when you click **Check for updates**;
+nothing polls in the background. The checker lists published releases, picks
+the newest SemVer release compatible with the installed version (prereleases
+only for prerelease installs, drafts ignored), and resolves the asset for the
+current architecture and installation format from `update-manifest.json`:
+AppImage installs are downloaded to a temporary file, verified against the
+published SHA-256 and ELF header, and swapped in atomically before a restart;
+deb, RPM, AUR and source installs show the exact package-manager command.
+Configuration, profiles and other user data stay outside the replaced package.
+Errors are reported precisely (offline, GitHub unavailable, API rate limit,
+invalid repository, no releases, TLS certificate, invalid API response,
+missing compatible package, download/install failure) and logged without
+secrets to `~/.config/lx-hub/update.log`.
+
+Releases are built by `.github/workflows/release.yml` when a `v<version>` tag
+is pushed; the workflow validates the version across `Cargo.toml`,
+`tauri.conf.json` and the frontend, runs the test suite, builds deb/RPM/AppImage
+bundles, verifies each package launches with the expected version, and
+publishes the checksums and update manifest with the GitHub Release.
 
 ## udev setup
 

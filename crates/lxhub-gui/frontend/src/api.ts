@@ -21,6 +21,8 @@ import type {
 export const api = {
   bootstrap: () => invoke<BootstrapView>("get_bootstrap"),
   checkForUpdates: () => invoke<UpdateCheckView>("check_for_updates"),
+  installUpdate: () => invoke<UpdateCheckView>("install_update"),
+  restartApp: () => invoke<void>("restart_app"),
   notifyDesktop: (summary: string, body: string) =>
     invoke<void>("notify_desktop", { summary, body }),
 

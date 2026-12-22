@@ -1,0 +1,214 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and publish (e.g. v0.1.3)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  APPIMAGE_EXTRACT_AND_RUN: "1"
+
+jobs:
+  release:
+    name: Build packages and publish GitHub Release
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)
+          TAURI_VERSION=$(python3 -c 'import json; print(json.load(open("crates/lxhub-gui/tauri.conf.json"))["version"])')
+          FRONTEND_VERSION=$(python3 -c 'import json; print(json.load(open("crates/lxhub-gui/frontend/package.json"))["version"])')
+          if [[ "$TAG" != "v$VERSION" ]]; then
+            echo "Tag $TAG does not match Cargo.toml version $VERSION" >&2
+            exit 1
+          fi
+          if [[ "$TAURI_VERSION" != "$VERSION" || "$FRONTEND_VERSION" != "$VERSION" ]]; then
+            echo "Version mismatch: Cargo=$VERSION tauri=$TAURI_VERSION frontend=$FRONTEND_VERSION" >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Releasing $TAG (version $VERSION)"
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            libgtk-3-dev \
+            libxml2-utils \
+            patchelf \
+            rpm \
+            file \
+            xz-utils \
+            build-essential \
+            curl
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-release-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: ${{ runner.os }}-cargo-release-
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: crates/lxhub-gui/frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm --prefix crates/lxhub-gui/frontend ci
+
+      - name: Build frontend
+        run: npm --prefix crates/lxhub-gui/frontend run build
+
+      - name: Frontend tests
+        run: npm --prefix crates/lxhub-gui/frontend test
+
+      - name: Validate AppStream metadata
+        run: xmllint --noout packaging/pl.atomicmc.lxhub.metainfo.xml
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Install Tauri CLI
+        run: npm install --global @tauri-apps/cli@2.13.1
+
+      - name: Build Tauri bundles (deb, rpm, AppImage)
+        working-directory: crates/lxhub-gui
+        run: tauri build --bundles deb,rpm,appimage --ci
+
+      - name: Collect release assets
+        id: assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          OUT="$PWD/release-assets"
+          rm -rf "$OUT"
+          mkdir -p "$OUT"
+          cp "target/release/bundle/deb/LX-Hub_${VERSION}_amd64.deb" "$OUT/"
+          cp "target/release/bundle/rpm/LX-Hub-${VERSION}-1.x86_64.rpm" "$OUT/"
+          cp "target/release/bundle/appimage/LX-Hub_${VERSION}_amd64.AppImage" "$OUT/"
+          chmod 0755 "$OUT/LX-Hub_${VERSION}_amd64.AppImage"
+          git archive --format=tar.gz --prefix="LX-Hub-Next-${VERSION}/" \
+            -o "$OUT/lx-hub-${VERSION}-src.tar.gz" HEAD
+          cp LICENSE NOTICE.md "$OUT/"
+          ls -lh "$OUT"
+          echo "out=$OUT" >> "$GITHUB_OUTPUT"
+
+      - name: Verify packaged artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          OUT="$PWD/release-assets"
+          EXPECT="LX-Hub ${VERSION}"
+
+          echo "== AppImage =="
+          APPIMAGE_VER=$(APPIMAGE_EXTRACT_AND_RUN=1 "$OUT/LX-Hub_${VERSION}_amd64.AppImage" --version)
+          echo "$APPIMAGE_VER"
+          [[ "$APPIMAGE_VER" == "$EXPECT" ]]
+
+          echo "== deb =="
+          DEB_DIR=$(mktemp -d)
+          dpkg-deb -x "$OUT/LX-Hub_${VERSION}_amd64.deb" "$DEB_DIR"
+          dpkg-deb -f "$OUT/LX-Hub_${VERSION}_amd64.deb" Package Version Architecture
+          DEB_VER=$("$DEB_DIR/usr/bin/lxhub-gui" --version)
+          echo "$DEB_VER"
+          [[ "$DEB_VER" == "$EXPECT" ]]
+          test -x "$DEB_DIR/usr/bin/lxhub"
+
+          echo "== rpm =="
+          RPM_DIR=$(mktemp -d)
+          (cd "$RPM_DIR" && rpm2cpio "$OUT/LX-Hub-${VERSION}-1.x86_64.rpm" | cpio -idmv --quiet)
+          RPM_VER=$("$RPM_DIR/usr/bin/lxhub-gui" --version)
+          echo "$RPM_VER"
+          [[ "$RPM_VER" == "$EXPECT" ]]
+          test -x "$RPM_DIR/usr/bin/lxhub"
+
+          echo "== source archive =="
+          SRC_DIR=$(mktemp -d)
+          tar -xzf "$OUT/lx-hub-${VERSION}-src.tar.gz" -C "$SRC_DIR"
+          test -f "$SRC_DIR/LX-Hub-Next-${VERSION}/Cargo.toml"
+          grep -q "^version = \"${VERSION}\"" "$SRC_DIR/LX-Hub-Next-${VERSION}/Cargo.toml"
+          rm -rf "$DEB_DIR" "$RPM_DIR" "$SRC_DIR"
+
+      - name: Generate update manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          OUT="$PWD/release-assets"
+          python3 packaging/make_update_manifest.py \
+            --assets-dir "$OUT" \
+            --version "$VERSION" \
+            --tag "$TAG" \
+            --notes "LX-Hub $VERSION" \
+            --output "$OUT/update-manifest.json"
+
+      - name: Generate checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          rm -f SHA256SUMS.txt
+          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\n' | sort \
+            | xargs sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          VERSION="${{ steps.meta.outputs.version }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; refusing to overwrite" >&2
+            exit 1
+          fi
+          gh release create "$TAG" release-assets/* \
+            --title "LX-Hub $VERSION" \
+            --generate-notes \
+            --verify-tag

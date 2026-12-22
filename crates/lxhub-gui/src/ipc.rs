@@ -117,6 +117,19 @@ pub async fn check_for_updates() -> UpdateCheckView {
     update::check_for_updates().await
 }
 
+/// Downloads, verifies and atomically installs an update when the current
+/// distribution format supports safe self-update (AppImage).
+#[tauri::command]
+pub async fn install_update() -> UpdateCheckView {
+    update::install_update().await
+}
+
+/// Restarts the application after an update was installed.
+#[tauri::command]
+pub fn restart_app(app: tauri::AppHandle) {
+    app.restart();
+}
+
 /// Sends one localized freedesktop desktop notification without blocking.
 #[tauri::command]
 pub fn notify_desktop(summary: String, body: String) -> Result<(), String> {
