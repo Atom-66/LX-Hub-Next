@@ -22,7 +22,7 @@ Bez klonowania repozytorium i bez ręcznego budowania:
 curl -fsSL https://raw.githubusercontent.com/Atom-66/LX-Hub-Next/main/scripts/install-garuda.sh | bash
 ```
 
-Skrypt instaluje brakujące zależności pacmana, pobiera archiwum źródeł z GitHuba, buduje frontend i workspace w katalogu tymczasowym, uruchamia testy jednostkowe, instaluje `lxhub`/`lxhub-gui` do `/usr`, ikony, plik `.desktop`, regułę udev, licencję i zapisuje manifest w `/var/lib/lxhub/files.txt`, a następnie pobiera realne grafiki urządzeń do lokalnego cache. Aktualizacja = ponowne uruchomienie tej samej komendy.
+Skrypt instaluje brakujące zależności pacmana, pobiera archiwum źródeł z GitHuba (domyślnie najnowszy opublikowany tag wydania; `--ref main` dla gałęzi), buduje frontend i workspace w katalogu tymczasowym, uruchamia testy jednostkowe, instaluje `lxhub`/`lxhub-gui` do `/usr`, ikony, plik `.desktop`, regułę udev, licencję i zapisuje manifest w `/var/lib/lxhub/files.txt`, a następnie pobiera realne grafiki urządzeń do lokalnego cache. Aktualizacja = ponowne uruchomienie tej samej komendy.
 
 ```bash
 # odinstalowanie (zostawia konfigurację i dane):

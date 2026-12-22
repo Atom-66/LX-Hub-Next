@@ -27,7 +27,7 @@ MODE="install"
 PURGE=0
 ASSUME_YES=0
 SKIP_DEPS=0
-REF="${LXHUB_REF:-main}"
+REF="${LXHUB_REF:-}"
 
 say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*" >&2; }
@@ -52,7 +52,7 @@ Options:
   --uninstall        remove files listed in /var/lib/lxhub/files.txt
   --purge            with --uninstall: also delete user config/data/cache
   --yes, -y          do not ask for confirmation
-  --ref <ref>        git ref/archive to build (default: main; e.g. v0.5.0)
+  --ref <ref>        git ref/archive to build (default: latest release tag, or main)
   --no-deps          do not install missing pacman packages (Arch only)
   --no-assets        skip fetching real device renders after install
   -h, --help         show this help
@@ -254,7 +254,20 @@ ensure_dependencies() {
 }
 
 # --- install / update --------------------------------------------------------
+# Default to the latest published GitHub Release tag (immutable archive, avoids
+# codeload lag on the moving main branch); fall back to main if unavailable.
+resolve_ref() {
+    if [ -n "$REF" ]; then return 0; fi
+    local effective=""
+    effective="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" 2>/dev/null || true)"
+    case "$effective" in
+        */releases/tag/v*) REF="${effective##*/}" ;;
+        *) REF="main" ;;
+    esac
+}
+
 prepare_source() {
+    resolve_ref
     WORK="$(mktemp -d "${TMPDIR:-/tmp}/lxhub-install.XXXXXX")"
     export LXHUB_WORK_TMP="$WORK"
     trap 'rm -rf "${LXHUB_WORK_TMP:-}"' EXIT
@@ -416,6 +429,7 @@ if [ "$MODE" = "uninstall" ]; then
     exit 0
 fi
 
+resolve_ref
 say "LX-Hub-Next — instalator Garuda/Arch (ref: ${REF})"
 ensure_dependencies
 prepare_source

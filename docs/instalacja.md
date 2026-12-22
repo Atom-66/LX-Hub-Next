@@ -9,7 +9,7 @@ curl -fsSL https://raw.githubusercontent.com/Atom-66/LX-Hub-Next/main/scripts/in
 Skrypt (`scripts/install-garuda.sh`):
 
 1. sprawdza i doinstalowuje przez `sudo pacman -S --needed --noconfirm` brakujące zależności (`base-devel`, `gtk3`, `webkit2gtk-4.1`, `libappindicator-gtk3`, `librsvg`, `rust`, `nodejs`, `npm`, `curl`, `tar`),
-2. pobiera archiwum źródeł z GitHuba (`main` lub `--ref vX.Y.Z`) do katalogu tymczasowego — **nie klonuje repozytorium** i nie zostawia śmieci,
+2. ustala najnowszy opublikowany tag wydania (przez przekierowanie `releases/latest`) i pobiera jego archiwum źródeł z GitHuba do katalogu tymczasowego — **nie klonuje repozytorium** i nie zostawia śmieci (`--ref main` lub `--ref vX.Y.Z` wymusza wybrane źródło),
 3. buduje frontend (`npm ci`, `npm run build`) oraz workspace (`cargo build --release --workspace`),
 4. uruchamia testy jednostkowe (`npm test` oraz `cargo test --workspace`),
 5. instaluje do `/usr`: `bin/lxhub`, `bin/lxhub-gui`, `.desktop`, metainfo, ikony hicolor, regułę udev `70-lx-hub.rules`, licencję/NOTICE oraz kopię instalatora w `/usr/share/lxhub/install-garuda.sh`,
@@ -18,7 +18,7 @@ Skrypt (`scripts/install-garuda.sh`):
 
 Aktualizacja to ponowne uruchomienie tej samej komendy (nadpisuje pliki z manifestu).
 
-Opcje: `--ref v0.5.0`, `--no-deps`, `--no-assets`, `--help`. Po instalacji w menu aplikacji pojawi się **LX-Hub**.
+Opcje: `--ref main` / `--ref v0.5.1`, `--no-deps`, `--no-assets`, `--help`. Po instalacji w menu aplikacji pojawi się **LX-Hub**.
 
 ## Odinstalowanie
 
