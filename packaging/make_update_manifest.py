@@ -30,6 +30,8 @@ def detect_arch(name: str) -> str:
 
 def detect_variant(name: str) -> str | None:
     lower = name.lower()
+    if lower.endswith(".pkg.tar.zst"):
+        return "linux_arch"
     if lower.endswith(".appimage"):
         return "linux_appimage"
     if lower.endswith(".deb"):

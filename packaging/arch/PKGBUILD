@@ -1,0 +1,26 @@
+# Maintainer: Atom-66 <wojtekkrawiec66@gmail.com>
+# Binary package built from the verified Tauri .deb produced by the release workflow.
+pkgname=lx-hub-next
+pkgver=0.7.0
+pkgrel=1
+pkgdesc="Native Rust + Tauri v2 control panel for Logitech mice, audio devices and G-series keyboards"
+arch=('x86_64')
+url="https://lxhub.atomicmc.pl"
+license=('GPL-3.0-or-later')
+depends=('gtk3' 'webkit2gtk-4.1' 'libappindicator-gtk3' 'librsvg')
+provides=('lxhub-gui' 'lxhub')
+conflicts=('lxhub-git' 'lxhub' 'lxhub-gui')
+options=('!strip')
+source=("LX-Hub-Next_${pkgver}_amd64.deb" "LICENSE" "NOTICE.md")
+sha256sums=('SKIP' 'SKIP' 'SKIP')
+
+package() {
+  cd "$srcdir"
+  mkdir -p extract
+  (cd extract && ar x "../LX-Hub-Next_${pkgver}_amd64.deb")
+  local data
+  data=$(ls extract/data.tar.* | head -n1)
+  tar -xf "$data" -C "$pkgdir"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 NOTICE.md "$pkgdir/usr/share/licenses/$pkgname/NOTICE.md"
+}
