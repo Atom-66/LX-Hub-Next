@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="website/logo.svg" width="140" alt="LX-Hub logo" />
+
 # LX-Hub
 
 **A native, clean-room Logitech G HUB alternative for Linux — Rust + Tauri v2.**

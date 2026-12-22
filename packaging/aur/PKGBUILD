@@ -1,7 +1,7 @@
 # Maintainer: ATOM (Atom-66) <https://atomicmc.pl>
 # VCS package: builds lxhub + lxhub-gui from source via Cargo + npm.
 pkgname=lxhub-git
-pkgver=0.1.0
+pkgver=0.1.2
 pkgrel=1
 pkgdesc="Native Rust + Tauri v2 control panel for Logitech mice, audio devices and G-series keyboards"
 arch=('x86_64' 'aarch64')
@@ -18,7 +18,7 @@ pkgver() {
   cd "$srcdir/LX-Hub-Next"
   git describe --long --tags --githash --abbrev=7 2>/dev/null \
     | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g' \
-    || printf "0.1.0.r%s.g%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+    || printf "0.1.2.r%s.g%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
 }
 
 build() {
@@ -44,10 +44,20 @@ package() {
 
   install -Dm644 crates/lxhub-gui/icons/icon.png \
     "$pkgdir/usr/share/icons/hicolor/512x512/apps/pl.atomicmc.lxhub.png"
+  install -Dm644 crates/lxhub-gui/icons/128x128@2x.png \
+    "$pkgdir/usr/share/icons/hicolor/256x256/apps/pl.atomicmc.lxhub.png"
   install -Dm644 crates/lxhub-gui/icons/128x128.png \
     "$pkgdir/usr/share/icons/hicolor/128x128/apps/pl.atomicmc.lxhub.png"
+  install -Dm644 crates/lxhub-gui/icons/64x64.png \
+    "$pkgdir/usr/share/icons/hicolor/64x64/apps/pl.atomicmc.lxhub.png"
+  install -Dm644 crates/lxhub-gui/icons/48x48.png \
+    "$pkgdir/usr/share/icons/hicolor/48x48/apps/pl.atomicmc.lxhub.png"
   install -Dm644 crates/lxhub-gui/icons/32x32.png \
     "$pkgdir/usr/share/icons/hicolor/32x32/apps/pl.atomicmc.lxhub.png"
+  install -Dm644 crates/lxhub-gui/icons/24x24.png \
+    "$pkgdir/usr/share/icons/hicolor/24x24/apps/pl.atomicmc.lxhub.png"
+  install -Dm644 crates/lxhub-gui/icons/16x16.png \
+    "$pkgdir/usr/share/icons/hicolor/16x16/apps/pl.atomicmc.lxhub.png"
 
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

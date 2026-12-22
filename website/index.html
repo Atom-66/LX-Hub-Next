@@ -13,7 +13,24 @@
 <meta property="og:description" content="Native Rust + Tauri v2 control for Logitech mice, audio devices and G-series keyboards. Zero telemetry, zero cookies." />
 <meta property="og:type" content="website" />
 <meta property="og:url" content="https://lxhub.atomicmc.pl/" />
-<link rel="icon" type="image/svg+xml" href="favicon.svg" />
+<meta property="og:site_name" content="LX-Hub" />
+<meta property="og:locale" content="en_US" />
+<meta property="og:image" content="https://lxhub.atomicmc.pl/og-image.png?v=2" />
+<meta property="og:image:type" content="image/png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="LX-Hub — Native Logitech G HUB alternative for Linux" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="LX-Hub — Native Logitech G HUB alternative for Linux" />
+<meta name="twitter:description" content="Native Rust + Tauri v2 control for Logitech mice, audio devices and G-series keyboards. Zero telemetry, zero cookies." />
+<meta name="twitter:image" content="https://lxhub.atomicmc.pl/og-image.png?v=2" />
+<meta name="twitter:image:alt" content="LX-Hub — Native Logitech G HUB alternative for Linux" />
+<link rel="icon" type="image/svg+xml" href="favicon.svg?v=2" />
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png?v=2" />
+<link rel="icon" type="image/png" sizes="16x16" href="favicon-16x16.png?v=2" />
+<link rel="icon" href="favicon.ico?v=2" sizes="any" />
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=2" />
+<link rel="manifest" href="manifest.json?v=2" />
 <style>
 :root{
   --bg:#0a0c10; --bg-2:#0d1117; --surface:#11161f; --surface-2:#151b26;
@@ -61,7 +78,7 @@ section{padding:84px 0}
 .nav-inner{display:flex; align-items:center; justify-content:space-between; gap:20px; min-height:64px}
 .brand{display:inline-flex; align-items:center; gap:10px; color:var(--ink); font-weight:700; letter-spacing:-.02em; flex:none}
 .brand:hover{color:var(--ink)}
-.brand img{display:block; width:30px; height:30px}
+.brand img{display:block; width:auto; height:30px}
 .nav-links{display:flex; align-items:center; gap:4px; font-size:14px; min-width:0}
 .nav-links a{color:var(--ink-muted); padding:8px 11px; border-radius:8px; white-space:nowrap; transition:color .15s ease, background .15s ease}
 .nav-links a:hover{color:var(--ink); background:var(--surface)}
@@ -88,7 +105,7 @@ section{padding:84px 0}
 .hero{padding:72px 0 64px}
 .hero-grid{display:grid; grid-template-columns:minmax(0,1fr); gap:0}
 .hero-top{display:flex; align-items:center; gap:14px; flex-wrap:wrap}
-.hero-logo{display:block; width:42px; height:42px}
+.hero-logo{display:block; height:42px; width:auto}
 .hero h1{font-size:clamp(2.15rem,5vw,3.6rem); font-weight:700; letter-spacing:-.035em; margin:20px 0 0; max-width:18ch}
 .hero h1 .accent{color:var(--accent)}
 .hero p.lead{margin:20px 0 28px; color:var(--ink-muted); font-size:clamp(1rem,1.4vw,1.1rem); max-width:64ch}
@@ -271,7 +288,7 @@ footer{border-top:1px solid var(--line); padding:44px 0 32px; margin-top:0; back
 <header class="nav">
   <div class="wrap nav-inner">
     <a class="brand" href="index.html" aria-label="LX-Hub home">
-      <img src="logo.svg" width="30" height="30" alt="" />
+      <img src="logo.svg?v=2" width="43" height="30" alt="" />
       LX-Hub
     </a>
     <nav class="nav-links" aria-label="Primary">
@@ -289,7 +306,7 @@ footer{border-top:1px solid var(--line); padding:44px 0 32px; margin-top:0; back
   <div class="wrap hero-grid">
     <div>
       <div class="hero-top">
-        <img class="hero-logo" src="logo.svg" width="42" height="42" alt="LX-Hub logo" />
+        <img class="hero-logo" src="logo.svg?v=2" width="61" height="42" alt="LX-Hub logo" />
         <span class="eyebrow">Rust · Tauri v2 · HID++ 2.0 / 4.2 · PipeWire</span>
       </div>
       <h1>Your Logitech gear,<br><span class="accent">without the bloat.</span></h1>
@@ -322,19 +339,19 @@ footer{border-top:1px solid var(--line); padding:44px 0 32px; margin-top:0; back
     <div class="gallery">
       <figure class="shot shot-main">
         <div class="shot-frame">
-          <img src="app-main.png" width="1600" height="1000" loading="lazy" decoding="async" alt="LX-Hub desktop app main window showing the Logitech G502 X, DPI stages and report rate" onload="this.closest('.shot').classList.add('is-loaded')" onerror="this.closest('.shot').remove()" />
+          <img src="app-main.png?v=2" width="1600" height="1000" loading="lazy" decoding="async" alt="LX-Hub desktop app main window showing the Logitech G502 X, DPI stages and report rate" onload="this.closest('.shot').classList.add('is-loaded')" onerror="this.closest('.shot').remove()" />
         </div>
         <figcaption>Main window — device status, DPI stages and report rate.</figcaption>
       </figure>
       <figure class="shot">
         <div class="shot-frame">
-          <img src="app-profiles.png" width="1600" height="1000" loading="lazy" decoding="async" alt="LX-Hub onboard profile editor with profile slots, DPI stages and button bindings" onload="this.closest('.shot').classList.add('is-loaded')" onerror="this.closest('.shot').remove()" />
+          <img src="app-profiles.png?v=2" width="1600" height="1000" loading="lazy" decoding="async" alt="LX-Hub onboard profile editor with profile slots, DPI stages and button bindings" onload="this.closest('.shot').classList.add('is-loaded')" onerror="this.closest('.shot').remove()" />
         </div>
         <figcaption>Onboard profiles — slots, DPI stages and button bindings.</figcaption>
       </figure>
       <figure class="shot">
         <div class="shot-frame">
-          <img src="app-buttons.png" width="1600" height="1000" loading="lazy" decoding="async" alt="LX-Hub button assignment panel with the Logitech G502 X mouse stage and per-button bindings" onload="this.closest('.shot').classList.add('is-loaded')" onerror="this.closest('.shot').remove()" />
+          <img src="app-buttons.png?v=2" width="1600" height="1000" loading="lazy" decoding="async" alt="LX-Hub button assignment panel with the Logitech G502 X mouse stage and per-button bindings" onload="this.closest('.shot').classList.add('is-loaded')" onerror="this.closest('.shot').remove()" />
         </div>
         <figcaption>Buttons — mouse stage, hotspots and per-button bindings.</figcaption>
       </figure>
@@ -618,7 +635,7 @@ footer{border-top:1px solid var(--line); padding:44px 0 32px; margin-top:0; back
     <div class="footer-inner">
       <div class="footer-brand">
         <a class="brand" href="index.html" aria-label="LX-Hub home">
-          <img src="logo.svg" width="30" height="30" alt="" />
+          <img src="logo.svg?v=2" width="43" height="30" alt="" />
           LX-Hub
         </a>
         <p class="disclaimer">LX-Hub is an independent project by ATOM (Atom-66) and is not affiliated with, endorsed by, or sponsored by Logitech or Valve. "Logitech", "G", "LIGHTSPEED", "G502" and "G HUB" are trademarks of their respective owners. "Steam" is a trademark of Valve Corporation.</p>

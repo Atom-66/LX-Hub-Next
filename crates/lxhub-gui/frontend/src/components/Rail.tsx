@@ -54,8 +54,8 @@ export function Rail({
   const visible = visibleTabs(device);
   return (
     <nav className="flex w-[72px] shrink-0 flex-col items-center gap-1.5 border-r border-line bg-panel/70 py-4">
-      <div className="mb-4 grid h-10 w-10 place-items-center rounded-2xl border border-accent/30 bg-accent/10 font-mono text-[11px] font-bold tracking-tight text-accent shadow-glow">
-        LX
+      <div className="mb-4 grid h-10 w-10 place-items-center rounded-2xl border border-accent/30 bg-accent/10 shadow-glow">
+        <img src="/logo.svg" alt="LX-Hub" className="h-6 w-auto" />
       </div>
       {ITEMS.filter((item) => visible.includes(item.tab)).map((item) => {
         const Icon = item.icon;

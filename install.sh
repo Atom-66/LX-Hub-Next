@@ -63,8 +63,13 @@ do_uninstall() {
   $SUDO rm -f "$DESTDIR$BIN_DIR/lxhub" "$DESTDIR$BIN_DIR/lxhub-gui"
   $SUDO rm -f "$DESTDIR$APPLICATIONS_DIR/$APP_ID.desktop"
   $SUDO rm -f "$DESTDIR$ICON_DIR/512x512/apps/$APP_ID.png"
+  $SUDO rm -f "$DESTDIR$ICON_DIR/256x256/apps/$APP_ID.png"
   $SUDO rm -f "$DESTDIR$ICON_DIR/128x128/apps/$APP_ID.png"
+  $SUDO rm -f "$DESTDIR$ICON_DIR/64x64/apps/$APP_ID.png"
+  $SUDO rm -f "$DESTDIR$ICON_DIR/48x48/apps/$APP_ID.png"
   $SUDO rm -f "$DESTDIR$ICON_DIR/32x32/apps/$APP_ID.png"
+  $SUDO rm -f "$DESTDIR$ICON_DIR/24x24/apps/$APP_ID.png"
+  $SUDO rm -f "$DESTDIR$ICON_DIR/16x16/apps/$APP_ID.png"
   $SUDO rm -f "$DESTDIR$UDEV_DIR/70-lx-hub.rules"
 
   if [[ -z "$DESTDIR" && "$UDEV_DIR" == "/etc/udev/rules.d" ]] && command -v udevadm >/dev/null 2>&1; then
@@ -104,8 +109,13 @@ do_install() {
   echo "==> Installing desktop entry and icons"
   $SUDO install -Dm644 packaging/$APP_ID.desktop "$DESTDIR$APPLICATIONS_DIR/$APP_ID.desktop"
   $SUDO install -Dm644 crates/lxhub-gui/icons/icon.png "$DESTDIR$ICON_DIR/512x512/apps/$APP_ID.png"
+  $SUDO install -Dm644 crates/lxhub-gui/icons/128x128@2x.png "$DESTDIR$ICON_DIR/256x256/apps/$APP_ID.png"
   $SUDO install -Dm644 crates/lxhub-gui/icons/128x128.png "$DESTDIR$ICON_DIR/128x128/apps/$APP_ID.png"
+  $SUDO install -Dm644 crates/lxhub-gui/icons/64x64.png "$DESTDIR$ICON_DIR/64x64/apps/$APP_ID.png"
+  $SUDO install -Dm644 crates/lxhub-gui/icons/48x48.png "$DESTDIR$ICON_DIR/48x48/apps/$APP_ID.png"
   $SUDO install -Dm644 crates/lxhub-gui/icons/32x32.png "$DESTDIR$ICON_DIR/32x32/apps/$APP_ID.png"
+  $SUDO install -Dm644 crates/lxhub-gui/icons/24x24.png "$DESTDIR$ICON_DIR/24x24/apps/$APP_ID.png"
+  $SUDO install -Dm644 crates/lxhub-gui/icons/16x16.png "$DESTDIR$ICON_DIR/16x16/apps/$APP_ID.png"
 
   echo "==> Installing udev rules to $UDEV_DIR"
   $SUDO install -Dm644 udev/70-lx-hub.rules "$DESTDIR$UDEV_DIR/70-lx-hub.rules"

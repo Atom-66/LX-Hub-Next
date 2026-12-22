@@ -1,5 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="LX-Hub">
-  <rect x="2" y="2" width="60" height="60" rx="15" fill="#11161f" stroke="#22d3ee" stroke-opacity=".32" stroke-width="2"/>
-  <path d="M20 19v19.5A5.5 5.5 0 0 0 25.5 44H34" fill="none" stroke="#eef2f7" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M37 19l13 25M50 19L37 44" fill="none" stroke="#22d3ee" stroke-width="5.5" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 852 588" role="img" aria-label="LX-Hub">
+  <g fill="#1394B1">
+    <path d="M173.3 337 L305.4 186.1 L350.9 234 L406 234 L317.7 337 Z"/>
+    <path d="M330.3 587 L473.2 397 L523.6 397 L552.6 433.9 L436.4 587 Z"/>
+  </g>
+  <g fill="#31CEE7">
+    <path d="M0 0 L141 152.2 L141 453 L430.8 453 L330.3 587 L0 587 Z"/>
+    <path d="M851.6 587 L700.8 587 L531.2 373 L453.2 373 L405.7 434 L280.3 434 L456.6 216 L358.3 216 L157.1 0 L352.3 0 L492.1 153.8 L629.9 0 L828.3 0 L596 268.1 Z"/>
+  </g>
 </svg>

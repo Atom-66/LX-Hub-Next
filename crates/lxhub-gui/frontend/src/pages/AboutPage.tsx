@@ -49,8 +49,8 @@ export function AboutPage() {
 
       <Stage>
         <div className="flex flex-1 flex-col items-center justify-center gap-6 px-10 py-10 text-center">
-          <div className="grid h-20 w-20 place-items-center rounded-[28px] border border-accent/30 bg-accent/10 font-mono text-lg font-bold text-accent shadow-glow">
-            LX
+          <div className="grid h-20 w-20 place-items-center rounded-[28px] border border-accent/30 bg-accent/10 shadow-glow">
+            <img src="/logo.svg" alt="LX-Hub" className="h-12 w-auto" />
           </div>
           <div>
             <h1 className="text-3xl font-bold tracking-tight text-ink">
