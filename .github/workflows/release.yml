@@ -166,10 +166,18 @@ jobs:
 
           echo "== rpm =="
           RPM_DIR=$(mktemp -d)
-          (cd "$RPM_DIR" && rpm2cpio "$OUT/LX-Hub-${VERSION}-1.x86_64.rpm" | cpio -idmv --quiet)
-          RPM_VER=$("$RPM_DIR/usr/bin/lxhub-gui" --version)
-          echo "$RPM_VER"
-          [[ "$RPM_VER" == "$EXPECT" ]]
+          set +e
+          (cd "$RPM_DIR" && rpm2cpio "$OUT/LX-Hub-${VERSION}-1.x86_64.rpm" | cpio -idm --quiet)
+          RPM_EXTRACT_RC=$?
+          RPM_OUT=$("$RPM_DIR/usr/bin/lxhub-gui" --version 2>&1)
+          RPM_RC=$?
+          set -e
+          echo "rpm extract rc=$RPM_EXTRACT_RC; lxhub-gui --version rc=$RPM_RC output=[$RPM_OUT]"
+          ls -l "$RPM_DIR/usr/bin/"
+          file "$RPM_DIR/usr/bin/lxhub-gui"
+          [[ $RPM_EXTRACT_RC -eq 0 ]]
+          [[ $RPM_RC -eq 0 ]]
+          [[ "$RPM_OUT" == "$EXPECT" ]]
           test -x "$RPM_DIR/usr/bin/lxhub"
           [[ "$("$RPM_DIR/usr/bin/lxhub" --version)" == "lxhub ${VERSION}" ]]
           test -f "$RPM_DIR/usr/lib/udev/rules.d/70-lx-hub.rules"
