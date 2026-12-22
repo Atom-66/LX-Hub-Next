@@ -124,7 +124,7 @@ jobs:
 
       - name: Build Tauri bundles (deb, rpm, AppImage)
         working-directory: crates/lxhub-gui
-        run: tauri build --bundles deb,rpm,appimage --ci
+        run: tauri build --bundles deb,rpm,appimage --ci --verbose
 
       - name: Normalize AppImage desktop entry
         shell: bash
