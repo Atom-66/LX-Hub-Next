@@ -109,6 +109,9 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
+      - name: Build CLI binary
+        run: cargo build --release -p lxhub-cli
+
       - name: Install Tauri CLI
         run: npm install --global @tauri-apps/cli@2.13.1
 
@@ -156,6 +159,9 @@ jobs:
           echo "$DEB_VER"
           [[ "$DEB_VER" == "$EXPECT" ]]
           test -x "$DEB_DIR/usr/bin/lxhub"
+          [[ "$("$DEB_DIR/usr/bin/lxhub" --version)" == "lxhub ${VERSION}" ]]
+          test -f "$DEB_DIR/usr/lib/udev/rules.d/70-lx-hub.rules"
+          test -f "$DEB_DIR/usr/share/metainfo/pl.atomicmc.lxhub.metainfo.xml"
 
           echo "== rpm =="
           RPM_DIR=$(mktemp -d)
@@ -164,6 +170,9 @@ jobs:
           echo "$RPM_VER"
           [[ "$RPM_VER" == "$EXPECT" ]]
           test -x "$RPM_DIR/usr/bin/lxhub"
+          [[ "$("$RPM_DIR/usr/bin/lxhub" --version)" == "lxhub ${VERSION}" ]]
+          test -f "$RPM_DIR/usr/lib/udev/rules.d/70-lx-hub.rules"
+          test -f "$RPM_DIR/usr/share/metainfo/pl.atomicmc.lxhub.metainfo.xml"
 
           echo "== source archive =="
           SRC_DIR=$(mktemp -d)

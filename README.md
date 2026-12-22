@@ -131,11 +131,11 @@ package, an RPM package, a source archive, `SHA256SUMS.txt` and
 
 ```bash
 # Debian / Ubuntu
-sudo apt install ./LX-Hub_0.1.3_amd64.deb
+sudo apt install ./LX-Hub_0.1.4_amd64.deb
 # Fedora / openSUSE
-sudo dnf install ./LX-Hub-0.1.3-1.x86_64.rpm
+sudo dnf install ./LX-Hub-0.1.4-1.x86_64.rpm
 # Portable AppImage (supports verified in-app updates)
-chmod +x LX-Hub_0.1.3_amd64.AppImage && ./LX-Hub_0.1.3_amd64.AppImage
+chmod +x LX-Hub_0.1.4_amd64.AppImage && ./LX-Hub_0.1.4_amd64.AppImage
 ```
 
 ### Arch Linux (AUR)

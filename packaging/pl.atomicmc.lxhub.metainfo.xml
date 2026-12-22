@@ -44,10 +44,14 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.4" date="2026-12-22">
+      <description>
+        <p>Reliable update system: GitHub Releases check with precise error reporting, SemVer and prerelease handling, architecture-aware artifact selection, verified in-place AppImage updates, package-manager guidance for deb/rpm/AUR/source installs, and a release pipeline publishing deb, rpm, AppImage, source archive, checksums and update manifest.</p>
+      </description>
+    </release>
     <release version="0.1.3" date="2026-12-22">
       <description>
         <p>Mouse presentation fixes: per-model schematics for the whole G502 family, readable button names and hotspots on every supported mouse, G-Shift and profile decoding/read-only safety fixes, and refreshed G502 X screenshots.</p>
-        <p>Reliable update system: GitHub Releases check with precise error reporting, SemVer and prerelease handling, architecture-aware artifact selection, verified in-place AppImage updates, package-manager guidance for deb/rpm/AUR/source installs, and signed-off release pipeline publishing deb, rpm, AppImage, source archive, checksums and update manifest.</p>
       </description>
     </release>
     <release version="0.1.2" date="2026-12-22">
