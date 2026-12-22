@@ -7,7 +7,7 @@
 <title>LX-Hub — Native Logitech G HUB alternative for Linux</title>
 <meta name="description" content="LX-Hub is a native Rust + Tauri v2 control panel for Logitech HID++ mice, headsets, microphones and G-series keyboards on Linux: onboard profiles, DPI ruler, managed PipeWire EQ, automation, macro library, live lighting and diagnostics. Zero telemetry." />
 <meta name="color-scheme" content="dark" />
-<meta name="theme-color" content="#0a0c10" />
+<meta name="theme-color" content="#101214" />
 <link rel="canonical" href="https://lxhub.atomicmc.pl/" />
 <meta property="og:title" content="LX-Hub — Native Logitech G HUB alternative for Linux" />
 <meta property="og:description" content="Native Rust + Tauri v2 control for Logitech mice, audio devices and G-series keyboards. Zero telemetry, zero cookies." />
@@ -31,267 +31,387 @@
 <link rel="icon" href="favicon.ico?v=2" sizes="any" />
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=2" />
 <link rel="manifest" href="manifest.json?v=2" />
+<script>document.documentElement.classList.add("js");</script>
 <style>
-:root{
-  --bg:#0a0c10; --bg-2:#0d1117; --surface:#11161f; --surface-2:#151b26;
-  --line:#1f2735; --line-strong:#2c3647;
-  --accent:#22d3ee; --accent-soft:#67e8f9;
-  --ink:#eef2f7; --ink-muted:#94a3b8; --ink-faint:#64748b;
-  --sans:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
-  --radius:14px; --radius-sm:10px; --wrap:1120px;
+@font-face{
+  font-family:"Inter"; font-style:normal; font-weight:100 900; font-display:swap;
+  src:url("fonts/inter-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
 }
-*{box-sizing:border-box}
-html{scroll-behavior:smooth; scroll-padding-top:84px}
+@font-face{
+  font-family:"Inter"; font-style:normal; font-weight:100 900; font-display:swap;
+  src:url("fonts/inter-latin-wght-normal.woff2") format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+@font-face{
+  font-family:"JetBrains Mono"; font-style:normal; font-weight:100 800; font-display:swap;
+  src:url("fonts/jetbrains-mono-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+@font-face{
+  font-family:"JetBrains Mono"; font-style:normal; font-weight:100 800; font-display:swap;
+  src:url("fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+:root{
+  --color-bg:#101214;
+  --color-surface:#181B1E;
+  --color-surface-hover:#22262A;
+  --color-border:#30363C;
+  --color-border-strong:#5F6C79;
+  --color-text:#E8EAED;
+  --color-text-muted:#9BA3AC;
+  --color-accent:#46B5C4;
+  --color-accent-strong:#72C9D6;
+  --color-on-accent:#0A1415;
+  --font-sans:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --font-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --radius-sm:4px;
+  --radius-button:6px;
+  --radius-card:8px;
+  --radius-lg:12px;
+  --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:24px;
+  --space-6:32px; --space-7:48px; --space-8:64px; --space-9:96px;
+  --container-width:1280px;
+  --header-height:64px;
+  --transition-fast:120ms;
+  --transition-normal:180ms;
+}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth; scroll-padding-top:calc(var(--header-height) + 16px); -webkit-text-size-adjust:100%}
 body{
-  margin:0; background:var(--bg); color:var(--ink); font-family:var(--sans);
-  line-height:1.65; -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+  margin:0; background:var(--color-bg); color:var(--color-text); font-family:var(--font-sans);
+  font-size:16px; line-height:1.6; -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
 }
 [hidden]{display:none !important}
-a{color:var(--accent); text-decoration:none; transition:color .15s ease}
-a:hover{color:var(--accent-soft)}
-a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--accent); outline-offset:3px; border-radius:6px}
-h1,h2,h3{line-height:1.15; letter-spacing:-.025em; margin:0}
+img{max-width:100%}
+h1,h2,h3{line-height:1.18; letter-spacing:-.02em; margin:0; font-weight:700; text-wrap:balance}
+p,figcaption,.compat-item span{text-wrap:pretty}
 p{margin:0}
-code{font-family:var(--mono)}
-strong{color:var(--ink)}
-.wrap{width:100%; max-width:var(--wrap); margin:0 auto; padding:0 24px}
-.eyebrow{
-  display:inline-flex; align-items:center; gap:8px; padding:5px 10px; border-radius:6px;
-  border:1px solid var(--line); background:var(--surface);
-  font-family:var(--mono); font-size:11px; letter-spacing:.14em; text-transform:uppercase;
-  color:var(--accent-soft); font-weight:600;
+strong{color:var(--color-text); font-weight:600}
+code{font-family:var(--font-mono); font-size:.88em}
+a{
+  color:var(--color-accent-strong); text-decoration:underline; text-decoration-thickness:1px;
+  text-decoration-color:rgba(114,201,214,.5); text-underline-offset:3px;
+  transition:color var(--transition-fast) ease, text-decoration-color var(--transition-fast) ease;
 }
-.eyebrow::before{content:""; width:6px; height:6px; border-radius:50%; background:var(--accent); flex:none}
-.muted{color:var(--ink-muted)}
-section{padding:84px 0}
-.section-head{max-width:720px; margin-bottom:36px}
-.section-head h2{font-size:clamp(1.65rem,3.2vw,2.3rem); margin:14px 0 10px; font-weight:700}
-.section-head p{color:var(--ink-muted)}
+a:hover{color:var(--color-accent-strong); text-decoration-color:currentColor}
+:focus-visible{outline:2px solid var(--color-accent); outline-offset:2px}
+p code, li code, .lead code{
+  font-family:var(--font-mono); font-size:.88em; color:var(--color-accent-strong);
+  background:var(--color-bg); border:1px solid var(--color-border); border-radius:var(--radius-sm);
+  padding:1px 5px; overflow-wrap:anywhere;
+}
+.wrap{width:100%; max-width:var(--container-width); margin:0 auto; padding:0 var(--space-5)}
+.skip-link{
+  position:fixed; left:16px; top:-64px; z-index:100; padding:10px 14px; border-radius:var(--radius-button);
+  border:1px solid var(--color-accent); background:var(--color-surface); color:var(--color-text);
+  font-size:14px; font-weight:600; text-decoration:none;
+}
+.skip-link:focus{top:10px}
 
-/* Nav */
-.nav{
-  position:sticky; top:0; z-index:50; background:rgba(10,12,16,.9);
-  border-bottom:1px solid var(--line);
-  backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px);
+/* Header & navigation */
+.site-header{
+  position:sticky; top:0; z-index:50; height:var(--header-height); background:var(--color-bg);
+  border-bottom:1px solid var(--color-border);
 }
-.nav-inner{display:flex; align-items:center; justify-content:space-between; gap:20px; min-height:64px}
-.brand{display:inline-flex; align-items:center; gap:10px; color:var(--ink); font-weight:700; letter-spacing:-.02em; flex:none}
-.brand:hover{color:var(--ink)}
+.nav-inner{display:flex; align-items:center; justify-content:space-between; gap:16px; height:100%}
+.brand{
+  display:inline-flex; align-items:center; gap:10px; color:var(--color-text); font-size:16px;
+  font-weight:700; letter-spacing:-.01em; text-decoration:none; flex:none;
+}
+.brand:hover{color:var(--color-text)}
 .brand img{display:block; width:auto; height:30px}
-.nav-links{display:flex; align-items:center; gap:4px; font-size:14px; min-width:0}
-.nav-links a{color:var(--ink-muted); padding:8px 11px; border-radius:8px; white-space:nowrap; transition:color .15s ease, background .15s ease}
-.nav-links a:hover{color:var(--ink); background:var(--surface)}
-.nav-links .nav-cta{
-  display:inline-flex; align-items:center; gap:6px; margin-left:8px; padding:8px 12px;
-  border:1px solid var(--line-strong); background:var(--surface); color:var(--ink);
-  font-size:13px; font-weight:600;
+.nav-menu{display:flex; align-items:center; gap:2px}
+.nav-menu a{
+  display:inline-flex; align-items:center; padding:8px 12px; border-radius:var(--radius-button);
+  color:var(--color-text-muted); font-size:14px; font-weight:500; line-height:1.2; white-space:nowrap;
+  text-decoration:none; transition:color var(--transition-fast) ease, background-color var(--transition-fast) ease;
 }
-.nav-links .nav-cta:hover{border-color:rgba(34,211,238,.55); color:var(--accent-soft); background:var(--surface)}
+.nav-menu a:hover{color:var(--color-text); background:var(--color-surface)}
+.nav-menu .nav-cta{
+  margin-left:8px; padding:8px 12px; border:1px solid var(--color-border-strong); background:var(--color-surface);
+  color:var(--color-text); font-weight:600;
+}
+.nav-menu .nav-cta:hover{border-color:var(--color-accent); color:var(--color-accent-strong); background:var(--color-surface-hover)}
+.nav-toggle{
+  display:none; align-items:center; justify-content:center; width:40px; height:40px; flex:none;
+  border:1px solid var(--color-border-strong); border-radius:var(--radius-button); background:var(--color-surface);
+  color:var(--color-text); cursor:pointer; padding:0;
+  transition:background-color var(--transition-fast) ease, border-color var(--transition-fast) ease;
+}
+.nav-toggle:hover{background:var(--color-surface-hover); border-color:var(--color-accent)}
+.nav-toggle svg{display:block}
+
+/* Shared type & sections */
+.eyebrow{
+  display:inline-block; max-width:100%; padding:4px 8px; border-radius:var(--radius-sm);
+  border:1px solid var(--color-border); background:var(--color-surface);
+  font-family:var(--font-mono); font-size:12px; line-height:1.45; letter-spacing:.07em; text-transform:uppercase;
+  color:var(--color-accent-strong); font-weight:600; text-wrap:balance;
+}
+.eyebrow::before{content:""; display:inline-block; width:6px; height:6px; background:var(--color-accent); margin-right:8px; vertical-align:middle; position:relative; top:-1px}
+section{padding:var(--space-8) 0}
+section + section{border-top:1px solid var(--color-border)}
+.section-head{max-width:720px; margin-bottom:var(--space-6)}
+.section-head h2{font-size:clamp(1.75rem,3vw,2rem); margin:12px 0 10px; font-weight:700}
+.section-head p{color:var(--color-text-muted)}
 
 /* Buttons */
 .btn{
-  display:inline-flex; align-items:center; justify-content:center; gap:8px; padding:11px 18px;
-  border-radius:10px; font-weight:600; font-size:14.5px; cursor:pointer; border:1px solid transparent;
-  transition:background .15s ease, border-color .15s ease, color .15s ease;
-  font-family:inherit; line-height:1.2;
+  display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:42px; padding:0 16px;
+  border:1px solid transparent; border-radius:var(--radius-button); font:inherit; font-size:14px; font-weight:600;
+  line-height:1.2; text-decoration:none; cursor:pointer;
+  transition:background-color var(--transition-fast) ease, border-color var(--transition-fast) ease, color var(--transition-fast) ease;
 }
-.btn-primary{background:var(--accent); color:#06141a}
-.btn-primary:hover{background:var(--accent-soft); color:#06141a}
-.btn-ghost{background:var(--surface); border-color:var(--line-strong); color:var(--ink)}
-.btn-ghost:hover{border-color:rgba(34,211,238,.55); color:var(--accent-soft)}
+.btn-primary{background:var(--color-accent); border-color:var(--color-accent); color:var(--color-on-accent)}
+.btn-primary:hover{background:var(--color-accent-strong); border-color:var(--color-accent-strong); color:var(--color-on-accent)}
+.btn-primary:active{background:#3DA5B3; border-color:#3DA5B3}
+.btn-secondary{background:var(--color-surface); border-color:var(--color-border-strong); color:var(--color-text)}
+.btn-secondary:hover{background:var(--color-surface-hover); border-color:var(--color-accent); color:var(--color-text)}
+.btn:disabled,.btn[aria-disabled="true"]{opacity:.55; cursor:not-allowed}
+.btn[aria-busy="true"]{cursor:progress}
 
 /* Hero */
-.hero{padding:72px 0 64px}
-.hero-grid{display:grid; grid-template-columns:minmax(0,1fr); gap:0}
-.hero-top{display:flex; align-items:center; gap:14px; flex-wrap:wrap}
+.hero{padding:var(--space-7) 0}
+.hero-grid{display:grid; grid-template-columns:minmax(0,1.15fr) minmax(320px,.85fr); gap:var(--space-7); align-items:start}
+.hero-copy{min-width:0}
+.hero-top{display:flex; align-items:center; gap:12px; flex-wrap:wrap}
 .hero-logo{display:block; height:42px; width:auto}
-.hero h1{font-size:clamp(2.15rem,5vw,3.6rem); font-weight:700; letter-spacing:-.035em; margin:20px 0 0; max-width:18ch}
-.hero h1 .accent{color:var(--accent)}
-.hero p.lead{margin:20px 0 28px; color:var(--ink-muted); font-size:clamp(1rem,1.4vw,1.1rem); max-width:64ch}
-.hero p.lead code{font-size:.9em; color:var(--accent-soft); background:rgba(34,211,238,.08); border:1px solid rgba(34,211,238,.16); padding:1px 5px; border-radius:5px}
+.hero h1{
+  font-size:clamp(2.375rem,4.5vw,3rem); font-weight:700; letter-spacing:-.03em;
+  line-height:1.12; margin:18px 0 0; max-width:19ch;
+}
+.hero h1 .accent{color:var(--color-accent-strong)}
+.hero .lead{margin:16px 0 24px; color:var(--color-text-muted); font-size:16px; line-height:1.65; max-width:66ch}
 .cta-row{display:flex; flex-wrap:wrap; gap:10px; align-items:center}
 .cmd-box{
-  display:flex; align-items:center; gap:10px; margin-top:18px; padding:9px 10px 9px 14px;
-  border-radius:10px; border:1px solid var(--line); background:var(--bg-2);
-  font-family:var(--mono); font-size:12.5px; color:var(--ink-muted); max-width:640px;
+  display:flex; align-items:center; gap:10px; margin-top:var(--space-5); padding:6px 6px 6px 12px;
+  border:1px solid var(--color-border); border-radius:var(--radius-card); background:var(--color-surface);
+  font-family:var(--font-mono); font-size:13px; max-width:700px; width:100%;
 }
-.cmd-box::before{content:"$"; color:var(--accent); font-weight:700; flex:none}
-.cmd-box code{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink); min-width:0}
+.cmd-box::before{content:"$"; color:var(--color-accent-strong); font-weight:600; flex:none}
+.cmd-box code{
+  flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  color:var(--color-text); font-size:13px; background:none; border:0; padding:0;
+}
 .copy-btn{
-  flex:none; display:inline-flex; align-items:center; gap:6px; padding:5px 9px; border-radius:7px;
-  border:1px solid var(--line-strong); background:var(--surface); color:var(--accent-soft);
-  font-family:var(--sans); font-size:12px; font-weight:600; cursor:pointer;
-  transition:border-color .15s ease, background .15s ease;
+  flex:none; display:inline-flex; align-items:center; justify-content:center; height:32px; padding:0 12px;
+  border:1px solid var(--color-border-strong); border-radius:var(--radius-sm); background:var(--color-bg);
+  color:var(--color-text); font-family:var(--font-sans); font-size:13px; font-weight:600; line-height:1;
+  cursor:pointer; transition:border-color var(--transition-fast) ease, color var(--transition-fast) ease, background-color var(--transition-fast) ease;
 }
-.copy-btn:hover{border-color:rgba(34,211,238,.55); background:rgba(34,211,238,.08)}
-.hero-stats{display:flex; gap:10px; margin-top:28px; flex-wrap:wrap}
-.hero-stats div{
-  display:flex; flex-direction:column; gap:2px; min-width:120px; padding:12px 16px;
-  border:1px solid var(--line); border-radius:10px; background:var(--surface);
+.copy-btn:hover{border-color:var(--color-accent); color:var(--color-accent-strong); background:var(--color-surface-hover)}
+.hero-panel{
+  min-width:0; border:1px solid var(--color-border); border-radius:var(--radius-card);
+  background:var(--color-surface); overflow:hidden;
 }
-.hero-stats b{font-size:1.25rem; font-weight:700; letter-spacing:-.02em; color:var(--ink)}
-.hero-stats div:nth-child(2) b{color:var(--accent)}
-.hero-stats span{font-family:var(--mono); font-size:10.5px; color:var(--ink-faint); text-transform:uppercase; letter-spacing:.09em}
+.panel-head{
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;
+  padding:12px 16px; border-bottom:1px solid var(--color-border); background:var(--color-bg);
+}
+.panel-title{font-family:var(--font-mono); font-size:12px; letter-spacing:.07em; text-transform:uppercase; color:var(--color-text-muted); font-weight:600}
+.panel-tag{font-family:var(--font-mono); font-size:12px; color:var(--color-accent-strong); font-weight:600}
+.panel-list{margin:0; padding:4px 16px}
+.panel-list div{display:flex; align-items:baseline; justify-content:space-between; gap:16px; padding:9px 0; border-top:1px solid var(--color-border)}
+.panel-list div:first-child{border-top:0}
+.panel-list dt{font-size:13px; color:var(--color-text-muted); flex:none}
+.panel-list dd{margin:0; min-width:0; font-family:var(--font-mono); font-size:12px; color:var(--color-text); text-align:right; overflow-wrap:anywhere}
+.panel-foot{
+  display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 16px;
+  border-top:1px solid var(--color-border); background:var(--color-bg);
+  font-family:var(--font-mono); font-size:12px; color:var(--color-text-muted);
+}
+.nowrap{white-space:nowrap}
 
-/* Screenshots (rendered only when real captures are present) */
-.screens{padding-top:8px}
-.gallery{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px}
-.shot{display:flex; flex-direction:column; gap:10px; margin:0}
+/* Screenshots */
+.gallery{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px}
+.shot{display:flex; flex-direction:column; gap:10px; margin:0; min-width:0}
 .shot-main{grid-column:1/-1}
-.shot-frame{
-  aspect-ratio:16/10; overflow:hidden; border:1px solid transparent;
-  border-radius:var(--radius); background:transparent;
-}
-.shot img{display:block; width:100%; height:100%; object-fit:cover; opacity:0}
-.shot.is-loaded .shot-frame{border-color:var(--line); background:var(--surface)}
-.shot.is-loaded img{opacity:1}
-.shot figcaption{display:none; font-size:13px; color:var(--ink-muted)}
-.shot.is-loaded figcaption{display:block}
+.shot-frame{aspect-ratio:16/10; overflow:hidden; border:1px solid var(--color-border); border-radius:10px; background:var(--color-surface)}
+.shot img{display:block; width:100%; height:100%; object-fit:cover}
+.js .shot{visibility:hidden}
+.js .shot.is-loaded{visibility:visible}
+.shot figcaption{font-size:13px; line-height:1.5; color:var(--color-text-muted)}
+.fig-index{font-family:var(--font-mono); font-size:12px; color:var(--color-accent-strong); margin-right:8px}
 
 /* Devices */
-#devices{background:var(--bg-2); border-top:1px solid var(--line); border-bottom:1px solid var(--line)}
-.cards{display:grid; grid-template-columns:repeat(3,1fr); gap:14px}
-.mouse-card{
-  border:1px solid var(--line); background:var(--surface); border-radius:var(--radius); padding:20px;
-  display:flex; flex-direction:column; gap:12px; transition:border-color .15s ease;
+.cards{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px}
+.card{
+  display:flex; flex-direction:column; gap:12px; min-width:0; padding:20px;
+  border:1px solid var(--color-border); border-radius:var(--radius-card); background:var(--color-surface);
 }
-.mouse-card:hover{border-color:var(--line-strong)}
-.mouse-card h3{font-size:1rem; font-weight:650}
-.mouse-card .pid{font-family:var(--mono); font-size:11px; color:var(--ink-faint); margin-top:3px}
+.card h3{font-size:1.25rem; font-weight:600; letter-spacing:-.01em; line-height:1.25}
+.card .pid{font-family:var(--font-mono); font-size:12px; color:var(--color-text-muted); margin-top:4px}
+.card > .spec-row:last-child{margin-top:auto}
+.card-copy{font-size:15px; line-height:1.55; color:var(--color-text-muted)}
 .spec-row{display:flex; flex-wrap:wrap; gap:6px}
 .badge{
-  font-size:11px; padding:3px 8px; border-radius:5px; border:1px solid var(--line-strong);
-  color:var(--ink-muted); background:var(--bg-2); white-space:nowrap; font-family:var(--mono);
-  letter-spacing:.01em;
+  font-family:var(--font-mono); font-size:12px; line-height:1.4; padding:2px 7px; border-radius:var(--radius-sm);
+  border:1px solid var(--color-border); color:var(--color-text-muted); background:var(--color-bg); white-space:nowrap;
 }
-.badge.on{color:var(--accent-soft); border-color:rgba(34,211,238,.35); background:rgba(34,211,238,.07)}
-.badge.off{opacity:.6}
-.mouse-grid{display:grid; grid-template-columns:1fr 1fr; gap:6px 14px; font-size:12.5px}
-.mouse-grid div{display:flex; justify-content:space-between; gap:10px; border-top:1px solid var(--line); padding-top:6px}
-.mouse-grid span:first-child{color:var(--ink-faint)}
-.mouse-grid span:last-child{font-family:var(--mono); color:var(--ink)}
+.badge.on{color:var(--color-accent-strong); border-color:#2E6A72; background:var(--color-bg)}
+.badge.off{color:var(--color-text-muted); border-style:dashed}
+.mouse-grid{display:grid; grid-template-columns:1fr 1fr; gap:0 16px; font-size:12px; margin-top:auto}
+.mouse-grid div{display:flex; justify-content:space-between; gap:8px; border-top:1px solid var(--color-border); padding-top:6px; margin-top:6px; min-width:0}
+.mouse-grid span:first-child{color:var(--color-text-muted); white-space:nowrap}
+.mouse-grid span:last-child{font-family:var(--font-mono); color:var(--color-text); text-align:right}
+.subsection-head{max-width:760px; margin:28px 0 16px}
+.subsection-head h3{font-size:1.375rem; font-weight:600; letter-spacing:-.01em; margin:0 0 6px}
+.subsection-head p{font-size:15px; color:var(--color-text-muted)}
 
 /* Compatibility strip */
-.compat{display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin:0 0 28px}
+.compat{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin:0 0 28px}
 .compat-item{
-  display:flex; flex-direction:column; gap:3px; padding:14px 16px;
-  border:1px solid var(--line); border-radius:10px; background:var(--surface);
+  display:flex; flex-direction:column; gap:3px; min-width:0; padding:12px 14px;
+  border:1px solid var(--color-border); border-radius:var(--radius-card); background:var(--color-surface);
 }
-.compat-item b{font-family:var(--mono); font-size:12.5px; color:var(--accent-soft); letter-spacing:.02em; font-weight:600}
-.compat-item span{font-size:12.5px; color:var(--ink-muted)}
+.compat-item b{font-family:var(--font-mono); font-size:12px; font-weight:600; color:var(--color-accent-strong); letter-spacing:.01em}
+.compat-item span{font-size:13px; line-height:1.45; color:var(--color-text-muted)}
 
 /* Features */
-.features{display:grid; grid-template-columns:repeat(6,1fr); gap:14px}
+.features{display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:14px}
 .feature{
-  grid-column:span 2; border:1px solid var(--line); background:var(--surface); border-radius:var(--radius);
-  padding:22px; transition:border-color .15s ease;
+  grid-column:span 2; min-width:0; padding:20px; border:1px solid var(--color-border);
+  border-radius:var(--radius-card); background:var(--color-surface);
 }
 .feature.wide{grid-column:span 3}
-.feature:hover{border-color:var(--line-strong)}
 .feature .icon{
-  display:grid; place-items:center; width:38px; height:38px; border-radius:9px;
-  border:1px solid var(--line-strong); background:var(--bg-2); color:var(--accent); margin-bottom:14px;
+  display:grid; place-items:center; width:36px; height:36px; border-radius:var(--radius-button);
+  border:1px solid var(--color-border); background:var(--color-bg); color:var(--color-accent); margin-bottom:14px;
 }
-.feature h3{font-size:1.02rem; margin-bottom:8px; font-weight:650}
-.feature p{font-size:14px; color:var(--ink-muted)}
-.feature p code{font-size:.88em; color:var(--accent-soft); background:rgba(34,211,238,.08); border:1px solid rgba(34,211,238,.14); padding:1px 5px; border-radius:5px}
+.feature .icon svg{display:block}
+.feature h3{font-size:1.25rem; font-weight:600; letter-spacing:-.01em; margin-bottom:8px; line-height:1.25}
+.feature p{font-size:15px; line-height:1.55; color:var(--color-text-muted)}
 
-/* Tabs & terminal */
+/* Install tabs & terminal */
 .tabs{
-  display:inline-flex; gap:4px; padding:4px; border:1px solid var(--line);
-  border-radius:10px; background:var(--surface); margin-bottom:16px; flex-wrap:wrap;
+  display:flex; width:100%; flex-wrap:wrap; gap:4px; padding:4px; margin-bottom:14px;
+  border:1px solid var(--color-border); border-radius:var(--radius-card); background:var(--color-surface);
 }
 .tab-btn{
-  border:0; background:transparent; color:var(--ink-muted); font-family:inherit; font-size:13.5px;
-  font-weight:600; padding:8px 14px; border-radius:7px; cursor:pointer;
-  transition:color .15s ease, background .15s ease;
+  appearance:none; flex:1 1 auto; min-height:36px; padding:8px 12px; border:1px solid transparent; border-radius:var(--radius-button);
+  background:transparent; color:var(--color-text-muted); font:inherit; font-size:14px; font-weight:600; line-height:1.2;
+  cursor:pointer; transition:color var(--transition-fast) ease, background-color var(--transition-fast) ease, border-color var(--transition-fast) ease;
 }
-.tab-btn:hover{color:var(--ink)}
-.tab-btn.active{background:rgba(34,211,238,.1); color:var(--accent-soft)}
+.tab-btn:hover{color:var(--color-text); background:var(--color-surface-hover)}
+.tab-btn.active{color:var(--color-accent-strong); background:var(--color-surface-hover); border-color:var(--color-border-strong)}
 .tab-panel{display:none}
 .tab-panel.active{display:block}
-.terminal{border:1px solid var(--line); border-radius:12px; background:var(--bg-2); overflow:hidden}
-.terminal-bar{
-  display:flex; align-items:center; gap:7px; padding:10px 14px;
-  border-bottom:1px solid var(--line); background:var(--surface);
-}
-.terminal-bar i{width:8px; height:8px; border-radius:50%; background:var(--line-strong); display:block}
-.terminal-bar span{margin-left:6px; font-family:var(--mono); font-size:11px; color:var(--ink-faint); letter-spacing:.08em}
+.tab-panel:focus-visible{outline-offset:-2px}
+.install-grid{display:grid; grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr); gap:var(--space-7); align-items:start}
+.install-intro{min-width:0}
+.install-intro .section-head{margin-bottom:0}
+.install-methods{min-width:0}
+.terminal{width:100%; border:1px solid var(--color-border); border-radius:var(--radius-card); background:var(--color-bg); overflow:hidden}
+.terminal-bar{display:flex; align-items:center; gap:6px; padding:10px 14px; border-bottom:1px solid var(--color-border); background:var(--color-surface)}
+.terminal-bar i{display:block; width:8px; height:8px; border-radius:50%; background:var(--color-border-strong); opacity:.7}
+.terminal-bar span{margin-left:6px; font-family:var(--font-mono); font-size:12px; color:var(--color-text-muted)}
 .code-block{
-  position:relative; border:0; border-radius:0; background:transparent; padding:16px 18px;
-  font-family:var(--mono); font-size:13px; color:var(--ink-muted); overflow-x:auto;
-  white-space:pre; margin:0; line-height:1.7;
+  margin:0; padding:16px 18px; font-family:var(--font-mono); font-size:13px; line-height:1.7;
+  color:var(--color-text); overflow-x:auto; white-space:pre; tab-size:2;
 }
-.code-block .c{color:var(--ink-faint)}
+.code-block .c{color:var(--color-text-muted)}
+.install-note{margin-top:20px; max-width:820px; font-size:15px; color:var(--color-text-muted)}
 
 /* FAQ */
-.faq{display:grid; gap:10px; max-width:840px}
-.faq details{
-  border:1px solid var(--line); border-radius:var(--radius); background:var(--surface);
-  padding:16px 20px; transition:border-color .15s ease;
+.faq-grid{display:grid; grid-template-columns:minmax(0,.75fr) minmax(0,1.25fr); gap:var(--space-7); align-items:start}
+.faq-intro{min-width:0}
+.faq-intro .section-head{margin-bottom:0}
+.faq{display:grid; gap:10px; width:100%; min-width:0}
+.faq details{border:1px solid var(--color-border); border-radius:var(--radius-card); background:var(--color-surface); transition:border-color var(--transition-fast) ease}
+.faq details[open]{border-color:var(--color-border-strong)}
+.faq summary{
+  display:flex; align-items:flex-start; justify-content:space-between; gap:16px; padding:16px 18px;
+  cursor:pointer; list-style:none; font-size:16px; font-weight:600; line-height:1.4; color:var(--color-text);
 }
-.faq details:hover{border-color:var(--line-strong)}
-.faq details[open]{border-color:rgba(34,211,238,.3)}
-.faq summary{cursor:pointer; font-weight:600; list-style:none; display:flex; align-items:flex-start; justify-content:space-between; gap:16px}
 .faq summary::-webkit-details-marker{display:none}
-.faq summary::after{content:"+"; color:var(--accent); font-family:var(--mono); font-size:18px; line-height:1.2; flex:none}
-.faq details[open] summary::after{content:"–"}
-.faq p{margin-top:12px; color:var(--ink-muted); font-size:14px}
-.faq code{font-size:.9em; color:var(--accent-soft)}
-.faq .code-block{margin-top:12px; border:1px solid var(--line); border-radius:10px; background:var(--bg-2); padding:14px 16px}
+.faq summary::after{content:"+"; flex:none; font-family:var(--font-mono); font-size:18px; line-height:1.2; color:var(--color-accent-strong)}
+.faq details[open] summary::after{content:"\2212"}
+.faq summary:focus-visible{outline:2px solid var(--color-accent); outline-offset:-2px; border-radius:var(--radius-button)}
+.faq-body{padding:0 18px 16px}
+.faq-body p{font-size:15px; line-height:1.6; color:var(--color-text-muted); margin:0 0 12px; max-width:74ch}
+.faq-body p:last-child{margin-bottom:0}
+.faq-body .code-block{
+  margin:12px 0 0; padding:12px 14px; border:1px solid var(--color-border); border-radius:var(--radius-button);
+  background:var(--color-bg); font-size:13px; line-height:1.65; white-space:pre; overflow-x:auto;
+}
 
 /* Footer */
-footer{border-top:1px solid var(--line); padding:44px 0 32px; margin-top:0; background:var(--bg-2)}
+.site-footer{border-top:1px solid var(--color-border); padding:40px 0 28px; background:var(--color-bg)}
 .footer-inner{display:flex; flex-wrap:wrap; justify-content:space-between; gap:24px; align-items:flex-start}
-.footer-brand{display:flex; flex-direction:column; gap:0}
+.footer-brand{display:flex; flex-direction:column; gap:10px; max-width:560px}
+.disclaimer{font-size:12.5px; line-height:1.6; color:var(--color-text-muted); margin:0}
 .footer-links{display:flex; flex-wrap:wrap; gap:4px; font-size:14px}
-.footer-links a{color:var(--ink-muted); padding:6px 9px; border-radius:7px}
-.footer-links a:hover{color:var(--accent-soft); background:var(--surface)}
-.disclaimer{font-size:12px; color:var(--ink-faint); max-width:540px; margin-top:10px}
-.footer-bottom{margin-top:22px; padding-top:18px; border-top:1px solid var(--line); font-family:var(--mono); font-size:11.5px; color:var(--ink-faint); letter-spacing:.02em}
+.footer-links a{
+  color:var(--color-text-muted); padding:8px 10px; border-radius:var(--radius-button); text-decoration:none;
+  transition:color var(--transition-fast) ease, background-color var(--transition-fast) ease;
+}
+.footer-links a:hover{color:var(--color-text); background:var(--color-surface)}
+.footer-bottom{margin-top:24px; padding-top:16px; border-top:1px solid var(--color-border); font-family:var(--font-mono); font-size:12px; line-height:1.6; color:var(--color-text-muted)}
 
 /* Responsive */
-@media(max-width:900px){
-  .cards{grid-template-columns:1fr 1fr}
-  .features{grid-template-columns:repeat(2,1fr)}
+@media(max-width:1024px){
+  .gallery{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .shot-main{grid-column:auto}
+  .compat{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:980px){
+  .cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .features{grid-template-columns:repeat(2,minmax(0,1fr))}
   .feature,.feature.wide{grid-column:auto}
-  .compat{grid-template-columns:repeat(2,1fr)}
 }
-@media(max-width:760px){
-  .nav-inner{flex-wrap:wrap; gap:6px; padding:10px 0}
-  .nav-links{width:100%; overflow-x:auto; padding-bottom:2px; scrollbar-width:none}
-  .nav-links::-webkit-scrollbar{display:none}
-  .nav-links a{padding:7px 9px}
-  .nav-links .nav-cta{margin-left:2px}
+@media(max-width:900px){
+  .hero-grid,.install-grid,.faq-grid{grid-template-columns:1fr; gap:var(--space-6)}
+  .hero-panel{max-width:620px}
 }
-@media(max-width:620px){
-  section{padding:60px 0}
-  .hero{padding:48px 0 52px}
-  .cards,.features,.gallery{grid-template-columns:1fr}
-  .compat{grid-template-columns:1fr 1fr}
-  .hero-stats div{flex:1 1 calc(50% - 10px); min-width:0}
+@media(max-width:860px){
+  .nav-toggle{display:inline-flex}
+  .nav-menu{
+    display:none; position:absolute; left:0; right:0; top:100%; flex-direction:column; align-items:stretch; gap:2px;
+    padding:8px var(--space-5) 14px; background:var(--color-bg); border-bottom:1px solid var(--color-border);
+  }
+  .nav-menu.is-open{display:flex}
+  .nav-menu a{padding:10px 12px}
+  .nav-menu .nav-cta{margin:6px 0 0; justify-content:center}
+}
+@media(max-width:640px){
+  section{padding:var(--space-7) 0}
+  .hero{padding:var(--space-6) 0 var(--space-7)}
   .wrap{padding:0 18px}
+  .nav-menu{padding:8px 18px 14px}
+  .gallery,.cards,.features{grid-template-columns:1fr}
+  .tabs{flex-direction:column}
+  .tab-btn{width:100%}
+  .hero h1{letter-spacing:-.025em}
+  .faq summary{padding:14px 16px}
+  .faq-body{padding:0 16px 14px}
+  .card,.feature{padding:18px}
+  .mouse-grid{gap:0 12px}
 }
-@media(max-width:380px){
-  .hero h1{font-size:1.95rem}
-  .hero-stats{flex-direction:column}
-  .hero-stats div{flex:auto}
+@media(max-width:480px){
+  .compat{grid-template-columns:1fr}
+  .cta-row .btn{flex:1 1 auto}
+  .h1-break{display:none}
 }
 @media(prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
-  *,*::before,*::after{animation-duration:.001ms !important; animation-iteration-count:1 !important; transition-duration:.001ms !important}
+  *,*::before,*::after{animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; scroll-behavior:auto !important}
 }
 </style>
 </head>
 <body>
-<header class="nav">
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
   <div class="wrap nav-inner">
     <a class="brand" href="index.html" aria-label="LX-Hub home">
       <img src="logo.svg?v=2" width="43" height="30" alt="" />
       LX-Hub
     </a>
-    <nav class="nav-links" aria-label="Primary">
+    <button class="nav-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false" aria-controls="primary-nav">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true" focusable="false"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+    </button>
+    <nav id="primary-nav" class="nav-menu" aria-label="Primary">
       <a href="#devices">Supported devices</a>
       <a href="#features">Features</a>
       <a href="#install">Install</a>
@@ -301,59 +421,75 @@ footer{border-top:1px solid var(--line); padding:44px 0 32px; margin-top:0; back
   </div>
 </header>
 
-<main>
+<main id="main">
 <section class="hero">
   <div class="wrap hero-grid">
-    <div>
+    <div class="hero-copy">
       <div class="hero-top">
-        <img class="hero-logo" src="logo.svg?v=2" width="61" height="42" alt="LX-Hub logo" />
-        <span class="eyebrow">Rust · Tauri v2 · HID++ 2.0 / 4.2 · PipeWire</span>
+              <img class="hero-logo" src="logo.svg?v=2" width="61" height="42" alt="LX-Hub logo" />
+              <span class="eyebrow">Rust · Tauri&nbsp;v2 · HID++&nbsp;2.0&nbsp;/&nbsp;4.2 · PipeWire</span>
       </div>
-      <h1>Your Logitech gear,<br><span class="accent">without the bloat.</span></h1>
+      <h1>Your Logitech gear,<br class="h1-break" /> <span class="accent">without the bloat.</span></h1>
       <p class="lead">LX-Hub is a native, clean-room replacement for Logitech G HUB on Linux. It talks directly to supported mice, headsets, microphones and G-series keyboards over <code>/dev/hidraw*</code> and PipeWire — no proprietary daemon, no cloud account, no telemetry.</p>
       <div class="cta-row">
         <a class="btn btn-primary" href="#install">Install LX-Hub</a>
-        <a class="btn btn-ghost" href="https://github.com/Atom-66/LX-Hub-Next" target="_blank" rel="noopener">View source</a>
+        <a class="btn btn-secondary" href="https://github.com/Atom-66/LX-Hub-Next" target="_blank" rel="noopener">View source</a>
       </div>
       <div class="cmd-box">
         <code>curl -fsSL https://raw.githubusercontent.com/Atom-66/LX-Hub-Next/main/install.sh | bash</code>
         <button class="copy-btn" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/Atom-66/LX-Hub-Next/main/install.sh | bash"><span class="copy-label">Copy</span></button>
       </div>
-      <div class="hero-stats">
-        <div><b>32</b><span>Device descriptors</span></div>
-        <div><b>0</b><span>Telemetry</span></div>
-        <div><b>100%</b><span>Local control</span></div>
-        <div><b>GPL-3.0</b><span>Open source</span></div>
-      </div>
     </div>
+    <aside class="hero-panel" aria-label="LX-Hub technical summary">
+      <div class="panel-head">
+        <span class="panel-title">Project snapshot</span>
+        <span class="panel-tag">GPL-3.0-or-later</span>
+      </div>
+      <dl class="panel-list">
+        <div><dt>Desktop stack</dt><dd>Rust 2024 · Tauri v2</dd></div>
+        <div><dt>Transport</dt><dd>HID++ 2.0 / 4.2 · /dev/hidraw*</dd></div>
+        <div><dt>Audio</dt><dd>PipeWire · PulseAudio</dd></div>
+        <div><dt>Device descriptors</dt><dd>32</dd></div>
+        <div><dt>Telemetry</dt><dd>0</dd></div>
+        <div><dt>Local control</dt><dd>100%</dd></div>
+        <div><dt>Interface</dt><dd>English · Polish</dd></div>
+      </dl>
+      <div class="panel-foot"><span>lxhub.atomicmc.pl</span><span>Linux</span></div>
+    </aside>
   </div>
 </section>
 
-<section id="screens" class="screens">
+<section id="screens">
   <div class="wrap">
     <div class="section-head">
       <span class="eyebrow">Screenshots</span>
       <h2>Inside LX-Hub.</h2>
-      <p>Real captures of the LX-Hub desktop app running on Linux with a Logitech G502 X.</p>
+      <p>Real captures of the LX-Hub desktop app running on Linux — the G502 X demo device in the Sensitivity, Profiles and Buttons views, plus the per-zone lighting workspace.</p>
     </div>
     <div class="gallery">
       <figure class="shot shot-main">
         <div class="shot-frame">
           <img src="app-main.png?v=2" width="1600" height="1000" loading="lazy" decoding="async" alt="LX-Hub desktop app main window showing the Logitech G502 X, DPI stages and report rate" onload="this.closest('.shot').classList.add('is-loaded')" onerror="this.closest('.shot').remove()" />
         </div>
-        <figcaption>Main window — device status, DPI stages and report rate.</figcaption>
+        <figcaption><span class="fig-index">01</span>Sensitivity — live DPI stages, report rate and device status for the G502 X demo device.</figcaption>
       </figure>
       <figure class="shot">
         <div class="shot-frame">
           <img src="app-profiles.png?v=2" width="1600" height="1000" loading="lazy" decoding="async" alt="LX-Hub onboard profile editor with profile slots, DPI stages and button bindings" onload="this.closest('.shot').classList.add('is-loaded')" onerror="this.closest('.shot').remove()" />
         </div>
-        <figcaption>Onboard profiles — slots, DPI stages and button bindings.</figcaption>
+        <figcaption><span class="fig-index">02</span>Profiles — onboard slots, stages, bindings and slot portability.</figcaption>
       </figure>
       <figure class="shot">
         <div class="shot-frame">
           <img src="app-buttons.png?v=2" width="1600" height="1000" loading="lazy" decoding="async" alt="LX-Hub button assignment panel with the Logitech G502 X mouse stage and per-button bindings" onload="this.closest('.shot').classList.add('is-loaded')" onerror="this.closest('.shot').remove()" />
         </div>
-        <figcaption>Buttons — mouse stage, hotspots and per-button bindings.</figcaption>
+        <figcaption><span class="fig-index">03</span>Buttons — assignments on the Primary and <span class="nowrap">G-Shift</span> layers.</figcaption>
+      </figure>
+      <figure class="shot">
+        <div class="shot-frame">
+          <img src="app-lighting.png" width="1600" height="1000" loading="lazy" decoding="async" alt="LX-Hub Lighting page for a Logitech G903 HERO demo device showing zone selection, static effect, colour picker and brightness" />
+        </div>
+        <figcaption><span class="fig-index">04</span>Lighting — per-zone effects, colour and brightness (G903 HERO demo capture).</figcaption>
       </figure>
     </div>
   </div>
@@ -372,38 +508,38 @@ footer{border-top:1px solid var(--line); padding:44px 0 32px; margin-top:0; back
       <div class="compat-item"><b>PipeWire / PulseAudio</b><span>Managed 5-band EQ and audio routing</span></div>
       <div class="compat-item"><b>Rust + Tauri v2</b><span>Native desktop app, zero telemetry</span></div>
     </div>
-    <div class="cards" style="margin-bottom:28px">
-      <article class="mouse-card">
+    <div class="cards">
+      <article class="card">
         <div><h3>19 mice</h3><div class="pid">devices/*.toml</div></div>
-        <p class="muted" style="font-size:14px">HID++ 2.0 / 4.2 gaming and MX mice with DPI, assignments, onboard profiles and lighting where the model supports them.</p>
+        <p class="card-copy">HID++ 2.0 / 4.2 gaming and MX mice with DPI, assignments, onboard profiles and lighting where the model supports them.</p>
         <div class="spec-row">
           <span class="badge on">HID++</span>
           <span class="badge">G502 · G903 · MX · G PRO</span>
         </div>
       </article>
-      <article class="mouse-card">
+      <article class="card">
         <div><h3>6 audio devices</h3><div class="pid">devices/audio/*.toml</div></div>
-        <p class="muted" style="font-size:14px">Five headsets with a 5-band equalizer managed as a per-device PipeWire filter-chain graph (80 / 240 / 750 / 2200 / 6600 Hz, −12 to +12 dB), plus the Blue Yeti microphone via the PipeWire mixer.</p>
+        <p class="card-copy">Five headsets with a 5-band equalizer managed as a per-device PipeWire filter-chain graph (80 / 240 / 750 / 2200 / 6600 Hz, −12 to +12 dB), plus the Blue Yeti microphone via the PipeWire mixer.</p>
         <div class="spec-row">
           <span class="badge on">5-band PipeWire EQ</span>
           <span class="badge">Explicit routing</span>
         </div>
       </article>
-      <article class="mouse-card">
+      <article class="card">
         <div><h3>7 keyboards</h3><div class="pid">devices/keyboards/*.toml</div></div>
-        <p class="muted" style="font-size:14px">G-series keyboards with Game Mode, G-Keys, M-Keys, brightness/effects and basic per-key RGB where exposed. The G213 is a non-HID++ GLightsync board and is recognized as descriptor-only without Game Mode or G-keys.</p>
+        <p class="card-copy">G-series keyboards with Game Mode, G-Keys, M-Keys, brightness/effects and basic per-key RGB where exposed. The G213 is a non-HID++ GLightsync board and is recognized as descriptor-only without Game Mode or G-keys.</p>
         <div class="spec-row">
           <span class="badge on">Game Mode · G/M-Keys</span>
           <span class="badge off">G213: no HID++</span>
         </div>
       </article>
     </div>
-    <div class="section-head" style="margin-bottom:20px">
-      <h3 style="font-size:1.25rem; margin:0 0 6px">G502 family (6 of 19 mouse descriptors)</h3>
-      <p style="font-size:14px">The full list of mice, audio devices and keyboards lives in the README. These six cards are a G502 subset, not the complete support list.</p>
+    <div class="subsection-head">
+      <h3>G502 family (6 of 19 mouse descriptors)</h3>
+      <p>The full list of mice, audio devices and keyboards lives in the <a href="https://github.com/Atom-66/LX-Hub-Next#supported-devices" target="_blank" rel="noopener">README</a>. These six cards are a G502 subset, not the complete support list.</p>
     </div>
     <div class="cards">
-      <article class="mouse-card">
+      <article class="card">
         <div><h3>Logitech G502 HERO</h3><div class="pid">USB 0xc08b</div></div>
         <div class="spec-row">
           <span class="badge">11 buttons</span>
@@ -419,7 +555,7 @@ footer{border-top:1px solid var(--line); padding:44px 0 32px; margin-top:0; back
           <div><span>Receiver</span><span>—</span></div>
         </div>
       </article>
-      <article class="mouse-card">
+      <article class="card">
         <div><h3>Logitech G502 LIGHTSPEED</h3><div class="pid">USB 0xc08d</div></div>
         <div class="spec-row">
           <span class="badge">11 buttons</span>
@@ -435,7 +571,7 @@ footer{border-top:1px solid var(--line); padding:44px 0 32px; margin-top:0; back
           <div><span>Receiver</span><span>0xc539 · 0xc53a</span></div>
         </div>
       </article>
-      <article class="mouse-card">
+      <article class="card">
         <div><h3>Logitech G502 Proteus Spectrum</h3><div class="pid">USB 0xc332</div></div>
         <div class="spec-row">
           <span class="badge">11 buttons</span>
@@ -451,7 +587,7 @@ footer{border-top:1px solid var(--line); padding:44px 0 32px; margin-top:0; back
           <div><span>Receiver</span><span>—</span></div>
         </div>
       </article>
-      <article class="mouse-card">
+      <article class="card">
         <div><h3>Logitech G502 X</h3><div class="pid">USB 0xc099</div></div>
         <div class="spec-row">
           <span class="badge">11 buttons</span>
@@ -467,7 +603,7 @@ footer{border-top:1px solid var(--line); padding:44px 0 32px; margin-top:0; back
           <div><span>Receiver</span><span>—</span></div>
         </div>
       </article>
-      <article class="mouse-card">
+      <article class="card">
         <div><h3>Logitech G502 X LIGHTSPEED</h3><div class="pid">USB 0xc098</div></div>
         <div class="spec-row">
           <span class="badge">11 buttons</span>
@@ -483,7 +619,7 @@ footer{border-top:1px solid var(--line); padding:44px 0 32px; margin-top:0; back
           <div><span>Receiver</span><span>0xc547 · 0xc53a</span></div>
         </div>
       </article>
-      <article class="mouse-card">
+      <article class="card">
         <div><h3>Logitech G502 X PLUS</h3><div class="pid">USB 0xc095</div></div>
         <div class="spec-row">
           <span class="badge">11 buttons</span>
@@ -512,57 +648,57 @@ footer{border-top:1px solid var(--line); padding:44px 0 32px; margin-top:0; back
     </div>
     <div class="features">
       <article class="feature wide">
-        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></svg></div>
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></svg></div>
         <h3>HID++ 2.0 / 4.2 transport</h3>
         <p>Clean-room short (7-byte) and long (20-byte) framing over <code>/dev/hidraw*</code>, with IRoot / IFeatureSet discovery and request/response matching.</p>
       </article>
       <article class="feature wide">
-        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg></div>
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg></div>
         <h3>DPI ruler &amp; polling</h3>
         <p>An interactive sensitivity-stage editor with draggable glowing nodes, default and sniper markers across the sensor's full range, plus descriptor-supported 125–1000 Hz polling and 2000 Hz via <code>0x8061</code> where supported.</p>
       </article>
       <article class="feature">
-        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/><path d="M13 13l6 6"/></svg></div>
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/><path d="M13 13l6 6"/></svg></div>
         <h3>Assignments &amp; G-Shift</h3>
         <p>Editable Primary and G-Shift layers covering mouse buttons, media keys, keyboard combos and hardware DPI / profile actions.</p>
       </article>
       <article class="feature">
-        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="12" x2="2" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" y1="16" x2="6.01" y2="16"/><line x1="10" y1="16" x2="10.01" y2="16"/></svg></div>
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="12" x2="2" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" y1="16" x2="6.01" y2="16"/><line x1="10" y1="16" x2="10.01" y2="16"/></svg></div>
         <h3>Onboard profiles</h3>
         <p>Read, decode, copy, export, import, auto-initialize, back up, restore and encode profile formats 2, 3 and 4 with CRC-16/CCITT-FALSE checksums and sector-accurate flash writes.</p>
       </article>
       <article class="feature">
-        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></div>
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></div>
         <h3>Automation &amp; live lighting</h3>
         <p>Animated effects from colour wave, DPI state, PipeWire screen/audio sampling and Valve GSI (loopback <code>127.0.0.1</code> only). Rules match the GSI game name to switch profiles or lighting; focused-window process/Steam triggers are not wired yet.</p>
       </article>
       <article class="feature">
-        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h4M6 13h2M16 9h2M16 13h4"/></svg></div>
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h4M6 13h2M16 9h2M16 13h4"/></svg></div>
         <h3>Macro library &amp; Button Spy</h3>
         <p>Save, edit and organize macros in a local library, capture keys and mouse input passively, and highlight physical buttons with Button Spy. Playback and input grabbing are not implemented yet; stored macro button bindings are not executed.</p>
       </article>
       <article class="feature">
-        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg></div>
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg></div>
         <h3>Diagnostics &amp; privacy</h3>
         <p>A privacy-safe HID++ and udev report with one-click copy — no serial numbers, no raw descriptor dumps, and zero telemetry ever.</p>
       </article>
       <article class="feature">
-        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3z"/><path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg></div>
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3z"/><path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg></div>
         <h3>Audio EQ &amp; PipeWire</h3>
         <p>A 5-band EQ managed as a per-device PipeWire filter-chain graph (80 / 240 / 750 / 2200 / 6600 Hz, bipolar −12 to +12 dB), with explicit sink/source routing, playback volume/mute, sidetone, mic gain/mute, auto-sleep and a <code>pactl</code> mixer fallback for devices like the Blue Yeti.</p>
       </article>
       <article class="feature">
-        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg></div>
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg></div>
         <h3>G-series keyboards</h3>
         <p>HID++ Game Mode (0x4522), G-Keys (0x8010), M-Keys (0x8020), brightness/effects (0x8070) and basic per-key RGB (0x8081), with unsupported controls hidden. Handlers are mock-tested; physical verification varies by model.</p>
       </article>
       <article class="feature">
-        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></div>
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></div>
         <h3>Updates &amp; notifications</h3>
         <p>Check GitHub Releases manually when you ask — nothing polls in the background. Optional freedesktop desktop notifications via D-Bus announce profile and DPI stage changes.</p>
       </article>
       <article class="feature">
-        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/></svg></div>
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/></svg></div>
         <h3>Capability-driven &amp; localized</h3>
         <p>Controls appear only when the device advertises them. English is the default UI, with Polish available through a persistent language switcher.</p>
       </article>
@@ -571,30 +707,34 @@ footer{border-top:1px solid var(--line); padding:44px 0 32px; margin-top:0; back
 </section>
 
 <section id="install">
-  <div class="wrap">
-    <div class="section-head">
-      <span class="eyebrow">Get started</span>
-      <h2>Three ways to install.</h2>
-      <p>Requires Rust 1.94+, Node.js 20+, the Tauri v2 system libraries (webkit2gtk-4.1, gtk3, libappindicator-gtk3, librsvg), and PipeWire/PulseAudio tools such as <code>pactl</code> for audio controls.</p>
-    </div>
-    <div class="tabs" role="tablist">
-      <button class="tab-btn active" type="button" role="tab" aria-selected="true" data-tab="arch">Arch Linux (AUR)</button>
-      <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="script">One-line installer</button>
-      <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="source">Build from source</button>
-    </div>
-    <div class="terminal">
-      <div class="terminal-bar" aria-hidden="true"><i></i><i></i><i></i><span>terminal</span></div>
-      <div class="tab-panel active" data-panel="arch">
-        <div class="code-block"><span class="c">$</span> yay -S lxhub-git</div>
+  <div class="wrap install-grid">
+    <div class="install-intro">
+      <div class="section-head">
+        <span class="eyebrow">Get started</span>
+        <h2>Three ways to install.</h2>
+        <p>Requires Rust 1.94+, Node.js 20+, the Tauri v2 system libraries (webkit2gtk-4.1, gtk3, libappindicator-gtk3, librsvg), and PipeWire/PulseAudio tools such as <code>pactl</code> for audio controls.</p>
       </div>
-      <div class="tab-panel" data-panel="script">
-        <div class="code-block"><span class="c">$</span> curl -fsSL https://raw.githubusercontent.com/Atom-66/LX-Hub-Next/main/install.sh | bash
+      <p class="install-note">The installer places <code>udev/70-lx-hub.rules</code> in <code>/etc/udev/rules.d/</code> and reloads udev, granting access only to the VID/PIDs declared in <code>devices/**/*.toml</code> across mice, audio devices and keyboards. Replug the device to apply.</p>
+    </div>
+    <div class="install-methods">
+      <div class="tabs" role="tablist" aria-label="Installation methods">
+        <button class="tab-btn active" type="button" role="tab" id="tab-arch" aria-selected="true" aria-controls="panel-arch" tabindex="0" data-tab="arch">Arch Linux (AUR)</button>
+        <button class="tab-btn" type="button" role="tab" id="tab-script" aria-selected="false" aria-controls="panel-script" tabindex="-1" data-tab="script">One-line installer</button>
+        <button class="tab-btn" type="button" role="tab" id="tab-source" aria-selected="false" aria-controls="panel-source" tabindex="-1" data-tab="source">Build from source</button>
+      </div>
+      <div class="terminal">
+        <div class="terminal-bar" aria-hidden="true"><i></i><i></i><i></i><span>terminal</span></div>
+        <div class="tab-panel active" id="panel-arch" role="tabpanel" aria-labelledby="tab-arch" tabindex="0" data-panel="arch">
+          <div class="code-block"><span class="c">$</span> yay -S lxhub-git</div>
+        </div>
+        <div class="tab-panel" id="panel-script" role="tabpanel" aria-labelledby="tab-script" tabindex="0" data-panel="script">
+          <div class="code-block"><span class="c">$</span> curl -fsSL https://raw.githubusercontent.com/Atom-66/LX-Hub-Next/main/install.sh | bash
 
 <span class="c"># To remove every installed file afterwards (run from a checkout):</span>
 <span class="c">$</span> ./install.sh --uninstall</div>
-      </div>
-      <div class="tab-panel" data-panel="source">
-        <div class="code-block"><span class="c"># Clone the repository</span>
+        </div>
+        <div class="tab-panel" id="panel-source" role="tabpanel" aria-labelledby="tab-source" tabindex="0" data-panel="source">
+          <div class="code-block"><span class="c"># Clone the repository</span>
 <span class="c">$</span> git clone https://github.com/Atom-66/LX-Hub-Next.git
 <span class="c">$</span> cd LX-Hub-Next
 
@@ -605,32 +745,55 @@ footer{border-top:1px solid var(--line); padding:44px 0 32px; margin-top:0; back
 <span class="c"># Build the Rust workspace and install system-wide</span>
 <span class="c">$</span> cargo build --release --workspace
 <span class="c">$</span> ./install.sh --no-build</div>
+        </div>
       </div>
     </div>
-    <p class="muted" style="margin-top:22px; font-size:14px">The installer places <code>udev/70-lx-hub.rules</code> in <code>/etc/udev/rules.d/</code> and reloads udev, granting access only to the VID/PIDs declared in <code>devices/**/*.toml</code> across mice, audio devices and keyboards. Replug the device to apply.</p>
   </div>
 </section>
 
 <section id="faq">
-  <div class="wrap">
-    <div class="section-head">
-      <span class="eyebrow">FAQ</span>
-      <h2>Questions, answered.</h2>
+  <div class="wrap faq-grid">
+    <div class="faq-intro">
+      <div class="section-head">
+        <span class="eyebrow">FAQ</span>
+        <h2>Questions, answered.</h2>
+      </div>
     </div>
     <div class="faq">
-      <details open><summary>Is LX-Hub affiliated with Logitech?</summary><p>No. LX-Hub is an independent, clean-room project licensed under GPL-3.0-or-later. "Logitech", "G HUB", "LIGHTSPEED" and "G502" are trademarks of Logitech International S.A. We are not affiliated with, endorsed by, or sponsored by Logitech or Valve.</p></details>
-      <details><summary>Does it work offline?</summary><p>Yes. Device control happens locally over <code>/dev/hidraw*</code> and PipeWire/PulseAudio for audio controls. Thirteen mouse models use bundled local SVG schematics with no network access; six G502 models optionally load product photos from Logitech's CDN and fall back to the bundled generic vector illustration if offline. This website loads no third-party resources at all.</p></details>
-      <details><summary>Do I need to remove G HUB first?</summary><p>We recommend it. Both applications write to the mouse's onboard profiles and DPI settings, so running them together can cause changes to be overwritten.</p></details>
-      <details><summary>Which devices are supported?</summary><p>32 descriptors ship in the repository: 19 mice, 6 audio devices and 7 keyboards. See the category cards above and the README for the full model list. The Blue Yeti has no hardware EQ and uses PipeWire mixer controls; the G213 is a non-HID++ GLightsync board with no Game Mode or G-keys. Adding a model needs only a descriptor under <code>devices/</code>, <code>devices/audio/</code> or <code>devices/keyboards/</code> — no core code changes.</p></details>
-      <details><summary>How do I fix &quot;permission denied&quot; on /dev/hidraw*?</summary><p>Install the scoped udev rules and replug the device:</p><div class="code-block"><span class="c">$</span> sudo install -Dm644 udev/70-lx-hub.rules /etc/udev/rules.d/70-lx-hub.rules
-<span class="c">$</span> sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger</div></details>
-      <details><summary>Does LX-Hub phone home?</summary><p>No background telemetry, analytics or cookies. Device control is local, optional mouse product photos come from Logitech's CDN when online (13 mouse schematics are bundled offline), the optional Valve GSI HTTP server binds to <code>127.0.0.1</code> only, desktop notifications use your local freedesktop D-Bus service, and the manual update checker contacts GitHub Releases only when you click it.</p></details>
+      <details open>
+        <summary>Is LX-Hub affiliated with Logitech?</summary>
+        <div class="faq-body"><p>No. LX-Hub is an independent, clean-room project licensed under GPL-3.0-or-later. "Logitech", "G HUB", "LIGHTSPEED" and "G502" are trademarks of Logitech International S.A. We are not affiliated with, endorsed by, or sponsored by Logitech or Valve.</p></div>
+      </details>
+      <details>
+        <summary>Does it work offline?</summary>
+        <div class="faq-body"><p>Yes. Device control happens locally over <code>/dev/hidraw*</code> and PipeWire/PulseAudio for audio controls. Thirteen mouse models use bundled local SVG schematics with no network access; six G502 models optionally load product photos from Logitech's CDN and fall back to the bundled generic vector illustration if offline. This website loads no third-party resources at all.</p></div>
+      </details>
+      <details>
+        <summary>Do I need to remove G HUB first?</summary>
+        <div class="faq-body"><p>We recommend it. Both applications write to the mouse's onboard profiles and DPI settings, so running them together can cause changes to be overwritten.</p></div>
+      </details>
+      <details>
+        <summary>Which devices are supported?</summary>
+        <div class="faq-body"><p>32 descriptors ship in the repository: 19 mice, 6 audio devices and 7 keyboards. See the category cards above and the README for the full model list. The Blue Yeti has no hardware EQ and uses PipeWire mixer controls; the G213 is a non-HID++ GLightsync board with no Game Mode or G-keys. Adding a model needs only a descriptor under <code>devices/</code>, <code>devices/audio/</code> or <code>devices/keyboards/</code> — no core code changes.</p></div>
+      </details>
+      <details>
+        <summary>How do I fix &quot;permission denied&quot; on /dev/hidraw*?</summary>
+        <div class="faq-body">
+          <p>Install the scoped udev rules and replug the device:</p>
+          <div class="code-block"><span class="c">$</span> sudo install -Dm644 udev/70-lx-hub.rules /etc/udev/rules.d/70-lx-hub.rules
+<span class="c">$</span> sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger</div>
+        </div>
+      </details>
+      <details>
+        <summary>Does LX-Hub phone home?</summary>
+        <div class="faq-body"><p>No background telemetry, analytics or cookies. Device control is local, optional mouse product photos come from Logitech's CDN when online (13 mouse schematics are bundled offline), the optional Valve GSI HTTP server binds to <code>127.0.0.1</code> only, desktop notifications use your local freedesktop D-Bus service, and the manual update checker contacts GitHub Releases only when you click it.</p></div>
+      </details>
     </div>
   </div>
 </section>
 </main>
 
-<footer>
+<footer class="site-footer">
   <div class="wrap">
     <div class="footer-inner">
       <div class="footer-brand">
@@ -638,7 +801,7 @@ footer{border-top:1px solid var(--line); padding:44px 0 32px; margin-top:0; back
           <img src="logo.svg?v=2" width="43" height="30" alt="" />
           LX-Hub
         </a>
-        <p class="disclaimer">LX-Hub is an independent project by ATOM (Atom-66) and is not affiliated with, endorsed by, or sponsored by Logitech or Valve. "Logitech", "G", "LIGHTSPEED", "G502" and "G HUB" are trademarks of their respective owners. "Steam" is a trademark of Valve Corporation.</p>
+        <p class="disclaimer">LX-Hub is an independent project by <span class="nowrap">ATOM (Atom-66)</span> and is not affiliated with, endorsed by, or sponsored by Logitech or Valve. "Logitech", "G", "LIGHTSPEED", "G502" and "G HUB" are trademarks of their respective owners. "Steam" is a trademark of Valve Corporation.</p>
       </div>
       <div class="footer-links">
         <a href="https://github.com/Atom-66/LX-Hub-Next" target="_blank" rel="noopener">GitHub</a>
@@ -647,7 +810,7 @@ footer{border-top:1px solid var(--line); padding:44px 0 32px; margin-top:0; back
         <a href="legal.html">Legal</a>
       </div>
     </div>
-    <div class="footer-bottom">© 2026 ATOM (Atom-66) · lxhub.atomicmc.pl · GPL-3.0-or-later</div>
+    <div class="footer-bottom"><span class="nowrap">© 2026 ATOM (Atom-66)</span> · lxhub.atomicmc.pl · <span class="nowrap">GPL-3.0-or-later</span></div>
   </div>
 </footer>
 
@@ -655,34 +818,57 @@ footer{border-top:1px solid var(--line); padding:44px 0 32px; margin-top:0; back
 (function () {
   "use strict";
 
-  // Screenshot slots: keep the section hidden unless a real capture loads.
-  var screens = document.getElementById("screens");
-  function dropShot(fig) {
-    fig.remove();
-    if (screens && !screens.querySelector(".shot")) { screens.hidden = true; }
+  // Mobile navigation: aria-expanded, Escape to close, close on link click.
+  var navToggle = document.querySelector(".nav-toggle");
+  var navMenu = document.getElementById("primary-nav");
+  function setNav(open) {
+    if (!navToggle || !navMenu) { return; }
+    navMenu.classList.toggle("is-open", open);
+    navToggle.setAttribute("aria-expanded", open ? "true" : "false");
   }
-  function syncShots() {
-    if (!screens) { return; }
-    Array.prototype.forEach.call(screens.querySelectorAll(".shot"), function (fig) {
-      var img = fig.querySelector("img");
-      if (!img) { fig.remove(); return; }
-      if (img.complete) {
-        if (img.naturalWidth > 0) {
-          fig.classList.add("is-loaded");
-        } else {
-          fig.remove();
-        }
+  if (navToggle && navMenu) {
+    navToggle.addEventListener("click", function () {
+      setNav(!navMenu.classList.contains("is-open"));
+    });
+    navMenu.addEventListener("click", function (event) {
+      if (event.target.closest && event.target.closest("a")) { setNav(false); }
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && navMenu.classList.contains("is-open")) {
+        setNav(false);
+        navToggle.focus();
       }
     });
-    if (!screens.querySelector(".shot")) { screens.hidden = true; }
+    window.addEventListener("resize", function () {
+      if (window.innerWidth > 860 && navMenu.classList.contains("is-open")) { setNav(false); }
+    });
+    document.addEventListener("click", function (event) {
+      if (!navMenu.classList.contains("is-open")) { return; }
+      if (navToggle.contains(event.target) || navMenu.contains(event.target)) { return; }
+      setNav(false);
+    });
   }
-  document.addEventListener("error", function (event) {
-    var target = event.target;
-    if (!target || target.tagName !== "IMG" || !target.closest) { return; }
-    var fig = target.closest(".shot");
-    if (fig) { dropShot(fig); }
-  }, true);
-  syncShots();
+
+  // Screenshot slots: show a capture once it has loaded; drop it if the file is missing.
+  var shotsSection = document.getElementById("screens");
+  function dropShot(fig) {
+    fig.remove();
+    if (shotsSection && !shotsSection.querySelector(".shot")) { shotsSection.hidden = true; }
+  }
+  if (shotsSection) {
+    Array.prototype.forEach.call(shotsSection.querySelectorAll(".shot"), function (fig) {
+      var img = fig.querySelector("img");
+      if (!img) { fig.remove(); return; }
+      function loaded() { fig.classList.add("is-loaded"); }
+      function failed() { dropShot(fig); }
+      img.addEventListener("load", loaded);
+      img.addEventListener("error", failed);
+      if (img.complete) {
+        if (img.naturalWidth > 0) { loaded(); } else { failed(); }
+      }
+    });
+    if (!shotsSection.querySelector(".shot")) { shotsSection.hidden = true; }
+  }
 
   // Copy-to-clipboard for command boxes.
   function fallbackCopy(text, done) {
@@ -701,10 +887,12 @@ footer{border-top:1px solid var(--line); padding:44px 0 32px; margin-top:0; back
       var text = btn.getAttribute("data-copy");
       var label = btn.querySelector(".copy-label");
       var original = label ? label.textContent : "";
+      var timer = null;
       function done() {
         if (!label) { return; }
-        label.textContent = "Copied!";
-        setTimeout(function () { label.textContent = original; }, 1600);
+        label.textContent = "Copied";
+        if (timer) { clearTimeout(timer); }
+        timer = setTimeout(function () { label.textContent = original; }, 1600);
       }
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(done).catch(function () { fallbackCopy(text, done); });
@@ -714,20 +902,33 @@ footer{border-top:1px solid var(--line); padding:44px 0 32px; margin-top:0; back
     });
   });
 
-  // Install method tabs.
-  var tabButtons = document.querySelectorAll(".tab-btn");
-  var tabPanels = document.querySelectorAll(".tab-panel");
-  Array.prototype.forEach.call(tabButtons, function (btn) {
-    btn.addEventListener("click", function () {
-      var target = btn.getAttribute("data-tab");
-      Array.prototype.forEach.call(tabButtons, function (b) {
-        var on = b === btn;
-        b.classList.toggle("active", on);
-        b.setAttribute("aria-selected", on ? "true" : "false");
-      });
-      Array.prototype.forEach.call(tabPanels, function (p) {
-        p.classList.toggle("active", p.getAttribute("data-panel") === target);
-      });
+  // Install method tabs, with arrow-key navigation.
+  var tabButtons = Array.prototype.slice.call(document.querySelectorAll(".tab-btn"));
+  var tabPanels = Array.prototype.slice.call(document.querySelectorAll(".tab-panel"));
+  function activateTab(btn, focus) {
+    var target = btn.getAttribute("data-tab");
+    tabButtons.forEach(function (b) {
+      var on = b === btn;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+      b.setAttribute("tabindex", on ? "0" : "-1");
+    });
+    tabPanels.forEach(function (p) {
+      p.classList.toggle("active", p.getAttribute("data-panel") === target);
+    });
+    if (focus) { btn.focus(); }
+  }
+  tabButtons.forEach(function (btn, index) {
+    btn.addEventListener("click", function () { activateTab(btn, false); });
+    btn.addEventListener("keydown", function (event) {
+      var next = index;
+      if (event.key === "ArrowRight") { next = (index + 1) % tabButtons.length; }
+      else if (event.key === "ArrowLeft") { next = (index - 1 + tabButtons.length) % tabButtons.length; }
+      else if (event.key === "Home") { next = 0; }
+      else if (event.key === "End") { next = tabButtons.length - 1; }
+      else { return; }
+      event.preventDefault();
+      activateTab(tabButtons[next], true);
     });
   });
 })();

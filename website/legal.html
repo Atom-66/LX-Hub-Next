@@ -6,7 +6,7 @@
 <title>Legal &amp; Privacy — LX-Hub</title>
 <meta name="description" content="Legal notices, trademarks and privacy statement for LX-Hub." />
 <meta name="color-scheme" content="dark" />
-<meta name="theme-color" content="#0a0c10" />
+<meta name="theme-color" content="#101214" />
 <link rel="canonical" href="https://lxhub.atomicmc.pl/legal.html" />
 <meta property="og:title" content="Legal &amp; Privacy — LX-Hub" />
 <meta property="og:description" content="Legal notices, trademarks and privacy statement for LX-Hub." />
@@ -29,133 +29,188 @@
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=2" />
 <link rel="manifest" href="manifest.json?v=2" />
 <style>
+@font-face{
+  font-family:"Inter"; font-style:normal; font-weight:100 900; font-display:swap;
+  src:url("fonts/inter-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+@font-face{
+  font-family:"Inter"; font-style:normal; font-weight:100 900; font-display:swap;
+  src:url("fonts/inter-latin-wght-normal.woff2") format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+@font-face{
+  font-family:"JetBrains Mono"; font-style:normal; font-weight:100 800; font-display:swap;
+  src:url("fonts/jetbrains-mono-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+@font-face{
+  font-family:"JetBrains Mono"; font-style:normal; font-weight:100 800; font-display:swap;
+  src:url("fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
 :root{
-  --bg:#0a0c10; --bg-2:#0d1117; --surface:#11161f;
-  --line:#1f2735; --line-strong:#2c3647;
-  --accent:#22d3ee; --accent-soft:#67e8f9;
-  --ink:#eef2f7; --ink-muted:#94a3b8; --ink-faint:#64748b;
-  --sans:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
-  --radius:14px; --wrap:1120px;
+  --color-bg:#101214;
+  --color-surface:#181B1E;
+  --color-surface-hover:#22262A;
+  --color-border:#30363C;
+  --color-border-strong:#5F6C79;
+  --color-text:#E8EAED;
+  --color-text-muted:#9BA3AC;
+  --color-accent:#46B5C4;
+  --color-accent-strong:#72C9D6;
+  --color-on-accent:#0A1415;
+  --font-sans:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --font-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --radius-sm:4px;
+  --radius-button:6px;
+  --radius-card:8px;
+  --radius-lg:12px;
+  --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:24px;
+  --space-6:32px; --space-7:48px; --space-8:64px; --space-9:96px;
+  --container-width:1280px;
+  --header-height:64px;
+  --transition-fast:120ms;
+  --transition-normal:180ms;
 }
-*{box-sizing:border-box}
-html{scroll-behavior:smooth}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth; -webkit-text-size-adjust:100%}
 body{
-  margin:0; background:var(--bg); color:var(--ink); font-family:var(--sans);
-  line-height:1.68; -webkit-font-smoothing:antialiased;
+  margin:0; background:var(--color-bg); color:var(--color-text); font-family:var(--font-sans);
+  font-size:16px; line-height:1.65; -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
 }
-a{color:var(--accent); text-decoration:none; transition:color .15s ease}
-a:hover{color:var(--accent-soft)}
-a:focus-visible,button:focus-visible{outline:2px solid var(--accent); outline-offset:3px; border-radius:6px}
-code{font-family:var(--mono); font-size:.9em; color:var(--accent-soft); background:rgba(34,211,238,.08); border:1px solid rgba(34,211,238,.14); padding:1px 5px; border-radius:5px}
-.wrap{width:100%; max-width:var(--wrap); margin:0 auto; padding:0 24px}
-.nav{
-  padding:0; position:sticky; top:0; z-index:10; background:rgba(10,12,16,.9);
-  border-bottom:1px solid var(--line);
-  backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px);
+a{
+  color:var(--color-accent-strong); text-decoration:underline; text-decoration-thickness:1px;
+  text-decoration-color:rgba(114,201,214,.5); text-underline-offset:3px;
+  transition:color var(--transition-fast) ease, text-decoration-color var(--transition-fast) ease;
 }
-.nav-inner{display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:64px}
-.brand{display:inline-flex; align-items:center; gap:10px; color:var(--ink); font-weight:700; letter-spacing:-.02em; flex:none}
-.brand:hover{color:var(--ink)}
+a:hover{color:var(--color-accent-strong); text-decoration-color:currentColor}
+:focus-visible{outline:2px solid var(--color-accent); outline-offset:2px}
+p,li{color:var(--color-text-muted); margin:0 0 12px}
+strong{color:var(--color-text); font-weight:600}
+p code,li code{
+  font-family:var(--font-mono); font-size:.88em; color:var(--color-accent-strong);
+  background:var(--color-bg); border:1px solid var(--color-border); border-radius:var(--radius-sm);
+  padding:1px 5px; overflow-wrap:anywhere;
+}
+.wrap{width:100%; max-width:var(--container-width); margin:0 auto; padding:0 var(--space-5)}
+.nowrap{white-space:nowrap}
+.skip-link{
+  position:fixed; left:16px; top:-64px; z-index:100; padding:10px 14px; border-radius:var(--radius-button);
+  border:1px solid var(--color-accent); background:var(--color-surface); color:var(--color-text);
+  font-size:14px; font-weight:600; text-decoration:none;
+}
+.skip-link:focus{top:10px}
+.site-header{position:sticky; top:0; z-index:50; height:var(--header-height); background:var(--color-bg); border-bottom:1px solid var(--color-border)}
+.nav-inner{display:flex; align-items:center; justify-content:space-between; gap:16px; height:100%}
+.brand{
+  display:inline-flex; align-items:center; gap:10px; color:var(--color-text); font-size:16px; font-weight:700;
+  letter-spacing:-.01em; text-decoration:none; flex:none;
+}
+.brand:hover{color:var(--color-text)}
 .brand img{display:block; width:auto; height:30px}
 .nav-back{
-  display:inline-flex; align-items:center; gap:6px; padding:8px 12px; border-radius:8px;
-  border:1px solid var(--line-strong); background:var(--surface); color:var(--ink-muted);
-  font-size:13px; font-weight:600; white-space:nowrap; transition:color .15s ease, border-color .15s ease;
+  display:inline-flex; align-items:center; gap:6px; padding:8px 12px; border-radius:var(--radius-button);
+  border:1px solid var(--color-border-strong); background:var(--color-surface); color:var(--color-text);
+  font-size:14px; font-weight:600; line-height:1.2; white-space:nowrap; text-decoration:none;
+  transition:border-color var(--transition-fast) ease, background-color var(--transition-fast) ease;
 }
-.nav-back:hover{color:var(--accent-soft); border-color:rgba(34,211,238,.55)}
+.nav-back:hover{border-color:var(--color-accent); background:var(--color-surface-hover); color:var(--color-text)}
 .eyebrow{
-  display:inline-flex; align-items:center; gap:8px; padding:5px 10px; border-radius:6px;
-  border:1px solid var(--line); background:var(--surface);
-  font-family:var(--mono); font-size:11px; letter-spacing:.14em; text-transform:uppercase;
-  color:var(--accent-soft); font-weight:600;
+  display:inline-flex; align-items:center; gap:8px; padding:4px 8px; border-radius:var(--radius-sm);
+  border:1px solid var(--color-border); background:var(--color-surface);
+  font-family:var(--font-mono); font-size:12px; line-height:1.4; letter-spacing:.07em; text-transform:uppercase;
+  color:var(--color-accent-strong); font-weight:600;
 }
-.eyebrow::before{content:""; width:6px; height:6px; border-radius:50%; background:var(--accent); flex:none}
-main.legal{padding:64px 24px 56px; max-width:880px}
-h1{font-size:clamp(1.9rem,4.4vw,2.7rem); letter-spacing:-.035em; margin:16px 0 16px; line-height:1.1; font-weight:700}
-h2{font-size:1.12rem; letter-spacing:-.015em; margin:0 0 10px; font-weight:650}
-p,li{color:var(--ink-muted); margin:0 0 12px}
+.eyebrow::before{content:""; width:6px; height:6px; background:var(--color-accent); flex:none}
+main.legal{padding-top:var(--space-8); padding-bottom:var(--space-8)}
+.legal-inner{max-width:860px; margin:0 auto}
+h1{font-size:clamp(2.375rem,4.5vw,3rem); letter-spacing:-.03em; margin:16px 0 16px; line-height:1.12; font-weight:700}
+h2{font-size:1.25rem; letter-spacing:-.01em; margin:0 0 10px; font-weight:600; line-height:1.25}
 ul{padding-left:20px; margin:0}
 li{margin-bottom:8px}
-li::marker{color:var(--accent)}
-.lead{font-size:1.06rem; color:var(--ink-muted); max-width:64ch}
+li::marker{color:var(--color-accent)}
+.lead{font-size:16px; line-height:1.65; color:var(--color-text-muted); max-width:66ch}
 .legal-section{
-  margin-top:18px; padding:22px 24px; border:1px solid var(--line); border-radius:var(--radius);
-  background:var(--surface);
+  margin-top:16px; padding:24px; border:1px solid var(--color-border); border-radius:var(--radius-card);
+  background:var(--color-surface);
 }
 .legal-section:first-of-type{margin-top:32px}
 .legal-section p:last-child,.legal-section ul:last-child{margin-bottom:0}
-footer{border-top:1px solid var(--line); margin-top:48px; padding:28px 0; background:var(--bg-2); color:var(--ink-faint); font-size:12.5px; font-family:var(--mono); letter-spacing:.02em}
+.site-footer{border-top:1px solid var(--color-border); margin-top:0; padding:28px 0; background:var(--color-bg); color:var(--color-text-muted); font-family:var(--font-mono); font-size:12px; line-height:1.6}
 .footer-inner{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px}
-footer .brand{font-family:var(--sans); font-size:15px}
-@media(max-width:620px){
-  main.legal{padding:44px 18px 44px}
+.site-footer .brand{font-family:var(--font-sans); font-size:15px}
+@media(max-width:640px){
   .wrap{padding:0 18px}
+  main.legal{padding-top:var(--space-7); padding-bottom:var(--space-7)}
   .legal-section{padding:18px}
-  footer{border-top:1px solid var(--line)}
+  .nav-back{padding:8px 10px; font-size:13px}
 }
 @media(prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
-  *,*::before,*::after{transition-duration:.001ms !important; animation-duration:.001ms !important}
+  *,*::before,*::after{transition-duration:.01ms !important; animation-duration:.01ms !important}
 }
 </style>
 </head>
 <body>
-<header class="nav">
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
   <div class="wrap nav-inner">
     <a class="brand" href="index.html" aria-label="LX-Hub home">
       <img src="logo.svg?v=2" width="43" height="30" alt="" />
       LX-Hub
     </a>
-    <nav><a class="nav-back" href="index.html">← Back to home</a></nav>
+    <nav aria-label="Secondary"><a class="nav-back" href="index.html">← Back to home</a></nav>
   </div>
 </header>
-<main class="wrap legal">
-  <span class="eyebrow">Legal &amp; privacy</span>
-  <h1>Legal Notices &amp; Disclaimers</h1>
-  <p class="lead">LX-Hub is an independent, community-oriented project maintained by <strong>ATOM (Atom-66)</strong> (<a href="https://atomicmc.pl">atomicmc.pl</a>).</p>
+<main id="main" class="wrap legal">
+  <div class="legal-inner">
+    <span class="eyebrow">Legal &amp; privacy</span>
+    <h1>Legal Notices &amp; Disclaimers</h1>
+    <p class="lead">LX-Hub is an independent, community-oriented project maintained by <strong><span class="nowrap">ATOM (Atom-66)</span></strong> (<a href="https://atomicmc.pl">atomicmc.pl</a>).</p>
 
-  <section class="legal-section">
-    <h2>Trademarks</h2>
-    <p>Logitech, Logitech G, G HUB, LIGHTSPEED, G502, G502 HERO, G502 X, G502 X PLUS and G502 Proteus Spectrum are trademarks or registered trademarks of Logitech International S.A. and its subsidiaries. LX-Hub is not affiliated with, endorsed by, or sponsored by Logitech.</p>
-    <p>Valve, Steam and the Steam logo are trademarks and/or registered trademarks of Valve Corporation. LX-Hub's optional Valve GSI integration is an unofficial interoperability feature and is not affiliated with or endorsed by Valve.</p>
-  </section>
+    <section class="legal-section">
+      <h2>Trademarks</h2>
+      <p>Logitech, Logitech G, G HUB, LIGHTSPEED, G502, G502 HERO, G502 X, G502 X PLUS and G502 Proteus Spectrum are trademarks or registered trademarks of Logitech International S.A. and its subsidiaries. LX-Hub is not affiliated with, endorsed by, or sponsored by Logitech.</p>
+      <p>Valve, Steam and the Steam logo are trademarks and/or registered trademarks of Valve Corporation. LX-Hub's optional Valve GSI integration is an unofficial interoperability feature and is not affiliated with or endorsed by Valve.</p>
+    </section>
 
-  <section class="legal-section">
-    <h2>Clean-room implementation</h2>
-    <p>Every line of Rust, TypeScript and CSS in this project was written from scratch. LX-Hub does not contain, copy or derive from Logitech's proprietary G HUB software or firmware. For wire-format interoperability we consult public HID++ 2.0 / 4.2 protocol documentation, USB VID/PID tables, button-slot mappings and onboard-memory byte-layout notes.</p>
-  </section>
+    <section class="legal-section">
+      <h2>Clean-room implementation</h2>
+      <p>Every line of Rust, TypeScript and CSS in this project was written from scratch. LX-Hub does not contain, copy or derive from Logitech's proprietary G HUB software or firmware. For wire-format interoperability we consult public HID++ 2.0 / 4.2 protocol documentation, USB VID/PID tables, button-slot mappings and onboard-memory byte-layout notes.</p>
+    </section>
 
-  <section class="legal-section">
-    <h2>Mouse visuals</h2>
-    <p>Six G502 descriptors reference optional product photos hosted on Logitech's public CDN (<code>resource.logitechg.com</code>). Those photos are loaded at runtime by the desktop app, are not bundled with LX-Hub, and remain the property of Logitech. Thirteen other mouse models use locally bundled SVG schematics under <code>crates/lxhub-gui/frontend/public/mice/</code> and require no network access. If an image cannot load, the app falls back to a bundled generic vector illustration. This website loads no remote images.</p>
-  </section>
+    <section class="legal-section">
+      <h2>Mouse visuals</h2>
+      <p>Six G502 descriptors reference optional product photos hosted on Logitech's public CDN (<code>resource.logitechg.com</code>). Those photos are loaded at runtime by the desktop app, are not bundled with LX-Hub, and remain the property of Logitech. Thirteen other mouse models use locally bundled SVG schematics under <code>crates/lxhub-gui/frontend/public/mice/</code> and require no network access. If an image cannot load, the app falls back to a bundled generic vector illustration. This website loads no remote images.</p>
+    </section>
 
-  <section class="legal-section">
-    <h2>Privacy</h2>
-    <ul>
-      <li>Zero telemetry, zero analytics, zero cookies.</li>
-      <li>Device control happens locally over <code>/dev/hidraw*</code> and, for audio controls, through local PipeWire/PulseAudio (including a managed per-device filter-chain graph for the 5-band equalizer).</li>
-      <li>The diagnostics report never includes serial numbers, raw HID report-descriptor bytes, or udev rule contents.</li>
-      <li>The optional Valve GSI HTTP server binds to <code>127.0.0.1</code> only and is disabled unless configured.</li>
-      <li>Optional desktop notifications use the local freedesktop D-Bus notification service.</li>
-      <li>The manual update checker contacts GitHub Releases only when you click it; nothing polls in the background.</li>
-      <li>This static website sets no cookies and loads no third-party trackers or analytics.</li>
-    </ul>
-  </section>
+    <section class="legal-section">
+      <h2>Privacy</h2>
+      <ul>
+        <li>Zero telemetry, zero analytics, zero cookies.</li>
+        <li>Device control happens locally over <code>/dev/hidraw*</code> and, for audio controls, through local PipeWire/PulseAudio (including a managed per-device filter-chain graph for the 5-band equalizer).</li>
+        <li>The diagnostics report never includes serial numbers, raw HID report-descriptor bytes, or udev rule contents.</li>
+        <li>The optional Valve GSI HTTP server binds to <code>127.0.0.1</code> only and is disabled unless configured.</li>
+        <li>Optional desktop notifications use the local freedesktop D-Bus notification service.</li>
+        <li>The manual update checker contacts GitHub Releases only when you click it; nothing polls in the background.</li>
+        <li>This static website sets no cookies and loads no third-party trackers or analytics.</li>
+      </ul>
+    </section>
 
-  <section class="legal-section">
-    <h2>License</h2>
-    <p>LX-Hub is free software licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later). See the <a href="https://github.com/Atom-66/LX-Hub-Next/blob/main/LICENSE">LICENSE</a> file for details.</p>
-  </section>
+    <section class="legal-section">
+      <h2>License</h2>
+      <p>LX-Hub is free software licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later). See the <a href="https://github.com/Atom-66/LX-Hub-Next/blob/main/LICENSE">LICENSE</a> file for details.</p>
+    </section>
+  </div>
 </main>
-<footer>
+<footer class="site-footer">
   <div class="wrap footer-inner">
     <a class="brand" href="index.html" aria-label="LX-Hub home">
       <img src="logo.svg?v=2" width="43" height="30" alt="" />
       LX-Hub
     </a>
-    <span>© 2026 ATOM (Atom-66) · lxhub.atomicmc.pl · GPL-3.0-or-later</span>
+    <span>© 2026 ATOM (Atom-66) · lxhub.atomicmc.pl · <span class="nowrap">GPL-3.0-or-later</span></span>
   </div>
 </footer>
 </body>
