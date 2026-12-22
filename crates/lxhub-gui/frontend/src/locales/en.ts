@@ -483,4 +483,10 @@ export type Message =
   | "Match the GSI game name and apply a profile or lighting mode."
   | "Enable Background automation to start the GSI listener."
   | "Process and Steam app id triggers require focused-window detection, which is not wired yet."
-  | "Matched against the GSI game name.";
+  | "Matched against the GSI game name."
+  | "Device visuals"
+  | "Real device renders and button metadata cached locally from the OpenLogi asset mirror or imported from a local G HUB installation. Packs stay in the user cache and are never redistributed with LX-Hub."
+  | "Refresh asset packs"
+  | "{count} packs cached"
+  | "Path to G HUB depots / extracted folder"
+  | "Import";

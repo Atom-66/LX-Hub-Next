@@ -10,6 +10,7 @@
 //! (tray Quit or an OS shutdown request).
 
 mod actions;
+mod assets;
 mod audio;
 mod autostart;
 mod automation;
@@ -59,6 +60,50 @@ fn main() {
         println!("{} {}", lxhub_core::APP_NAME, env!("CARGO_PKG_VERSION"));
         return;
     }
+    if args.iter().any(|arg| arg == "--assets-status") {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&assets::status()).unwrap_or_default()
+        );
+        return;
+    }
+    if let Some(pos) = args.iter().position(|arg| arg == "--assets-sync") {
+        let force = !args.iter().any(|arg| arg == "--if-missing");
+        let listed: Vec<String> = args
+            .iter()
+            .skip(pos + 1)
+            .take_while(|arg| !arg.starts_with("--"))
+            .flat_map(|arg| arg.split(','))
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .map(String::from)
+            .collect();
+        let models = if listed.is_empty() { None } else { Some(listed) };
+        let summary = assets::sync(models, force);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&summary).unwrap_or_default()
+        );
+        if summary.failed > 0 || summary.error.is_some() {
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Some(pos) = args.iter().position(|arg| arg == "--assets-import") {
+        let Some(path) = args.get(pos + 1) else {
+            eprintln!("--assets-import requires a directory or .depot path");
+            std::process::exit(2);
+        };
+        let summary = tauri::async_runtime::block_on(assets::assets_import(path.clone()));
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&summary).unwrap_or_default()
+        );
+        if !summary.errors.is_empty() {
+            std::process::exit(1);
+        }
+        return;
+    }
     if args.iter().any(|arg| arg == "--update-check") {
         let view = tauri::async_runtime::block_on(update::check_for_updates());
         println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
@@ -91,7 +136,11 @@ fn main() {
     let close_flags = flags.clone();
     let hidden = start_hidden();
 
+    let asset_root = assets::cache_root();
     let app = tauri::Builder::default()
+        .register_uri_scheme_protocol("lxasset", move |_ctx, request| {
+            assets::protocol_response(&asset_root, request.uri().path())
+        })
         .manage(ipc::WorkerChannel::new(tx_cmd.clone()))
         .manage(flags.clone())
         .invoke_handler(tauri::generate_handler![
@@ -99,6 +148,9 @@ fn main() {
             calibration::list_calibration_models,
             #[cfg(debug_assertions)]
             calibration::save_calibration_spots,
+            assets::assets_status,
+            assets::assets_sync,
+            assets::assets_import,
             ipc::get_bootstrap,
             ipc::check_for_updates,
             ipc::install_update,

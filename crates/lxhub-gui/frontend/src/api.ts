@@ -2,7 +2,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 import type {
+  AssetImportResult,
+  AssetSyncResult,
   AutostartView,
+  CachedPackView,
   BootstrapView,
   KeyModifiers,
   LiveLightingMode,
@@ -21,6 +24,9 @@ import type {
 export const api = {
   bootstrap: () => invoke<BootstrapView>("get_bootstrap"),
   checkForUpdates: () => invoke<UpdateCheckView>("check_for_updates"),
+  assetsStatus: () => invoke<CachedPackView[]>("assets_status"),
+  assetsSync: (force: boolean) => invoke<AssetSyncResult>("assets_sync", { force }),
+  assetsImport: (path: string) => invoke<AssetImportResult>("assets_import", { path }),
   installUpdate: () => invoke<UpdateCheckView>("install_update"),
   restartApp: () => invoke<void>("restart_app"),
   notifyDesktop: (summary: string, body: string) =>

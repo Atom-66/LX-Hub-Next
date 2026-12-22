@@ -33,6 +33,11 @@ export interface DeviceVisual {
   credit: VisualCreditView | null;
   zonesSource: string | null;
   zones: VisualZoneView[];
+  /** Optional second render (side/thumb view) and its physical hotspots. */
+  sidePhotoUrl: string | null;
+  sideWidth: number;
+  sideHeight: number;
+  sideSpots: SpotView[];
   reason: string | null;
 }
 
@@ -443,4 +448,45 @@ export interface Rgb {
   r: number;
   g: number;
   b: number;
+}
+
+export interface CachedPackView {
+  modelId: string;
+  source: string;
+  depot: string;
+  displayName: string;
+  fetchedAt: number;
+  front: string | null;
+  side: string | null;
+  frontWidth: number | null;
+  frontHeight: number | null;
+  notice: string;
+}
+
+export interface AssetSyncResult {
+  cacheDir: string;
+  indexSource: string;
+  indexRefreshed: boolean;
+  offline: boolean;
+  matched: number;
+  downloaded: number;
+  failed: number;
+  devices: Array<{
+    modelId: string;
+    modelName: string;
+    status: string;
+    depot: string | null;
+    displayName: string | null;
+    matchedBy: string[];
+    frontSha256: string | null;
+    error: string | null;
+  }>;
+  error: string | null;
+}
+
+export interface AssetImportResult {
+  root: string;
+  imported: string[];
+  skipped: string[];
+  errors: string[];
 }

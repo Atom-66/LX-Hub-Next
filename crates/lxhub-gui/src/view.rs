@@ -185,6 +185,11 @@ pub struct VisualView {
     pub credit: Option<VisualCreditView>,
     pub zones_source: Option<String>,
     pub zones: Vec<VisualZoneView>,
+    /// Optional second render (side/thumb view) and its hotspots.
+    pub side_photo_url: Option<String>,
+    pub side_width: u32,
+    pub side_height: u32,
+    pub side_spots: Vec<SpotView>,
     pub reason: Option<String>,
 }
 
@@ -223,6 +228,22 @@ fn visual_view(visual: Option<&lxhub_devices::Visual>) -> VisualView {
                     },
                 })
                 .collect(),
+            side_photo_url: visual.side_photo_url.clone(),
+            side_width: visual.side_width,
+            side_height: visual.side_height,
+            side_spots: visual
+                .side_spots
+                .iter()
+                .map(|spot| SpotView {
+                    button: spot.button,
+                    x: spot.x,
+                    y: spot.y,
+                    side: spot.side.as_str().to_string(),
+                    label: spot.label.clone(),
+                    polygon: spot.polygon.clone(),
+                    badge: spot.badge,
+                })
+                .collect(),
             reason: visual.reason.clone(),
         },
         None => VisualView {
@@ -234,6 +255,10 @@ fn visual_view(visual: Option<&lxhub_devices::Visual>) -> VisualView {
             credit: None,
             zones_source: None,
             zones: Vec::new(),
+            side_photo_url: None,
+            side_width: 0,
+            side_height: 0,
+            side_spots: Vec::new(),
             reason: None,
         },
     }
@@ -581,6 +606,7 @@ fn button_views(
     assignments: &[ButtonAssignment],
     spots: &[SpotView],
     button_count: u8,
+    button_defs: &[lxhub_devices::ButtonDef],
 ) -> Vec<ButtonView> {
     (1..=button_count)
         .map(|button| {
@@ -593,6 +619,12 @@ fn button_views(
                 .iter()
                 .find(|spot| spot.button == button)
                 .map(|spot| spot.label.clone())
+                .or_else(|| {
+                    button_defs
+                        .iter()
+                        .find(|def| def.button == button)
+                        .map(|def| def.label.clone())
+                })
                 .unwrap_or_else(|| format!("Button {button}"));
             ButtonView {
                 button,
@@ -638,15 +670,20 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
         })
         .collect();
 
+    let has_photo = snapshot
+        .visual
+        .as_ref()
+        .is_some_and(|visual| visual.has_photo());
     let spots = visual_spots(
         &snapshot.spots,
         &snapshot.button_defs,
         caps.button_count,
         caps.has_gshift,
+        has_photo,
     );
 
-    let buttons = button_views(&snapshot.buttons, &spots, caps.button_count);
-    let gshift_buttons = button_views(&snapshot.gshift_buttons, &spots, caps.button_count);
+    let buttons = button_views(&snapshot.buttons, &spots, caps.button_count, &snapshot.button_defs);
+    let gshift_buttons = button_views(&snapshot.gshift_buttons, &spots, caps.button_count, &snapshot.button_defs);
 
     let actions = assignable_actions()
         .iter()
@@ -838,7 +875,13 @@ fn visual_spots(
     button_defs: &[lxhub_devices::ButtonDef],
     button_count: u8,
     has_gshift: bool,
+    has_photo: bool,
 ) -> Vec<SpotView> {
+    if spots.is_empty() && has_photo {
+        // A real render with no verified hotspots must never receive guessed
+        // generic hotspots: show the photo alone until markers are mapped.
+        return Vec::new();
+    }
     if spots.is_empty() {
         let mut generic = generic_spots(button_count, has_gshift);
         for spot in &mut generic {

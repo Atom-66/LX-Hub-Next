@@ -108,7 +108,8 @@ pub struct VisualZoneDef {
     pub zone: u8,
     /// Human-readable physical location, e.g. `"Rear light strip · segment 1"`.
     pub name: String,
-    /// Bundled mask URL (alpha = lit area) under `/devices/<id>/`.
+    /// Bundled mask URL (alpha = lit area) under `/devices/<id>/` or
+    /// `/zone-masks/<id>/` for original masks aligned to a runtime asset.
     pub mask: String,
     /// Light kind; RGB zones match the descriptor's `rgb_zones` order.
     #[serde(default)]
@@ -175,6 +176,17 @@ pub struct Visual {
     /// Per-model hotspot coordinates as percentages of the bundled photo.
     #[serde(default)]
     pub spots: Vec<ButtonSpotDef>,
+    /// Optional second render (side/thumb view) used for controls that are
+    /// hidden on the primary top/front render. Runtime G HUB asset packs fill
+    /// these; static bundled packs may leave them empty.
+    #[serde(default)]
+    pub side_photo_url: Option<String>,
+    #[serde(default)]
+    pub side_width: u32,
+    #[serde(default)]
+    pub side_height: u32,
+    #[serde(default)]
+    pub side_spots: Vec<ButtonSpotDef>,
     /// Source used to verify button locations and IDs.
     #[serde(default)]
     pub buttons_source: Option<String>,
@@ -209,6 +221,10 @@ impl Default for Visual {
             zones_source: None,
             zones: Vec::new(),
             spots: Vec::new(),
+            side_photo_url: None,
+            side_width: 0,
+            side_height: 0,
+            side_spots: Vec::new(),
             buttons_source: None,
             reason: None,
         }
@@ -424,7 +440,10 @@ impl DeviceDescriptor {
                     "needs_asset visual must not declare a photo or credit",
                 )?;
                 self.require(
-                    visual.zones.is_empty() && visual.spots.is_empty(),
+                    visual.zones.is_empty()
+                        && visual.spots.is_empty()
+                        && visual.side_photo_url.is_none()
+                        && visual.side_spots.is_empty(),
                     "needs_asset visual must not declare zone masks or spots",
                 )?;
                 self.require(
@@ -493,18 +512,59 @@ impl DeviceDescriptor {
                 !zone.name.trim().is_empty(),
                 "visual zone name must not be empty",
             )?;
+            let original_mask_prefix = format!("/zone-masks/{}/", self.id);
             self.require(
-                zone.mask.starts_with(&prefix)
+                (zone.mask.starts_with(&prefix) || zone.mask.starts_with(&original_mask_prefix))
                     && !zone.mask.contains("://")
+                    && !zone.mask.contains("..")
                     && (zone.mask.ends_with(".png") || zone.mask.ends_with(".svg")),
-                "visual zone mask must be a bundled local /devices/<id>/ file",
+                "visual zone mask must be a bundled local /devices/<id>/ or /zone-masks/<id>/ file",
             )?;
         }
-        if self.category == DeviceCategory::Mouse && self.button_count > 0 {
+        if let Some(side) = visual.side_photo_url.as_deref() {
             self.require(
-                visual.spots.len() == usize::from(self.button_count),
-                "visual spots must cover every physical button",
+                side.starts_with(&prefix)
+                    && !side.contains("://")
+                    && (side.ends_with(".png") || side.ends_with(".webp")),
+                "visual.side_photo_url must be a bundled local /devices/<id>/ image",
             )?;
+            self.require(
+                visual.side_width > 0
+                    && visual.side_height > 0
+                    && !visual.side_spots.is_empty(),
+                "visual side render must declare dimensions and spots",
+            )?;
+            let mut front_buttons: std::collections::HashSet<u8> =
+                visual.spots.iter().map(|spot| spot.button).collect();
+            for spot in &visual.side_spots {
+                self.require(
+                    spot.x >= 0.0
+                        && spot.x <= 100.0
+                        && spot.y >= 0.0
+                        && spot.y <= 100.0,
+                    "side spot coordinates must be percentages",
+                )?;
+                front_buttons.insert(spot.button);
+            }
+            if self.category == DeviceCategory::Mouse && self.button_count > 0 {
+                self.require(
+                    front_buttons.len() == usize::from(self.button_count),
+                    "front and side spots together must cover every physical button",
+                )?;
+            }
+        } else {
+            self.require(
+                visual.side_width == 0
+                    && visual.side_height == 0
+                    && visual.side_spots.is_empty(),
+                "visual side metadata requires side_photo_url",
+            )?;
+            if self.category == DeviceCategory::Mouse && self.button_count > 0 {
+                self.require(
+                    visual.spots.len() == usize::from(self.button_count),
+                    "visual spots must cover every physical button",
+                )?;
+            }
         }
         if visual.status == VisualStatus::Verified {
             self.require(

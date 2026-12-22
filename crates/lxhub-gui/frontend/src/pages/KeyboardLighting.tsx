@@ -14,6 +14,8 @@ import type { ReactNode } from "react";
 
 import { api } from "../api";
 import { ColorWheel } from "../components/ColorWheel";
+import { DeviceVisual } from "../components/DeviceVisual";
+import type { ZoneSetting } from "../components/lighting";
 import { rgbToCss, rgbToHex, scaleBrightness } from "../components/color";
 import {
   Button,
@@ -166,6 +168,19 @@ export function KeyboardLighting() {
     value: index,
     label: t("Zone {number}", { number: index + 1 }),
   }));
+  const visual = device.visual;
+  const hasPhoto = visual.status !== "needs_asset" && !!visual.photoUrl;
+  const previewZoneCount = Math.max(visual.zones.length, device.ledZones, device.rgbZones, 1);
+  const offSetting: ZoneSetting = { effect: 0, color: { r: 0, g: 0, b: 0 }, brightness: 0, period: 4000 };
+  const previewZones: ZoneSetting[] = Array.from({ length: previewZoneCount }, (_, index) => {
+    if (perKeyMode) {
+      return index === 0
+        ? { effect: 1, color: perKeyColor, brightness: 100, period: 4000 }
+        : offSetting;
+    }
+    if (index !== ledZone) return offSetting;
+    return { effect, color, brightness, period: breathingPeriod };
+  });
   const modeOptions: Array<{ value: "zone" | "perKey"; label: string }> = [
     ...(zoneAvailable ? [{ value: "zone" as const, label: t("Zone") }] : []),
     { value: "perKey", label: t("Per-Key") },
@@ -399,22 +414,41 @@ export function KeyboardLighting() {
 
       <Stage>
         <div className="flex flex-1 flex-col items-center justify-center gap-6 px-8 py-8">
-          <div className="relative grid w-full place-items-center">
-            <div
-              className={cn(
-                "pointer-events-none absolute h-[360px] w-[460px] rounded-full blur-3xl transition-colors",
-                animated && "animate-glow-pulse",
-              )}
-              style={{
-                background:
-                  zoneMode && effect === 0 ? "transparent" : rgbToCss(scaled, 0.26),
-              }}
-            />
-            <KeyboardVisual
-              layout={keyboard.layout}
-              color={zoneMode && effect === 0 ? { r: 42, g: 52, b: 70 } : scaled}
-            />
-          </div>
+          {hasPhoto ? (
+            <div className="flex h-[clamp(170px,34vh,340px)] w-full max-w-full items-center justify-center">
+              <DeviceVisual
+                visual={visual}
+                zones={previewZones}
+                selectedZone={zoneMode ? Math.min(ledZone, previewZones.length - 1) : 0}
+                onSelectZone={
+                  zoneMode
+                    ? (zone) => dispatch({ type: "ledZone", payload: zone })
+                    : undefined
+                }
+                highlightSelected={zoneMode}
+                alt={t("Keyboard lighting")}
+                missingTitle={t("Lighting preview unavailable")}
+                className="h-full max-w-full"
+              />
+            </div>
+          ) : (
+            <div className="relative grid w-full place-items-center">
+              <div
+                className={cn(
+                  "pointer-events-none absolute h-[360px] w-[460px] rounded-full blur-3xl transition-colors",
+                  animated && "animate-glow-pulse",
+                )}
+                style={{
+                  background:
+                    zoneMode && effect === 0 ? "transparent" : rgbToCss(scaled, 0.26),
+                }}
+              />
+              <KeyboardVisual
+                layout={keyboard.layout}
+                color={zoneMode && effect === 0 ? { r: 42, g: 52, b: 70 } : scaled}
+              />
+            </div>
+          )}
           <div className="flex items-center gap-3 rounded-2xl border border-line bg-card/80 px-5 py-3">
             <span
               className="h-4 w-4 rounded-full border border-white/20"

@@ -81,7 +81,9 @@ impl DemoWorker {
             .unwrap_or_default();
         let model_id = descriptor.as_ref().map(|d| d.id.clone()).unwrap_or_else(|| "demo-mouse".into());
         let model_name = descriptor.as_ref().map(|d| d.name.clone()).unwrap_or_else(|| "Demo Mouse".into());
-        let visual = descriptor.as_ref().and_then(|d| d.visual.clone());
+        let visual = descriptor
+            .as_ref()
+            .and_then(crate::assets::effective_visual);
         let button_defs = descriptor
             .as_ref()
             .map(|d| d.buttons.clone())
@@ -93,7 +95,11 @@ impl DemoWorker {
         let spots = visual
             .as_ref()
             .filter(|visual| visual.has_photo())
-            .map(|visual| visual.spots.clone())
+            .map(|visual| {
+                let mut all = visual.spots.clone();
+                all.extend(visual.side_spots.iter().cloned());
+                all
+            })
             .unwrap_or_default();
 
         if !has_descriptor {
@@ -735,11 +741,15 @@ mod tests {
         assert_eq!(worker.snapshot.buttons.len(), 11);
         let visual = worker.snapshot.visual.as_ref().expect("descriptor visual metadata");
         assert_eq!(worker.snapshot.photo_url.is_some(), visual.has_photo());
-        if visual.has_photo() {
-            assert_eq!(
-                worker.snapshot.photo_url.as_deref(),
-                Some("/devices/g502x-plus/photo.webp")
-            );
+        if let Some(photo) = worker.snapshot.photo_url.as_deref() {
+            if photo.starts_with("lxasset://localhost/g502x-plus/front.") {
+                // Runtime G HUB asset from the local user cache.
+                assert_ne!(visual.status, lxhub_devices::VisualStatus::NeedsAsset);
+                assert_eq!(visual.zones.len(), 8);
+                assert_eq!(worker.snapshot.spots.len(), 11);
+            } else {
+                assert_eq!(photo, "/devices/g502x-plus/photo.webp");
+            }
         } else {
             assert_eq!(visual.status, lxhub_devices::VisualStatus::NeedsAsset);
         }

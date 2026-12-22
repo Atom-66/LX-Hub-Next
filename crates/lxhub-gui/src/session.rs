@@ -204,7 +204,9 @@ impl Session {
             active_profile_data.clone()
         };
 
-        let visual = descriptor.as_ref().and_then(|d| d.visual.clone());
+        let visual = descriptor
+            .as_ref()
+            .and_then(crate::assets::effective_visual);
         let button_defs = descriptor
             .as_ref()
             .map(|d| d.buttons.clone())
@@ -216,7 +218,11 @@ impl Session {
         let spots = visual
             .as_ref()
             .filter(|visual| visual.has_photo())
-            .map(|visual| visual.spots.clone())
+            .map(|visual| {
+                let mut all = visual.spots.clone();
+                all.extend(visual.side_spots.iter().cloned());
+                all
+            })
             .unwrap_or_default();
 
         let mut snapshot = DeviceSnapshot {

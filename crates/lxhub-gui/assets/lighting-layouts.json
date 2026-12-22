@@ -1,0 +1,302 @@
+{
+  "g502x-plus": [
+    {
+      "zone": 0,
+      "name": "LIGHTSYNC rear/side strip \u00b7 segment 1",
+      "mask": "/zone-masks/g502x-plus/zone-0.png",
+      "kind": "rgb"
+    },
+    {
+      "zone": 1,
+      "name": "LIGHTSYNC rear/side strip \u00b7 segment 2",
+      "mask": "/zone-masks/g502x-plus/zone-1.png",
+      "kind": "rgb"
+    },
+    {
+      "zone": 2,
+      "name": "LIGHTSYNC rear/side strip \u00b7 segment 3",
+      "mask": "/zone-masks/g502x-plus/zone-2.png",
+      "kind": "rgb"
+    },
+    {
+      "zone": 3,
+      "name": "LIGHTSYNC rear/side strip \u00b7 segment 4",
+      "mask": "/zone-masks/g502x-plus/zone-3.png",
+      "kind": "rgb"
+    },
+    {
+      "zone": 4,
+      "name": "LIGHTSYNC rear/side strip \u00b7 segment 5",
+      "mask": "/zone-masks/g502x-plus/zone-4.png",
+      "kind": "rgb"
+    },
+    {
+      "zone": 5,
+      "name": "LIGHTSYNC rear/side strip \u00b7 segment 6",
+      "mask": "/zone-masks/g502x-plus/zone-5.png",
+      "kind": "rgb"
+    },
+    {
+      "zone": 6,
+      "name": "LIGHTSYNC rear/side strip \u00b7 segment 7",
+      "mask": "/zone-masks/g502x-plus/zone-6.png",
+      "kind": "rgb"
+    },
+    {
+      "zone": 7,
+      "name": "LIGHTSYNC rear/side strip \u00b7 segment 8",
+      "mask": "/zone-masks/g502x-plus/zone-7.png",
+      "kind": "rgb"
+    }
+  ],
+  "g502-hero": [
+    {
+      "zone": 0,
+      "name": "3-LED DPI indicator strip (left flank)",
+      "mask": "/zone-masks/g502-hero/zone-0.svg",
+      "kind": "rgb"
+    },
+    {
+      "zone": 1,
+      "name": "Palm G logo",
+      "mask": "/zone-masks/g502-hero/zone-1.svg",
+      "kind": "rgb"
+    }
+  ],
+  "g903-hero": [
+    {
+      "zone": 0,
+      "name": "Palm G logo",
+      "mask": "/zone-masks/g903-hero/zone-0.svg",
+      "kind": "rgb"
+    },
+    {
+      "zone": 1,
+      "name": "Scroll wheel RGB ring",
+      "mask": "/zone-masks/g903-hero/zone-1.svg",
+      "kind": "rgb"
+    }
+  ],
+  "g915-lightspeed": [
+    {
+      "zone": 0,
+      "name": "Per-key RGB key field",
+      "mask": "/zone-masks/g915-lightspeed/zone-0.svg",
+      "kind": "rgb"
+    },
+    {
+      "zone": 1,
+      "name": "G logo light",
+      "mask": "/zone-masks/g915-lightspeed/zone-1.svg",
+      "kind": "rgb"
+    }
+  ],
+  "g915-tkl": [
+    {
+      "zone": 0,
+      "name": "Per-key RGB key field",
+      "mask": "/zone-masks/g915-tkl/zone-0.svg",
+      "kind": "rgb"
+    },
+    {
+      "zone": 1,
+      "name": "G logo light",
+      "mask": "/zone-masks/g915-tkl/zone-1.svg",
+      "kind": "rgb"
+    }
+  ],
+  "g815": [
+    {
+      "zone": 0,
+      "name": "Per-key RGB key field",
+      "mask": "/zone-masks/g815/zone-0.svg",
+      "kind": "rgb"
+    },
+    {
+      "zone": 1,
+      "name": "G logo light",
+      "mask": "/zone-masks/g815/zone-1.svg",
+      "kind": "rgb"
+    }
+  ],
+  "g203-lightsync": [
+    {
+      "zone": 0,
+      "name": "Perimeter light band \u00b7 left half",
+      "mask": "/zone-masks/g203-lightsync/zone-0.png",
+      "kind": "rgb"
+    },
+    {
+      "zone": 1,
+      "name": "Perimeter light band \u00b7 right half",
+      "mask": "/zone-masks/g203-lightsync/zone-1.png",
+      "kind": "rgb"
+    },
+    {
+      "zone": 2,
+      "name": "Palm G logo",
+      "mask": "/zone-masks/g203-lightsync/zone-2.svg",
+      "kind": "rgb"
+    }
+  ],
+  "g403-hero": [
+    {
+      "zone": 0,
+      "name": "Palm G logo",
+      "mask": "/zone-masks/g403-hero/zone-0.svg",
+      "kind": "rgb"
+    },
+    {
+      "zone": 1,
+      "name": "Scroll wheel RGB ring",
+      "mask": "/zone-masks/g403-hero/zone-1.svg",
+      "kind": "rgb"
+    }
+  ],
+  "g703-lightspeed": [
+    {
+      "zone": 0,
+      "name": "Palm G logo",
+      "mask": "/zone-masks/g703-lightspeed/zone-0.svg",
+      "kind": "rgb"
+    },
+    {
+      "zone": 1,
+      "name": "Scroll wheel RGB ring",
+      "mask": "/zone-masks/g703-lightspeed/zone-1.svg",
+      "kind": "rgb"
+    }
+  ],
+  "g502-lightspeed": [
+    {
+      "zone": 0,
+      "name": "3-LED DPI indicator strip (left flank)",
+      "mask": "/zone-masks/g502-lightspeed/zone-0.svg",
+      "kind": "rgb"
+    },
+    {
+      "zone": 1,
+      "name": "Palm G logo",
+      "mask": "/zone-masks/g502-lightspeed/zone-1.svg",
+      "kind": "rgb"
+    }
+  ],
+  "g213": [
+    {
+      "zone": 0,
+      "name": "RGB zone 1 (left-to-right block)",
+      "mask": "/zone-masks/g213/zone-0.svg",
+      "kind": "rgb"
+    },
+    {
+      "zone": 1,
+      "name": "RGB zone 2 (left-to-right block)",
+      "mask": "/zone-masks/g213/zone-1.svg",
+      "kind": "rgb"
+    },
+    {
+      "zone": 2,
+      "name": "RGB zone 3 (left-to-right block)",
+      "mask": "/zone-masks/g213/zone-2.svg",
+      "kind": "rgb"
+    },
+    {
+      "zone": 3,
+      "name": "RGB zone 4 (left-to-right block)",
+      "mask": "/zone-masks/g213/zone-3.svg",
+      "kind": "rgb"
+    },
+    {
+      "zone": 4,
+      "name": "RGB zone 5 (left-to-right block)",
+      "mask": "/zone-masks/g213/zone-4.svg",
+      "kind": "rgb"
+    }
+  ],
+  "g512": [
+    {
+      "zone": 0,
+      "name": "RGB key field",
+      "mask": "/zone-masks/g512/zone-0.svg",
+      "kind": "rgb"
+    }
+  ],
+  "g513": [
+    {
+      "zone": 0,
+      "name": "Per-key RGB key field",
+      "mask": "/zone-masks/g513/zone-0.svg",
+      "kind": "rgb"
+    }
+  ],
+  "g-pro-keyboard": [
+    {
+      "zone": 0,
+      "name": "Per-key RGB key field",
+      "mask": "/zone-masks/g-pro-keyboard/zone-0.svg",
+      "kind": "rgb"
+    },
+    {
+      "zone": 1,
+      "name": "G logo light",
+      "mask": "/zone-masks/g-pro-keyboard/zone-1.svg",
+      "kind": "rgb"
+    }
+  ],
+  "g-pro-wireless": [
+    {
+      "zone": 0,
+      "name": "Palm G logo",
+      "mask": "/zone-masks/g-pro-wireless/zone-0.svg",
+      "kind": "rgb"
+    },
+    {
+      "zone": 1,
+      "name": "Center status/primary LED",
+      "mask": "/zone-masks/g-pro-wireless/zone-1.svg",
+      "kind": "rgb"
+    }
+  ],
+  "g935-wireless": [
+    {
+      "zone": 0,
+      "name": "Front earcup RGB ring",
+      "mask": "/zone-masks/g935-wireless/zone-0.svg",
+      "kind": "rgb"
+    },
+    {
+      "zone": 1,
+      "name": "Rear earcup RGB ring",
+      "mask": "/zone-masks/g935-wireless/zone-1.svg",
+      "kind": "rgb"
+    }
+  ],
+  "g733-lightspeed": [
+    {
+      "zone": 0,
+      "name": "Right earcup RGB strip",
+      "mask": "/zone-masks/g733-lightspeed/zone-0.svg",
+      "kind": "rgb"
+    },
+    {
+      "zone": 1,
+      "name": "Left earcup RGB strip",
+      "mask": "/zone-masks/g733-lightspeed/zone-1.svg",
+      "kind": "rgb"
+    }
+  ],
+  "g502-proteus-spectrum": [
+    {
+      "zone": 0,
+      "name": "3-LED DPI indicator strip (left flank)",
+      "mask": "/zone-masks/g502-proteus-spectrum/zone-0.svg",
+      "kind": "rgb"
+    },
+    {
+      "zone": 1,
+      "name": "Palm G logo",
+      "mask": "/zone-masks/g502-proteus-spectrum/zone-1.svg",
+      "kind": "rgb"
+    }
+  ]
+}

@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.4.0" date="2026-12-22">
+      <description>
+        <p>Universal device asset manager: real G HUB device renders, button marker metadata and per-model RGB zone masks are now fetched at the user's request from the OpenLogi asset mirror (or imported from a local G HUB depot/resource folder) into a per-user cache, validated (size, SHA-256, image format/dimensions, metadata), served through a restricted lxasset:// protocol and usable offline. All 32 supported devices resolve to their own real render with exact Logitech G-button hotspots; original RGB masks cover mice and RGB keyboards with live per-zone previews (including the RGB keyboard Lighting page). Device descriptors keep corrected hardware zone counts, physical button inventories and layouts. Cached packs are not redistributed with LX-Hub; a real-photo CC BY 4.0 pack for MX Master 3S remains bundled.</p>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-22">
       <description>
         <p>Device visuals rebuilt around licensed real photographs instead of generated outlines: every descriptor declares a verification status, bundled photo credit/license and RGB zone masks mapped to physical lighting; a generic mask engine renders live per-zone effects on the real photo. Existing RGB zone counts and button inventories were corrected against hardware sources (G203 LIGHTSYNC 3 zones, G305 no RGB, G PRO Wireless 2 zones, keyboards and headsets). Models without licensed photos show an honest placeholder.</p>

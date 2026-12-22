@@ -23,7 +23,7 @@ import { useApp } from "../store";
 import { categoryLabel, isAudioCategory, isMouseCategory } from "../navigation";
 import { saveDesktopNotifications } from "../preferences";
 import { UpdateChecker } from "../components/UpdateChecker";
-import type { AutostartView } from "../types";
+import type { AssetImportResult, AssetSyncResult, AutostartView, CachedPackView } from "../types";
 
 export function SettingsPage() {
   const { deviceName, profileName, deviceText, t, language, setLanguage } = useLanguage();
@@ -37,6 +37,62 @@ export function SettingsPage() {
 
   const [autostart, setAutostart] = useState<AutostartView | null>(null);
   const [savingAutostart, setSavingAutostart] = useState(false);
+  const [packs, setPacks] = useState<CachedPackView[]>([]);
+  const [assetBusy, setAssetBusy] = useState<"sync" | "import" | null>(null);
+  const [assetMessage, setAssetMessage] = useState<string | null>(null);
+  const [importPath, setImportPath] = useState("");
+
+  const loadAssets = () => {
+    api
+      .assetsStatus()
+      .then(setPacks)
+      .catch(() => setPacks([]));
+  };
+
+  useEffect(() => {
+    loadAssets();
+  }, []);
+
+  const syncAssets = async () => {
+    setAssetBusy("sync");
+    setAssetMessage(null);
+    try {
+      const result: AssetSyncResult = await api.assetsSync(true);
+      loadAssets();
+      if (result.error) {
+        setAssetMessage(`Asset sync: ${result.error}`);
+      } else {
+        setAssetMessage(
+          `Assets: ${result.downloaded}/${result.matched} packs cached${result.failed ? `, ${result.failed} failed` : ""}.`,
+        );
+      }
+      await api.refreshDevices();
+    } catch (err) {
+      setAssetMessage(`Asset sync failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setAssetBusy(null);
+    }
+  };
+
+  const importAssets = async () => {
+    if (!importPath.trim()) return;
+    setAssetBusy("import");
+    setAssetMessage(null);
+    try {
+      const result: AssetImportResult = await api.assetsImport(importPath.trim());
+      loadAssets();
+      if (result.errors.length) {
+        setAssetMessage(`Import: ${result.errors.join("; ")}`);
+      } else {
+        setAssetMessage(`Imported ${result.imported.length} pack(s): ${result.imported.join(", ")}`);
+      }
+      await api.refreshDevices();
+    } catch (err) {
+      setAssetMessage(`Asset import failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setAssetBusy(null);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -134,6 +190,59 @@ export function SettingsPage() {
               })}
             </div>
           )}
+        </Card>
+
+        <Card>
+          <SectionTitle
+            icon={<Globe size={16} />}
+            title={t("Device visuals")}
+            subtitle={t("Real device renders and button metadata cached locally from the OpenLogi asset mirror or imported from a local G HUB installation. Packs stay in the user cache and are never redistributed with LX-Hub.")}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="primary"
+              className="px-3 py-1.5 text-xs"
+              disabled={assetBusy !== null}
+              onClick={() => void syncAssets()}
+            >
+              <RefreshCw size={13} className={assetBusy === "sync" ? "animate-spin" : ""} />
+              {t("Refresh asset packs")}
+            </Button>
+            <span className="text-xs text-inkFaint">
+              {t("{count} packs cached", { count: packs.length })}
+            </span>
+          </div>
+          <div className="mt-3 flex items-center gap-2">
+            <input
+              value={importPath}
+              onChange={(event) => setImportPath(event.target.value)}
+              placeholder={t("Path to G HUB depots / extracted folder")}
+              className="min-w-0 flex-1 rounded-lg border border-line bg-panel/60 px-2.5 py-1.5 font-mono text-[11px] text-ink outline-none focus:border-accent/60"
+            />
+            <Button
+              variant="ghost"
+              className="px-3 py-1.5 text-xs"
+              disabled={assetBusy !== null || !importPath.trim()}
+              onClick={() => void importAssets()}
+            >
+              {t("Import")}
+            </Button>
+          </div>
+          {assetMessage ? (
+            <p className="mt-2 break-words text-[11px] leading-relaxed text-inkMuted">{assetMessage}</p>
+          ) : null}
+          {packs.length > 0 ? (
+            <div className="mt-2 max-h-36 space-y-1 overflow-y-auto pr-1 font-mono text-[10px] text-inkFaint">
+              {packs.map((pack) => (
+                <div key={pack.modelId} className="flex items-center justify-between gap-2">
+                  <span className="truncate text-inkMuted">{pack.modelId}</span>
+                  <span className="shrink-0">
+                    {pack.frontWidth && pack.frontHeight ? `${pack.frontWidth}×${pack.frontHeight}` : pack.front}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : null}
         </Card>
 
         <AudioRoutingCard />

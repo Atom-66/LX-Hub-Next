@@ -52,11 +52,12 @@ export interface MouseSvgProps {
 const MOUSE_W = 100;
 const LEFT_GUTTER = 24;
 const RIGHT_GUTTER = 6;
-const BADGE_R = 2.7;
+const BADGE_R = 3.0;
 
 function isSideThumb(spot: SpotView): boolean {
-  if (spot.badge) return spot.badge[0] < 0;
-  return spot.side === "left" && spot.x <= 25 && spot.y >= 45;
+  // Only explicitly placed gutter badges use the side callout gutter. Runtime
+  // G HUB hotspots (e.g. G903 edge thumb buttons) are drawn on the render.
+  return !!spot.badge && spot.badge[0] < 0;
 }
 
 function truncate(text: string, max: number): string {
@@ -182,29 +183,42 @@ export function MouseStage({
   const aspectRatio = aspect && aspect > 0 ? aspect : 3 / 4;
   const mouseH = MOUSE_W / aspectRatio;
 
-  const hasSideThumb = showHotspots && spots.some(isSideThumb);
+  const sideSpots = showHotspots ? (visual?.sideSpots ?? []) : [];
+  const sideButtons = new Set(sideSpots.map((spot) => spot.button));
+  // `spots` may include the side-view hotspots for backend profile/button
+  // completeness; draw those only on the side render to avoid duplicates.
+  const frontSpots = spots.filter((spot) => !sideButtons.has(spot.button));
+  const sideUrl = showHotspots ? visual?.sidePhotoUrl ?? null : null;
+  const sideW =
+    sideUrl && visual && visual.sideWidth > 0 && visual.sideHeight > 0
+      ? (mouseH * visual.sideWidth) / visual.sideHeight
+      : 0;
+  const allSpots = [...frontSpots, ...sideSpots];
+  const hasSideThumb = showHotspots && frontSpots.some(isSideThumb);
   const leftPad = editing || hasSideThumb ? LEFT_GUTTER : 4;
   const rightPad = RIGHT_GUTTER;
-  const viewW = MOUSE_W + leftPad + rightPad;
+  const sideGap = sideW > 0 ? 4 : 0;
+  const viewW = MOUSE_W + sideW + sideGap + leftPad + rightPad;
   const viewH = mouseH + 8;
-  const viewBox = `${-leftPad} -4 ${viewW} ${viewH}`;
+  const viewBox = `${-leftPad - sideGap - sideW} -4 ${viewW} ${viewH}`;
 
   const actionFor = (button: number) =>
     buttons.find((entry) => entry.button === button)?.action ?? t("Unassigned");
 
-  const sideSpots = [...spots.filter(isSideThumb)].sort((a, b) => a.y - b.y);
+  const gutterSpots = [...frontSpots.filter(isSideThumb)].sort((a, b) => a.y - b.y);
   const sideBadgeY = new Map<number, number>();
-  sideSpots.forEach((spot, idx) => {
+  gutterSpots.forEach((spot, idx) => {
     const rawY = (spot.y / 100) * mouseH;
     if (idx === 0) {
       sideBadgeY.set(spot.button, rawY - 7);
     } else {
-      const prevY = sideBadgeY.get(sideSpots[idx - 1].button) ?? rawY;
+      const prevY = sideBadgeY.get(gutterSpots[idx - 1].button) ?? rawY;
       sideBadgeY.set(spot.button, Math.max(rawY, prevY + BADGE_R * 3.4));
     }
   });
 
-  const hoveredSpot = hovered !== null ? spots.find((s) => s.button === hovered) ?? null : null;
+  const hoveredSpot = hovered !== null ? allSpots.find((s) => s.button === hovered) ?? null : null;
+  const isOnSide = (spot: SpotView) => sideSpots.some((s) => s.button === spot.button);
 
   return (
     <>
@@ -251,6 +265,16 @@ export function MouseStage({
          * coordinate is a percentage of that same box, so
          * preserveAspectRatio="none" keeps the photo 1:1 with the overlay.
          */}
+        {sideUrl && sideW > 0 ? (
+          <image
+            href={sideUrl}
+            x={-sideW - sideGap}
+            y={0}
+            width={sideW}
+            height={mouseH}
+            preserveAspectRatio="none"
+          />
+        ) : null}
         <image
           href={photoSrc}
           x={0}
@@ -258,15 +282,24 @@ export function MouseStage({
           width={MOUSE_W}
           height={mouseH}
           preserveAspectRatio="none"
-          filter={`url(#${shadowId})`}
+          filter={sideUrl ? undefined : `url(#${shadowId})`}
         />
 
         {showHotspots && !editing
-          ? spots.map((spot) => {
-              const ax = spot.x;
+          ? allSpots.map((spot) => {
+              const onSide = isOnSide(spot);
+              const ax = onSide
+                ? -sideW - sideGap + (spot.x / 100) * sideW
+                : spot.x;
               const ay = (spot.y / 100) * mouseH;
-              const side = isSideThumb(spot);
-              const bx = spot.badge ? (spot.badge[0] / 100) * MOUSE_W : side ? -14.5 : ax;
+              const side = !onSide && isSideThumb(spot);
+              const bx = onSide
+                ? ax
+                : spot.badge
+                  ? (spot.badge[0] / 100) * MOUSE_W
+                  : side
+                    ? -14.5
+                    : ax;
               const by = spot.badge
                 ? (spot.badge[1] / 100) * mouseH
                 : side
@@ -331,10 +364,10 @@ export function MouseStage({
                     cx={bx}
                     cy={by}
                     r={BADGE_R}
-                    fill={spied ? "#f8fafc" : active ? tint : isHov ? "#162638" : "#0b0f17"}
-                    fillOpacity={active || spied ? 0.96 : 0.88}
-                    stroke={lit ? tint : "#475569"}
-                    strokeWidth={lit ? 1.15 : 0.75}
+                    fill={spied ? "#f8fafc" : active ? tint : isHov ? "#162638" : "#0b1220"}
+                    fillOpacity={active || spied ? 0.96 : 0.94}
+                    stroke={lit ? tint : "#94a3b8"}
+                    strokeWidth={lit ? 1.25 : 0.9}
                   />
                   <text
                     x={bx}
@@ -344,7 +377,7 @@ export function MouseStage({
                     fontSize={spot.label.length > 2 ? 3.3 : 3.7}
                     fontFamily="Inter, ui-sans-serif, system-ui, sans-serif"
                     fontWeight={700}
-                    fill={active || spied ? "#061018" : "#e2e8f0"}
+                    fill={active || spied ? "#061018" : "#f8fafc"}
                   >
                     {badgeCode(spot.label, deviceText(spot.label))}
                   </text>
@@ -354,20 +387,26 @@ export function MouseStage({
           : null}
 
         {showHotspots && !editing && hoveredSpot ? (() => {
-          const side = isSideThumb(hoveredSpot);
-          const tx = hoveredSpot.badge
-            ? (hoveredSpot.badge[0] / 100) * MOUSE_W
-            : side
-              ? -14.5
-              : hoveredSpot.x;
-          const ty = hoveredSpot.badge
-            ? (hoveredSpot.badge[1] / 100) * mouseH
-            : side
-              ? (sideBadgeY.get(hoveredSpot.button) ?? (hoveredSpot.y / 100) * mouseH)
-              : (hoveredSpot.y / 100) * mouseH;
+          const onSide = isOnSide(hoveredSpot);
+          const side = !onSide && isSideThumb(hoveredSpot);
+          const tx = onSide
+            ? -sideW - sideGap + (hoveredSpot.x / 100) * sideW
+            : hoveredSpot.badge
+              ? (hoveredSpot.badge[0] / 100) * MOUSE_W
+              : side
+                ? -14.5
+                : hoveredSpot.x;
+          const ty = onSide
+            ? (hoveredSpot.y / 100) * mouseH
+            : hoveredSpot.badge
+              ? (hoveredSpot.badge[1] / 100) * mouseH
+              : side
+                ? (sideBadgeY.get(hoveredSpot.button) ?? (hoveredSpot.y / 100) * mouseH)
+                : (hoveredSpot.y / 100) * mouseH;
           const boxW = 54;
           const boxH = 16;
-          const rx = Math.max(-leftPad + 2, Math.min(MOUSE_W + rightPad - boxW - 2, tx - boxW / 2));
+          const minX = -leftPad - sideGap - sideW + 2;
+          const rx = Math.max(minX, Math.min(MOUSE_W + rightPad - boxW - 2, tx - boxW / 2));
           const ry = ty > 24 ? ty - BADGE_R - boxH - 3 : ty + BADGE_R + 3;
           return (
             <g pointerEvents="none">
