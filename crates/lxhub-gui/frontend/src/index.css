@@ -63,4 +63,17 @@
   .icon-tile {
     @apply grid h-9 w-9 place-items-center rounded-xl border border-line bg-panel/80 text-accent;
   }
+
+  /* Device lighting preview: zones are clickable light-guide layers. */
+  .lx-lighting .rgb-zone {
+    transition: filter 120ms ease-out;
+  }
+
+  .lx-lighting .rgb-zone.is-hover {
+    filter: brightness(1.12);
+  }
+
+  .lx-lighting .rgb-zone.is-selected .rgb-core {
+    filter: drop-shadow(0 0 1.4px rgba(226, 232, 240, 0.9));
+  }
 }

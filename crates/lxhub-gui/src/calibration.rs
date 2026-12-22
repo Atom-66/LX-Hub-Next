@@ -183,10 +183,10 @@ mod tests {
         fs::create_dir(&dir).unwrap();
         let other = include_str!("../../../devices/g502x.toml");
         let source = include_str!("../../../devices/mx-vertical.toml")
-            .replacen("x = 40.7", "x = 40.7 # anchor", 1)
+            .replacen("x = 47.0", "x = 47.0 # anchor", 1)
             .replacen(
-                "badge = [40.7, 24.3]",
-                "badge = [-3.0, # gutter\n 12.0]",
+                "badge = [47.0, 24.3]",
+                "badge = [47.0, # gutter\n 24.3]",
                 1,
             );
         fs::write(dir.join("g502x.toml"), other).unwrap();
@@ -218,8 +218,8 @@ mod tests {
             "Saved to devices/mx-vertical.toml"
         );
         let expected = source
-            .replace("40.7 # anchor", "31.3 # anchor")
-            .replace("[-3.0, # gutter\n 12.0]", "[-7.1, # gutter\n 19.0]");
+            .replace("47.0 # anchor", "31.3 # anchor")
+            .replace("[47.0, # gutter\n 24.3]", "[-7.1, # gutter\n 19.0]");
         assert_eq!(fs::read_to_string(path).unwrap(), expected);
         assert_eq!(fs::read_to_string(dir.join("g502x.toml")).unwrap(), other);
         fs::remove_dir_all(dir).unwrap();

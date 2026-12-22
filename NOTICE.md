@@ -16,7 +16,7 @@ For wire-format interoperability, we consult public HID++ 2.0 / 4.2 protocol doc
 
 ## Mouse visuals
 
-All nineteen mouse models reference bundled local SVG schematics under `crates/lxhub-gui/frontend/public/mice/`, authored for LX-Hub and requiring no network access. The app still supports an optional `visual.photo_url` override for custom descriptors, but no shipped descriptor points to a remote server. If a graphic cannot be loaded, the app automatically falls back to a bundled generic vector illustration. The static landing website does **not** load any remote images.
+All 19 mouse descriptors in `devices/*.toml` reference bundled local SVG schematics under `crates/lxhub-gui/frontend/public/mice/`, which are original LX-Hub illustrations created for this project and require no network access. Each schematic declares model-specific button hotspots and one RGB zone layer per `rgb_zones` entry in the descriptor (models without lighting declare none). The app does **not** load product photos or any other remote images at runtime; if an image cannot be loaded, it automatically falls back to a bundled generic vector illustration. The static landing website does **not** load any remote images.
 
 ## Privacy
 

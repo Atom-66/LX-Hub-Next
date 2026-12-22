@@ -317,5 +317,9 @@ export const devicePolish: Record<string, string> = {
   "this device has no RGB lighting": "Urządzenie nie ma podświetlenia RGB",
   "this keyboard has no per-key RGB controller": "Klawiatura nie ma kontrolera podświetlenia RGB per-key",
   "per-key zone ID 0x{zone} is reserved": "Identyfikator strefy per-key 0x{zone} jest zarezerwowany",
-  "M-key index {key} is out of range": "Indeks klawisza M {key} jest poza zakresem"
+  "M-key index {key} is out of range": "Indeks klawisza M {key} jest poza zakresem",
+  "DPI indicator": "Wskaźniki DPI",
+  "Scroll wheel": "Rolka przewijania",
+  "Logo and light band": "Logo i pasek świetlny",
+  "Strip {number}": "Pasek {number}"
 };

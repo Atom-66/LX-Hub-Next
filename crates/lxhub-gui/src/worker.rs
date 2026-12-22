@@ -24,8 +24,9 @@ pub fn spawn_worker(
     emitter: Emitter,
 ) -> Option<JoinHandle<()>> {
     // Opt-in virtual device for hardware-less previews and UI tests.
-    // `LXHUB_DEMO_DEVICE=<model-id>` (or `1` for the default model) replaces the
-    // HID++ worker with the demo worker; unset/empty/0/off keeps real hardware.
+    // `LXHUB_DEMO_DEVICE=<model-id>` (or `1` for the default model, G502 X PLUS)
+    // replaces the HID++ worker with the demo worker; unset/empty/0/off keeps
+    // real hardware.
     if let Ok(model) = std::env::var("LXHUB_DEMO_DEVICE") {
         let model = model.trim();
         if !model.is_empty() && !matches!(model, "0" | "off" | "false") {

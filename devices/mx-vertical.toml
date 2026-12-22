@@ -22,35 +22,35 @@ photo_url = "/mice/mx-vertical.svg"
 [[visual.spots]]
 button = 1
 label = "Left Click"
-x = 40.7
+x = 47.0
 y = 24.3
 side = "left"
-polygon = [[33.3, 10.0], [50.0, 7.1], [56.7, 37.1], [38.7, 37.6]]
-badge = [40.7, 24.3]
+polygon = [[40.0, 13.8], [54.0, 13.8], [54.0, 34.8], [40.0, 34.8]]
+badge = [47.0, 24.3]
 
 [[visual.spots]]
 button = 2
 label = "Right Click"
-x = 65.3
-y = 25.2
+x = 63.7
+y = 23.3
 side = "right"
-polygon = [[51.3, 8.6], [73.3, 20.0], [71.3, 37.1], [58.0, 36.7]]
-badge = [65.3, 25.2]
+polygon = [[56.0, 12.9], [71.3, 12.9], [71.3, 33.8], [56.0, 33.8]]
+badge = [63.7, 23.3]
 
 [[visual.spots]]
 button = 3
 label = "Wheel Click"
-x = 55.0
-y = 25.7
-side = "right"
-polygon = [[50.0, 19.0], [60.0, 19.0], [60.0, 31.9], [50.0, 31.9]]
-badge = [55.0, 25.7]
+x = 55.3
+y = 25.2
+side = "left"
+polygon = [[51.7, 20.5], [59.0, 20.5], [59.0, 30.0], [51.7, 30.0]]
+badge = [55.3, 25.2]
 
 [[visual.spots]]
 button = 4
 label = "Speed Switch"
-x = 58.7
-y = 39.5
+x = 60.3
+y = 36.9
 side = "right"
-polygon = [[54.7, 36.7], [62.7, 36.7], [62.7, 42.4], [54.7, 42.4]]
-badge = [58.7, 39.5]
+polygon = [[56.7, 33.5], [63.3, 33.5], [63.3, 40.2], [56.7, 40.2]]
+badge = [60.3, 36.9]

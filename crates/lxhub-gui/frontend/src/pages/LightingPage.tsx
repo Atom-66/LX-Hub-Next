@@ -1,10 +1,12 @@
 import { useLanguage } from "../i18n";
 import { Activity, Check, Lightbulb, Power, RefreshCw, Sparkles, Zap } from "lucide-react";
-import type { ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { api } from "../api";
 import { ColorWheel } from "../components/ColorWheel";
 import { rgbToCss, rgbToHex, scaleBrightness } from "../components/color";
+import { LightingPreview } from "../components/LightingPreview";
+import { defaultZoneSettings } from "../components/lighting";
 import { MouseSvg } from "../components/MouseSvg";
 import {
   Button,
@@ -14,7 +16,6 @@ import {
   LeftPanel,
   Page,
   SectionTitle,
-  Segmented,
   Stage,
 } from "../components/ui";
 import { isKeyboardCategory } from "../navigation";
@@ -37,8 +38,10 @@ function effectIcon(kind: number): ReactNode {
   }
 }
 
+const PREVIEW_SOURCE = /^\/mice\/[a-z0-9-]+\.svg$/;
+
 export function LightingPage() {
-  const { t, language } = useLanguage();
+  const { t, language, deviceText } = useLanguage();
   const EFFECTS: Array<{ kind: number; label: string }> = [
     { kind: 0, label: t("Off") },
     { kind: 1, label: t("Static") },
@@ -57,7 +60,15 @@ export function LightingPage() {
     { label: t("White"), color: { r: 241, g: 245, b: 249 } },
   ];
   const { state, dispatch, call } = useApp();
-  const { device, ledZone, effect, color, brightness, breathingPeriod } = state;
+  const { device, ledZone, effect, color, brightness, breathingPeriod, zoneSettings } = state;
+  const [zoneLabels, setZoneLabels] = useState<string[]>([]);
+
+  const photoUrl = device?.photoUrl ?? "";
+  useEffect(() => {
+    setZoneLabels([]);
+  }, [photoUrl]);
+
+  const handleLabels = useCallback((labels: string[]) => setZoneLabels(labels), []);
 
   if (isKeyboardCategory(device)) {
     return <KeyboardLighting />;
@@ -77,22 +88,67 @@ export function LightingPage() {
     );
   }
 
+  const zoneCount = Math.max(1, device.ledZones);
+  const settings = zoneSettings.length === zoneCount ? zoneSettings : defaultZoneSettings(zoneCount);
+  const selected = Math.min(ledZone, zoneCount - 1);
+  const selectedSetting = settings[selected];
   const scaled = scaleBrightness(color, brightness);
   const scaledHex = rgbToHex(scaled);
   const scaledCss = rgbToCss(scaled);
   const periodsUsed = effect >= 2;
-  const animated = effect >= 2;
-  const zoneOptions = Array.from({ length: device.ledZones }, (_, index) => ({
-    value: index,
-    label: t("Zone {number}", { number: index + 1 }),
-  }));
+  const canPreview = PREVIEW_SOURCE.test(photoUrl);
 
-  const apply = () => {
-    const period = periodsUsed ? breathingPeriod : 0;
+  const zoneName = (index: number) => {
+    const label = zoneLabels[index];
+    return label ? deviceText(label) : t("Zone {number}", { number: index + 1 });
+  };
+
+  const applyZone = (index: number, target = settings) => {
+    const setting = target[index];
+    if (!setting) return;
+    const zoneColor = scaleBrightness(setting.color, setting.brightness);
     void call(
-      api.applyLighting(ledZone, effect, scaled.r, scaled.g, scaled.b, period),
+      api.applyLighting(index, setting.effect, zoneColor.r, zoneColor.g, zoneColor.b, setting.period),
     );
   };
+
+  const apply = () => applyZone(selected, settings);
+  const applyAll = () => settings.forEach((_, index) => applyZone(index, settings));
+
+  const preview = canPreview ? (
+    <LightingPreview
+      photoUrl={photoUrl}
+      zones={settings}
+      selectedZone={selected}
+      onSelectZone={(zone) => dispatch({ type: "ledZone", payload: zone })}
+      onLabels={handleLabels}
+      label={t("Lighting preview")}
+      className="h-[clamp(300px,56vh,480px)] w-auto max-w-full aspect-[300/420]"
+      fallback={
+        <MouseSvg
+          spots={device.spots}
+          buttons={device.buttons}
+          selected={0}
+          onSelect={() => {}}
+          showHotspots={false}
+          photoUrl={device.photoUrl}
+          tint={effect === 0 ? "#2a3446" : scaledCss}
+          className="h-[clamp(300px,56vh,480px)] w-auto max-w-full"
+        />
+      }
+    />
+  ) : (
+    <MouseSvg
+      spots={device.spots}
+      buttons={device.buttons}
+      selected={0}
+      onSelect={() => {}}
+      showHotspots={false}
+      photoUrl={device.photoUrl}
+      tint={effect === 0 ? "#2a3446" : scaledCss}
+      className="h-[clamp(300px,56vh,480px)] w-auto max-w-full"
+    />
+  );
 
   return (
     <Page>
@@ -104,12 +160,53 @@ export function LightingPage() {
         />
 
         <Card>
-          <SectionTitle icon={<Sparkles size={16} />} title={t("Zone")} />
-          <Segmented<number>
-            value={ledZone}
-            options={zoneOptions}
-            onChange={(value) => dispatch({ type: "ledZone", payload: value })}
+          <SectionTitle
+            icon={<Sparkles size={16} />}
+            title={t("Zone")}
+            right={
+              zoneCount > 1 ? (
+                <button
+                  type="button"
+                  onClick={applyAll}
+                  className="rounded-lg border border-line px-2 py-1 text-[11px] font-semibold text-accent transition-colors hover:border-accent/60 hover:bg-accent/10"
+                >
+                  {t("Apply to all zones")}
+                </button>
+              ) : undefined
+            }
           />
+          <div className={cn("grid gap-1", zoneCount > 4 ? "grid-cols-8" : zoneCount > 2 ? "grid-cols-4" : "grid-cols-2")}>
+            {Array.from({ length: zoneCount }, (_, index) => {
+              const active = index === selected;
+              const zone = settings[index];
+              return (
+                <button
+                  key={index}
+                  type="button"
+                  title={zoneName(index)}
+                  aria-label={zoneName(index)}
+                  onClick={() => dispatch({ type: "ledZone", payload: index })}
+                  className={cn(
+                    "flex items-center justify-center gap-1 rounded-lg border py-1.5 text-[11px] font-semibold transition-colors",
+                    active
+                      ? "border-accent/70 bg-accent/15 text-accent"
+                      : "border-line bg-panel/50 text-inkMuted hover:border-lineStrong hover:text-ink",
+                  )}
+                >
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/20"
+                    style={{
+                      background:
+                        zone && zone.effect !== 0
+                          ? rgbToCss(scaleBrightness(zone.color, zone.brightness))
+                          : "#232e40",
+                    }}
+                  />
+                  {zoneCount > 4 ? index + 1 : <span className="truncate">{zoneName(index)}</span>}
+                </button>
+              );
+            })}
+          </div>
         </Card>
 
         <Card>
@@ -147,9 +244,9 @@ export function LightingPage() {
             color={color}
             onChange={(next) => dispatch({ type: "color", payload: next })}
           />
-          <div className="mt-4 grid grid-cols-4 gap-2">
+          <div className="mt-2 grid grid-cols-4 gap-2">
             {PRESETS.map((preset) => {
-              const selected = rgbToHex(preset.color) === rgbToHex(color);
+              const selectedPreset = rgbToHex(preset.color) === rgbToHex(color);
               return (
                 <button
                   key={preset.label}
@@ -157,8 +254,8 @@ export function LightingPage() {
                   title={preset.label}
                   onClick={() => dispatch({ type: "color", payload: preset.color })}
                   className={cn(
-                    "h-8 rounded-lg border-2 transition-transform hover:scale-105",
-                    selected ? "border-white" : "border-white/10",
+                    "h-7 rounded-lg border-2 transition-transform hover:scale-105",
+                    selectedPreset ? "border-white" : "border-white/10",
                   )}
                   style={{ background: rgbToCss(preset.color) }}
                 />
@@ -166,7 +263,7 @@ export function LightingPage() {
             })}
           </div>
 
-          <div className="mt-5">
+          <div className="mt-3">
             <div className="flex items-center justify-between text-[11px] text-inkMuted">
               <span>{t("Brightness")}</span>
               <span className="font-mono text-inkFaint">{brightness}%</span>
@@ -210,56 +307,45 @@ export function LightingPage() {
             </div>
           ) : null}
 
+        </Card>
+        <div className="sticky bottom-0 z-10 -mx-1 mt-auto space-y-2 rounded-xl bg-panel/95 px-1 pb-2 pt-3 shadow-[0_-20px_24px_-14px_rgba(7,10,16,0.95)] backdrop-blur">
           <Button
             variant="primary"
-            className="mt-5 w-full"
+            className="w-full"
             icon={<Check size={16} />}
             onClick={apply}
           >
-            {t("Apply to zone {number}", { number: ledZone + 1 })}
+            {t("Apply to zone {number}", { number: selected + 1 })}
           </Button>
-          <p className="mt-3 text-[11px] leading-relaxed text-inkFaint">
-            {t("Brightness is applied by scaling the RGB color; HID++ on this device exposes no standalone brightness control.")}
+          <p className="text-[11px] leading-relaxed text-inkFaint">
+            {t("Brightness scales the RGB colour; HID++ exposes no separate brightness control.")}
           </p>
-        </Card>
+        </div>
       </LeftPanel>
 
       <Stage>
-        <div className="flex flex-1 flex-col items-center justify-center gap-6 px-8 py-8">
-          <div className="relative grid place-items-center">
-            <div
-              className={cn(
-                "pointer-events-none absolute h-[420px] w-[420px] rounded-full blur-3xl transition-colors",
-                animated && "animate-glow-pulse",
-              )}
-              style={{
-                background: effect === 0 ? "transparent" : rgbToCss(scaled, 0.32),
-              }}
-            />
-            <MouseSvg
-              spots={device.spots}
-              buttons={device.buttons}
-              selected={0}
-              onSelect={() => {}}
-              showHotspots={false}
-              photoUrl={device.photoUrl}
-              tint={effect === 0 ? "#2a3446" : scaledCss}
-              className="relative h-[clamp(240px,50vh,400px)] w-auto max-w-full"
-            />
-          </div>
+        <div className="flex flex-1 flex-col items-center justify-center gap-5 px-8 py-6">
+          {preview}
           <div className="flex items-center gap-3 rounded-2xl border border-line bg-card/80 px-5 py-3">
             <span
               className={cn(
                 "h-4 w-4 rounded-full border border-white/20",
-                animated && "animate-glow-pulse",
+                !!selectedSetting && selectedSetting.effect >= 2 && "animate-glow-pulse",
               )}
               style={{ background: scaledCss }}
             />
+            <span className="text-sm font-medium text-ink">{zoneName(selected)}</span>
+            <span className="text-inkFaint">·</span>
             <span className="text-sm font-medium text-ink">
               {EFFECTS.find((entry) => entry.kind === effect)?.label ?? t("Off")}
             </span>
             <span className="font-mono text-xs text-inkFaint">{scaledHex}</span>
           </div>
+          {canPreview ? (
+            <p className="text-[11px] text-inkFaint">
+              {t("Click a zone on the mouse to select it.")}
+            </p>
+          ) : null}
         </div>
       </Stage>
     </Page>

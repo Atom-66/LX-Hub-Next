@@ -24,6 +24,7 @@ LX-Hub controls supported Logitech HID++ 2.0 / 4.2 mice, audio devices (headsets
 - **Audio & PipeWire** — 5-band equalizer matching Logitech G HUB's curve (`80 / 240 / 750 / 2200 / 6600 Hz`, bipolar `-12` to `+12 dB`) applied through a managed per-device PipeWire filter-chain graph. Explicit sink/source routing, playback volume/mute, sidetone, microphone gain/mute and supported auto-sleep controls are available; a `pactl` PipeWire/PulseAudio mixer fallback covers controls not exposed over HID++ and devices without a HID++ interface.
 - **G-series keyboards** — HID++ Game Mode (`0x4522`), G-Keys (`0x8010`), M-Keys (`0x8020`), brightness/effects through `ColorLedEffects` (`0x8070`) and basic per-key RGB through `0x8081`, shown only when the device exposes the capability. Protocol handlers are covered by mock-transport tests; physical-hardware verification varies by model.
 - **Strict capability-driven UI** — unsupported controls are hidden instead of being faked. Lighting is hidden when neither RGB zones nor per-key RGB are exposed, battery when `!has_battery`, G-Shift when `!has_gshift`, and keyboard/audio controls follow live or descriptor capabilities.
+- **Lighting workspace with live preview** — each RGB zone is configured individually (off, static, breathing, cycle, wave) and previewed in real time on the model's bundled schematic: the declared light-guide layers glow in their physical positions (palm light strip, scroll wheel, G logo, DPI indicator) and reproduce breathing/cycle/wave animations at the selected period. The preview reacts instantly to colour, brightness, zone selection, effect, speed and switching the light off; models without physical lighting never show the tab.
 - **Localization** — English is the default interface language; Polish is available from a persistent switcher (saved under `lxhub.language`).
 - **Automation & live lighting** — animated effects driven by color wave, DPI state, PipeWire screen/audio sampling and a Valve GSI HTTP server on `127.0.0.1`. Rules can match the GSI game name to switch onboard profiles or lighting; focused-window detection is not wired yet, so process and Steam app ID triggers are schema-only and disabled in the UI.
 - **Macro library, recorder & Button Spy** — local macro library, step editor, key/mouse binding storage, passive input recording and physical-button Button Spy. **Macro playback and input grabbing are not implemented yet**; saved macros and button bindings are not executed by LX-Hub, and uinput injection is not wired to a playback engine.
@@ -41,7 +42,7 @@ The registry contains **32 descriptors** — **19 mice**, **6 audio devices** an
 | Audio | `devices/audio/*.toml` | 6 | 5 headsets with 5-band EQ plus the Blue Yeti microphone. |
 | Keyboards | `devices/keyboards/*.toml` | 7 | G-series keyboards; G213 is a non-HID++ GLightsync descriptor-only device. |
 
-All descriptors use Logitech vendor ID `0x046d`. Polling rates come from each file: most gaming mice support `125 / 250 / 500 / 1000 Hz`, the G PRO X SUPERLIGHT 2 adds `2000 Hz` through `0x8061`, and the MX models use `125 Hz`. All nineteen mouse descriptors use bundled offline SVG schematics under `crates/lxhub-gui/frontend/public/mice/`, one unique schematic per model (including the full G502 family); no descriptor loads a remote image.
+All descriptors use Logitech vendor ID `0x046d`. Polling rates come from each file: most gaming mice support `125 / 250 / 500 / 1000 Hz`, the G PRO X SUPERLIGHT 2 adds `2000 Hz` through `0x8061`, and the MX models use `125 Hz`. All 19 mouse descriptors use bundled offline SVG schematics under `crates/lxhub-gui/frontend/public/mice/`, each with model-specific silhouettes, button hotspots and RGB zone layers whose count follows `rgb_zones` in the descriptor.
 
 ### Mice
 
@@ -236,14 +237,17 @@ cargo run -p lxhub-daemon --example gen_udev
 For hardware-less previews, screenshots and UI tests, launch the desktop app with a virtual demo device built from the real TOML descriptors — it never opens `/dev/hidraw*` and answers the same worker protocol as real hardware:
 
 ```bash
-LXHUB_DEMO_DEVICE=g903-hero cargo run --release -p lxhub-gui
+LXHUB_DEMO_DEVICE=1 cargo run --release -p lxhub-gui          # default: Logitech G502 X PLUS
+LXHUB_DEMO_DEVICE=g502x cargo run --release -p lxhub-gui      # any descriptor id
 ```
+
+Demo mode starts from the descriptor: buttons, DPI stages, profiles, battery, RGB zone count and the displayed model capabilities are exactly what that model declares (for example G502 X and G502 X LIGHTSPEED have no Lighting tab, while G502 X PLUS exposes 8 zones).
 
 The GUI also includes a development-only visual calibration overlay for mouse hotspot/photo alignment. When running the frontend dev server (for example `npm --prefix crates/lxhub-gui/frontend run dev` with a debug Tauri build), open the mouse stage with `?calibrate=1` or press `Ctrl+Shift+E`. The overlay is gated by `import.meta.env.DEV`, and its Tauri commands are gated by `#[cfg(debug_assertions)]`, so it is not part of production builds.
 
 ## Privacy
 
-LX-Hub has **zero telemetry and zero analytics** and never contacts a network service for device control. All nineteen mouse models use bundled offline SVG schematics under `crates/lxhub-gui/frontend/public/mice/`; no images are fetched from the network (a remote `photo_url` override remains available for custom descriptors). The manual update checker contacts GitHub Releases only when the user clicks it; nothing polls in the background. Optional desktop notifications use the local freedesktop D-Bus service, the Valve GSI server binds to `127.0.0.1` only, and audio/lighting integrations operate through local PipeWire on the same machine. See [`NOTICE.md`](NOTICE.md).
+LX-Hub has **zero telemetry and zero analytics** and never contacts a network service for device control. All mouse models use bundled offline SVG schematics under `crates/lxhub-gui/frontend/public/mice/` with model-specific silhouettes, button hotspots and RGB zone layers sized from each descriptor's `rgb_zones`; no remote images are loaded. The manual update checker contacts GitHub Releases only when the user clicks it; nothing polls in the background. Optional desktop notifications use the local freedesktop D-Bus service, the Valve GSI server binds to `127.0.0.1` only, and audio/lighting integrations operate through local PipeWire on the same machine. See [`NOTICE.md`](NOTICE.md).
 
 ## License & non-affiliation
 

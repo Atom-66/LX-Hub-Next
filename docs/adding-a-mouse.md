@@ -66,11 +66,22 @@ At least one of `usb_pids`, `wireless_pids` or `receiver_pids` must be non-empty
 
 ## 4. Optional visual metadata
 
-`[visual]` drives the mouse stage in the GUI. Use a bundled offline schematic at `/mice/<id>.svg` under `crates/lxhub-gui/frontend/public/mice/` (all 19 supported models ship this way, one unique 300×420 schematic per `id`); Vite copies `public/` into `dist/mice/` at build time. A remote photo URL is still accepted via `visual.photo_url`, but no bundled descriptor depends on a network image. If `visual` is omitted or an image fails to load, LX-Hub falls back to a bundled generic vector illustration and generic hotspot layout.
+`[visual]` drives the mouse stage in the GUI. Use a bundled offline schematic at `/mice/<id>.svg` under `crates/lxhub-gui/frontend/public/mice/` (all 19 mouse models ship this way); Vite copies `public/` into `dist/mice/` at build time. A remote product photo is still accepted via `visual.photo_url` (https) for local experiments, but bundled schematics are preferred because the app stays fully offline. If `visual` is omitted or an image fails to load, LX-Hub falls back to a bundled generic vector illustration and generic hotspot layout.
+
+Each schematic should declare one SVG layer per lighting zone, matching `rgb_zones` in the descriptor:
+
+```xml
+<g class="rgb-zone" data-zone="0" data-zone-label="Logo">
+  <g class="rgb-glow" fill="currentColor" opacity="0">…glow shapes…</g>
+  <g class="rgb-core" fill="currentColor">…light shapes…</g>
+</g>
+```
+
+Models with `rgb_zones = 0` (no physical lighting) must not declare any `.rgb-zone` layer. The GUI recolours the selected layer with `currentColor` in the Lighting page, so the layer count is always visible and testable.
 
 ```toml
 [visual]
-photo_url = "/mice/my-mouse.svg"    # bundled local schematic (a remote URL is also accepted)
+photo_url = "/mice/my-mouse.svg"    # local bundle preferred; CDN URL also allowed
 
 [[visual.spots]]
 button = 1

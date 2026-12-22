@@ -11,6 +11,7 @@ import {
 import type { UnlistenFn } from "@tauri-apps/api/event";
 
 import { api } from "./api";
+import { defaultZoneSettings, type ZoneSetting } from "./components/lighting";
 import { defaultTab, isMouseCategory, supportsLighting, visibleTabs } from "./navigation";
 import { readDesktopNotifications } from "./preferences";
 import type {
@@ -44,6 +45,8 @@ export interface AppState {
   selectedButton: number;
   layer: Layer;
   ledZone: number;
+  /** Per-zone lighting settings for the connected device, indexed by zone. */
+  zoneSettings: ZoneSetting[];
   effect: number;
   color: Rgb;
   brightness: number;
@@ -85,6 +88,7 @@ const initialState: AppState = {
   selectedButton: 1,
   layer: "primary",
   ledZone: 0,
+  zoneSettings: [],
   effect: 1,
   color: { r: 34, g: 211, b: 238 },
   brightness: 100,
@@ -94,8 +98,45 @@ const initialState: AppState = {
     typeof window === "undefined" ? false : readDesktopNotifications(window.localStorage),
 };
 
+/** Mirror the selected zone's settings into the editor fields. */
+function withZoneEditor(state: AppState, zoneSettings: ZoneSetting[], index: number): AppState {
+  const zone = zoneSettings[index] ?? zoneSettings[0];
+  if (!zone) return { ...state, zoneSettings, ledZone: index };
+  return {
+    ...state,
+    zoneSettings,
+    ledZone: index,
+    effect: zone.effect,
+    color: zone.color,
+    brightness: zone.brightness,
+    breathingPeriod: zone.period,
+  };
+}
+
+/** Applies a patch to the selected zone and keeps the editor fields in sync. */
+function patchSelectedZone(state: AppState, patch: Partial<ZoneSetting>): AppState {
+  const zones = state.zoneSettings.length > 0 ? state.zoneSettings : defaultZoneSettings(1);
+  const index = Math.min(Math.max(0, state.ledZone), zones.length - 1);
+  const zoneSettings = zones.map((zone, i) => (i === index ? { ...zone, ...patch } : zone));
+  const current = zoneSettings[index];
+  return {
+    ...state,
+    zoneSettings,
+    effect: current.effect,
+    color: current.color,
+    brightness: current.brightness,
+    breathingPeriod: current.period,
+  };
+}
+
 function applySnapshot(state: AppState, snapshot: SnapshotView): AppState {
-  const next: AppState = { ...state, device: snapshot, busy: false };
+  const deviceChanged = state.device?.modelId !== snapshot.modelId || state.device?.path !== snapshot.path;
+  const zoneCount = snapshot.ledZones;
+  const zoneSettings =
+    deviceChanged || state.zoneSettings.length !== zoneCount
+      ? defaultZoneSettings(zoneCount)
+      : state.zoneSettings;
+  let next: AppState = { ...state, device: snapshot, busy: false, zoneSettings };
   // Hide unsupported surfaces rather than showing dead controls.
   if (!supportsLighting(snapshot) && next.tab === "lighting") {
     next.tab = defaultTab(snapshot);
@@ -110,6 +151,9 @@ function applySnapshot(state: AppState, snapshot: SnapshotView): AppState {
   }
   if (next.ledZone >= snapshot.ledZones) {
     next.ledZone = 0;
+  }
+  if (zoneSettings.length > 0) {
+    next = withZoneEditor(next, zoneSettings, next.ledZone);
   }
   if (!isMouseCategory(snapshot)) {
     next.layer = "primary";
@@ -183,16 +227,18 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, selectedButton: action.payload };
     case "layer":
       return { ...state, layer: action.payload };
-    case "ledZone":
-      return { ...state, ledZone: action.payload };
+    case "ledZone": {
+      const index = Math.min(Math.max(0, action.payload), Math.max(0, state.zoneSettings.length - 1));
+      return withZoneEditor({ ...state, ledZone: index }, state.zoneSettings, index);
+    }
     case "effect":
-      return { ...state, effect: action.payload };
+      return patchSelectedZone(state, { effect: action.payload });
     case "color":
-      return { ...state, color: action.payload };
+      return patchSelectedZone(state, { color: action.payload });
     case "brightness":
-      return { ...state, brightness: action.payload };
+      return patchSelectedZone(state, { brightness: action.payload });
     case "breathingPeriod":
-      return { ...state, breathingPeriod: action.payload };
+      return patchSelectedZone(state, { period: action.payload });
     case "backupPath":
       return { ...state, backupPath: action.payload };
     case "desktopNotifications":

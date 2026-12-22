@@ -19,99 +19,98 @@ photo_url = "/mice/g502-proteus-spectrum.svg"
 [[visual.spots]]
 button = 1
 label = "Left Click"
-x = 42.7
-y = 20.0
+x = 40.3
+y = 21.2
 side = "left"
-polygon = [[35.3, 6.7], [50.0, 6.7], [50.0, 35.7], [35.3, 35.7]]
-badge = [34, 22]
+polygon = [[31.3, 9.0], [49.3, 9.0], [49.3, 33.3], [31.3, 33.3]]
+badge = [40.3, 21.2]
 
 [[visual.spots]]
 button = 2
 label = "Right Click"
-x = 67.3
-y = 19.5
+x = 60.3
+y = 21.2
 side = "right"
-polygon = [[51.3, 6.7], [76.0, 6.7], [76.0, 35.7], [51.3, 35.7]]
-badge = [70, 22]
+polygon = [[50.7, 9.0], [70.0, 9.0], [70.0, 33.3], [50.7, 33.3]]
+badge = [60.3, 21.2]
 
 [[visual.spots]]
 button = 3
 label = "Wheel Click"
-x = 51.7
-y = 26.9
-side = "right"
-polygon = [[46.7, 20.5], [56.7, 20.5], [56.7, 33.3], [46.7, 33.3]]
-badge = [51.7, 26.9]
+x = 50.0
+y = 24.0
+side = "left"
+polygon = [[46.0, 18.6], [54.0, 18.6], [54.0, 29.5], [46.0, 29.5]]
+badge = [50, 25]
 
 [[visual.spots]]
 button = 4
 label = "Back"
-x = 20.3
-y = 64.0
+x = 24.0
+y = 68.2
 side = "left"
-polygon = [[15.3, 60.5], [25.3, 60.5], [25.3, 67.6], [15.3, 67.6]]
-badge = [-11, 66]
+polygon = [[17.3, 65.7], [30.7, 65.7], [30.7, 70.7], [17.3, 70.7]]
+badge = [-11, 70]
 
 [[visual.spots]]
 button = 5
 label = "DPI Shift"
-x = 19.0
-y = 46.4
+x = 18.0
+y = 54.0
 side = "left"
-polygon = [[13.3, 42.4], [24.0, 42.4], [24.0, 50.0], [13.3, 50.0]]
-badge = [-11, 46]
+polygon = [[13.0, 51.0], [23.0, 51.0], [23.0, 57.1], [13.0, 57.1]]
+badge = [-11, 53]
 
 [[visual.spots]]
 button = 6
 label = "Forward"
-x = 19.7
-y = 55.5
+x = 22.0
+y = 61.5
 side = "left"
-polygon = [[14.7, 51.9], [24.7, 51.9], [24.7, 59.0], [14.7, 59.0]]
-badge = [-11, 56]
+polygon = [[15.3, 59.0], [28.7, 59.0], [28.7, 64.0], [15.3, 64.0]]
+badge = [-11, 61]
 
 [[visual.spots]]
 button = 7
 label = "Tilt Left"
-x = 47.0
-y = 26.9
+x = 45.7
+y = 24.3
 side = "left"
-polygon = [[46.7, 21.4], [50.0, 21.4], [50.0, 32.4], [46.7, 32.4]]
-badge = [42, 31.5]
+polygon = [[44.0, 20.5], [47.3, 20.5], [47.3, 28.1], [44.0, 28.1]]
+badge = [41, 32]
 
 [[visual.spots]]
 button = 8
 label = "Tilt Right"
-x = 56.3
-y = 26.9
+x = 54.3
+y = 24.3
 side = "right"
-polygon = [[53.3, 21.4], [56.7, 21.4], [56.7, 32.4], [53.3, 32.4]]
-badge = [62.5, 31.5]
+polygon = [[52.7, 20.5], [56.0, 20.5], [56.0, 28.1], [52.7, 28.1]]
+badge = [62, 32]
 
 [[visual.spots]]
 button = 9
 label = "Profile Cycle"
-x = 51.7
-y = 38.8
+x = 50.0
+y = 37.1
 side = "right"
-polygon = [[48.0, 36.2], [55.3, 36.2], [55.3, 41.4], [48.0, 41.4]]
-badge = [51.7, 38.8]
+polygon = [[46.3, 35.2], [53.7, 35.2], [53.7, 39.0], [46.3, 39.0]]
+badge = [50, 40]
 
 [[visual.spots]]
 button = 10
 label = "DPI Up"
 x = 36.0
-y = 13.6
+y = 13.3
 side = "left"
-polygon = [[32.0, 10.0], [40.0, 10.0], [40.0, 17.1], [32.0, 17.1]]
-badge = [27, 12.5]
+polygon = [[33.3, 11.9], [38.7, 11.9], [38.7, 14.8], [33.3, 14.8]]
+badge = [27, 13]
 
 [[visual.spots]]
 button = 11
 label = "DPI Down"
-x = 34.7
-y = 22.6
+x = 34.3
+y = 21.9
 side = "left"
-polygon = [[30.7, 19.0], [38.7, 19.0], [38.7, 26.2], [30.7, 26.2]]
-badge = [25, 23.5]
-
+polygon = [[31.7, 20.5], [37.0, 20.5], [37.0, 23.3], [31.7, 23.3]]
+badge = [24, 25]

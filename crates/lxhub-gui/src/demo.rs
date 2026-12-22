@@ -1,8 +1,9 @@
 //! Opt-in virtual demo device for hardware-less previews, screenshots and UI tests.
 //!
-//! Enabled with `LXHUB_DEMO_DEVICE=<model-id>` (for example `LXHUB_DEMO_DEVICE=g903-hero`).
-//! The demo worker never touches `/dev/hidraw*`, Sysfs or PipeWire: it answers the
-//! same worker [`Command`] messages as the real HID++ worker and publishes the same
+//! Enabled with `LXHUB_DEMO_DEVICE=<model-id>`; `LXHUB_DEMO_DEVICE=1` selects the
+//! default model, Logitech G502 X PLUS (`g502x-plus`). The demo worker never
+//! touches `/dev/hidraw*`, Sysfs or PipeWire: it answers the same worker
+//! [`Command`] messages as the real HID++ worker and publishes the same
 //! [`Event`]s, so the unmodified frontend renders a fully populated, interactive
 //! device built from the real TOML descriptor. Values are synthetic demo data.
 
@@ -23,7 +24,8 @@ use crate::worker::Emitter;
 
 /// Pseudo path used for the virtual device in the device switcher.
 pub const DEMO_PATH: &str = "demo://lxhub-virtual-device";
-const DEFAULT_MODEL: &str = "g903-hero";
+/// Default model for demo mode: Logitech G502 X PLUS (8-zone RGB, 11 buttons).
+pub const DEFAULT_MODEL: &str = "g502x-plus";
 
 /// Spawns the demo worker thread (used instead of the HID++ worker when the
 /// `LXHUB_DEMO_DEVICE` environment variable is set).
@@ -54,14 +56,16 @@ impl DemoWorker {
     fn new(emitter: Emitter, model: String) -> Self {
         let registry = DeviceRegistry::load_default().ok();
         let requested = if model.is_empty() { DEFAULT_MODEL.to_string() } else { model };
-        let descriptor = registry
-            .as_ref()
-            .and_then(|registry| registry.get(&requested))
-            .cloned()
+        let find_mouse = |id: &str| {
+            registry
+                .as_ref()
+                .and_then(|registry| registry.get(id))
+                .cloned()
+        };
+        let descriptor = find_mouse(&requested)
+            .or_else(|| find_mouse(DEFAULT_MODEL))
             .or_else(|| {
-                registry
-                    .as_ref()
-                    .and_then(|registry| {
+                registry.as_ref().and_then(|registry| {
                     registry
                         .devices()
                         .iter()
@@ -70,6 +74,7 @@ impl DemoWorker {
                 })
             });
 
+        let has_descriptor = descriptor.is_some();
         let mut capabilities = descriptor
             .as_ref()
             .and_then(|d| d.capabilities().ok())
@@ -82,21 +87,29 @@ impl DemoWorker {
             .map(|visual| (visual.photo_url.clone(), visual.spots.clone()))
             .unwrap_or((None, Vec::new()));
 
-        // The demo device always advertises the features it can simulate.
-        capabilities.dpi = lxhub_core::DpiRange::new(100, 25600, 50);
-        capabilities.polling_rates = vec![
-            PollingRate::Hz125,
-            PollingRate::Hz250,
-            PollingRate::Hz500,
-            PollingRate::Hz1000,
-        ];
-        capabilities.has_smartshift = false;
-        // The demo device always exposes five onboard slots so empty-slot flows
-        // (create / init / copy) can be exercised regardless of the descriptor.
-        capabilities.onboard_profiles = 5;
-        let max_profiles = 5;
+        if !has_descriptor {
+            // Without a descriptor the generic demo mouse advertises base mouse
+            // features only; descriptor-backed models keep exactly what they declare
+            // (no RGB on non-RGB mice, single-slot mice stay single-slot, etc.).
+            capabilities.dpi = lxhub_core::DpiRange::new(100, 25600, 50);
+            capabilities.polling_rates = vec![
+                PollingRate::Hz125,
+                PollingRate::Hz250,
+                PollingRate::Hz500,
+                PollingRate::Hz1000,
+            ];
+            capabilities.has_smartshift = false;
+            capabilities.onboard_profiles = 5;
+        }
+        let max_profiles = capabilities.onboard_profiles.max(1);
+        let connection = match descriptor.as_ref() {
+            Some(d) if !d.wireless_pids.is_empty() || !d.receiver_pids.is_empty() => "LIGHTSPEED · demo",
+            Some(_) => "USB · demo",
+            None => "demo",
+        }
+        .to_string();
 
-        let profiles = default_profiles(&model_id, &spots, capabilities.has_gshift);
+        let profiles = default_profiles(&model_id, &spots, capabilities.has_gshift, max_profiles);
         let active = 0u8;
 
         let snapshot = DeviceSnapshot {
@@ -104,7 +117,7 @@ impl DemoWorker {
             device_name: format!("{model_name} (demo)"),
             model_id: model_id.clone(),
             model_name,
-            connection: "LIGHTSPEED · demo".into(),
+            connection,
             firmware: "43.01.0007 · 14.02.0000".into(),
             capabilities,
             battery: Some(BatteryReading { percent: Some(78), status: BatteryStatus::Discharging }),
@@ -403,10 +416,16 @@ impl DemoWorker {
                 self.snapshot.wheel_inverted = inverted;
                 self.emit(Event::Snapshot(self.snapshot.clone()));
             }
-            Command::ApplyLighting { .. } => {
-                // Lighting is applied immediately on the virtual device; the UI keeps
-                // its own managed colour/effect selection, so a short confirmation is enough.
-                self.toast("Lighting applied to demo device", false);
+            Command::ApplyLighting { zone, .. } => {
+                if self.snapshot.capabilities.rgb_zones == 0 {
+                    self.toast("this model has no RGB lighting", true);
+                } else if zone >= self.snapshot.capabilities.rgb_zones {
+                    self.toast(format!("zone {} is not present on this model", zone + 1), true);
+                } else {
+                    // Lighting is applied immediately on the virtual device; the UI keeps
+                    // its own managed colour/effect selection, so a short confirmation is enough.
+                    self.toast("Lighting applied to demo device", false);
+                }
             }
             Command::RefreshAudio => self.emit(Event::Snapshot(self.snapshot.clone())),
             Command::BuildDiagnostics => {
@@ -466,17 +485,20 @@ impl DemoWorker {
             &self.model_id,
             &self.snapshot.spots,
             self.snapshot.capabilities.has_gshift,
+            self.max_profiles,
         )
     }
 }
 
 /// Factory-style profiles for the demo device, derived from the model's
 /// declared button labels so every supported mouse previews a sensible
-/// per-model layout instead of a hardcoded 11-button table.
+/// per-model layout instead of a hardcoded 11-button table. Up to three
+/// profiles are populated; single-slot models only get their one slot.
 fn default_profiles(
     model_id: &str,
     spots: &[lxhub_devices::ButtonSpotDef],
     has_gshift: bool,
+    max_profiles: u8,
 ) -> Vec<Profile> {
     let _ = model_id;
     let dpi_default = |dpi: u16| DpiLevel::uniform(dpi);
@@ -554,7 +576,7 @@ fn default_profiles(
         lighting: LightingConfig { brightness: 100, effect: LightingEffect::Off },
     };
 
-    vec![
+    let profiles = [
         profile(
             0,
             "FPS Apex",
@@ -585,7 +607,9 @@ fn default_profiles(
             primary,
             shifted,
         ),
-    ]
+    ];
+    let count = usize::from(max_profiles.max(1)).min(profiles.len());
+    profiles.into_iter().take(count).collect()
 }
 
 #[cfg(test)]
@@ -615,7 +639,7 @@ mod tests {
             "Left Click", "Right Click", "Wheel Click", "Back", "DPI Shift", "Forward",
             "Tilt Left", "Tilt Right", "Profile Cycle", "DPI Up", "DPI Down",
         ];
-        let profiles = default_profiles("g502x", &test_spots(&labels), true);
+        let profiles = default_profiles("g502x", &test_spots(&labels), true, 5);
         assert_eq!(profiles.len(), 3);
         assert_eq!(
             profiles.iter().map(|p| p.index).collect::<Vec<_>>(),
@@ -636,18 +660,20 @@ mod tests {
     #[test]
     fn demo_profiles_follow_each_models_button_count() {
         let labels5 = ["Left Click", "Right Click", "Wheel Click", "Back", "Forward"];
-        let profiles = default_profiles("g-pro-x-superlight", &test_spots(&labels5), false);
+        let profiles = default_profiles("g-pro-x-superlight", &test_spots(&labels5), false, 1);
+        assert_eq!(profiles.len(), 1);
         assert_eq!(profiles[0].buttons.len(), 5);
         assert!(profiles[0].buttons.iter().all(|b| b.action != ButtonAction::GShift));
         assert!(profiles[0].buttons.iter().any(|b| b.action == ButtonAction::Mouse(MouseAction::Back)));
         let labels6 = ["Left Click", "Right Click", "Wheel Click", "Back", "Forward", "DPI Button"];
-        let profiles = default_profiles("g203-lightsync", &test_spots(&labels6), false);
+        let profiles = default_profiles("g203-lightsync", &test_spots(&labels6), false, 1);
+        assert_eq!(profiles.len(), 1);
         assert_eq!(profiles[0].buttons.len(), 6);
         assert!(profiles[0].buttons.iter().any(|b| b.action == ButtonAction::Mouse(MouseAction::DpiCycle)));
 
         // A DPI-only mouse with G-Shift keeps its left click intact and moves the
         // G-Shift layer onto the auxiliary DPI button instead.
-        let profiles = default_profiles("g305-lightspeed", &test_spots(&labels6), true);
+        let profiles = default_profiles("g305-lightspeed", &test_spots(&labels6), true, 1);
         let buttons = &profiles[0].buttons;
         assert_eq!(buttons[0].action, ButtonAction::Mouse(MouseAction::Left));
         assert_eq!(buttons[5].action, ButtonAction::GShift);
@@ -660,5 +686,41 @@ mod tests {
         assert_eq!(clamp_dpi(range, 800), 800);
         assert_eq!(clamp_dpi(range, 805), 800);
         assert_eq!(clamp_dpi(range, u16::MAX), 25600);
+    }
+
+    #[test]
+    fn demo_defaults_to_g502x_plus_with_eight_rgb_zones() {
+        let worker = DemoWorker::new(Box::new(|_| {}), String::new());
+        assert_eq!(worker.model_id, "g502x-plus");
+        assert_eq!(worker.snapshot.model_name, "Logitech G502 X PLUS");
+        assert_eq!(worker.snapshot.capabilities.rgb_zones, 8);
+        assert_eq!(worker.snapshot.capabilities.button_count, 11);
+        assert_eq!(worker.snapshot.capabilities.onboard_profiles, 5);
+        assert_eq!(worker.profiles.len(), 3);
+        assert_eq!(worker.snapshot.buttons.len(), 11);
+        assert_eq!(worker.snapshot.photo_url.as_deref(), Some("/mice/g502x-plus.svg"));
+    }
+
+    #[test]
+    fn demo_models_without_rgb_have_no_lighting_zones_or_extra_slots() {
+        let worker = DemoWorker::new(Box::new(|_| {}), "g502x".into());
+        assert_eq!(worker.model_id, "g502x");
+        assert_eq!(worker.snapshot.capabilities.rgb_zones, 0);
+        assert_eq!(worker.max_profiles, 5);
+        assert_eq!(worker.snapshot.connection, "USB · demo");
+
+        let wireless = DemoWorker::new(Box::new(|_| {}), "g502x-lightspeed".into());
+        assert_eq!(wireless.snapshot.capabilities.rgb_zones, 0);
+        assert_eq!(wireless.snapshot.connection, "LIGHTSPEED · demo");
+
+        // Single-slot models keep exactly one profile slot instead of inheriting five.
+        let single_slot = DemoWorker::new(Box::new(|_| {}), "g-pro-x-superlight".into());
+        assert_eq!(single_slot.max_profiles, 1);
+        assert_eq!(single_slot.profiles.len(), 1);
+        assert_eq!(single_slot.snapshot.capabilities.rgb_zones, 0);
+
+        // An unknown id falls back to the documented default model, not another mouse.
+        let fallback = DemoWorker::new(Box::new(|_| {}), "no-such-model".into());
+        assert_eq!(fallback.model_id, DEFAULT_MODEL);
     }
 }

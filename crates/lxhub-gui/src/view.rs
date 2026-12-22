@@ -1412,6 +1412,7 @@ mod tests {
     fn every_supported_mouse_has_unique_bundled_graphic_and_readable_spots() {
         use std::collections::HashMap;
         use std::fs;
+        use std::hash::{DefaultHasher, Hash, Hasher};
         use std::path::Path;
 
         let registry = lxhub_devices::DeviceRegistry::load_default().expect("registry loads");
@@ -1422,6 +1423,7 @@ mod tests {
             .collect();
         assert_eq!(mice.len(), 19, "all supported mouse models are covered");
         let mut graphics: HashMap<&str, &str> = HashMap::new();
+        let mut graphic_content: HashMap<u64, &str> = HashMap::new();
         for descriptor in &mice {
             let visual = descriptor
                 .visual
@@ -1446,8 +1448,40 @@ mod tests {
                 .join(photo.trim_start_matches('/'));
             let svg = fs::read_to_string(&file)
                 .unwrap_or_else(|err| panic!("{} missing {}: {err}", descriptor.id, file.display()));
+            let mut content_hash = DefaultHasher::new();
+            svg.hash(&mut content_hash);
+            assert!(
+                graphic_content
+                    .insert(content_hash.finish(), descriptor.id.as_str())
+                    .is_none(),
+                "{} duplicates another model's schematic content",
+                descriptor.id
+            );
             assert!(svg.contains("viewBox=\"0 0 300 420\""), "{} aspect box", descriptor.id);
             assert!(!svg.contains("href=\"http") && !svg.contains("url(http") && !svg.contains("https://"), "{} offline", descriptor.id);
+
+            // Every physically present RGB zone must be a declared layer in the
+            // schematic, and models without RGB must not declare any light layer.
+            let mut zones: Vec<u8> = svg
+                .split("data-zone=\"")
+                .skip(1)
+                .filter_map(|rest| rest.split('"').next())
+                .filter_map(|value| value.parse::<u8>().ok())
+                .collect();
+            zones.sort_unstable();
+            zones.dedup();
+            let expected_zones: Vec<u8> = (0..descriptor.rgb_zones).collect();
+            assert_eq!(
+                zones, expected_zones,
+                "{} RGB zone layers must match descriptor rgb_zones = {}",
+                descriptor.id, descriptor.rgb_zones
+            );
+            assert_eq!(
+                svg.matches("class=\"rgb-zone\"").count(),
+                usize::from(descriptor.rgb_zones),
+                "{} must declare exactly one layer per RGB zone",
+                descriptor.id
+            );
 
             let count = usize::from(descriptor.button_count);
             assert_eq!(visual.spots.len(), count, "{} spot count", descriptor.id);
@@ -1492,5 +1526,19 @@ mod tests {
             assert!(view.gshift_buttons.len() == count);
         }
         assert_eq!(graphics.len(), 19);
+    }
+
+    #[test]
+    fn g502x_plus_is_the_demo_default_with_eight_light_layers() {
+        let registry = lxhub_devices::DeviceRegistry::load_default().expect("registry loads");
+        let device = registry
+            .get(crate::demo::DEFAULT_MODEL)
+            .expect("default demo model resolves");
+        assert_eq!(device.id, "g502x-plus");
+        assert_eq!(device.name, "Logitech G502 X PLUS");
+        assert_eq!(device.rgb_zones, 8);
+        let visual = device.visual.as_ref().expect("visual metadata");
+        assert_eq!(visual.photo_url.as_deref(), Some("/mice/g502x-plus.svg"));
+        assert_eq!(visual.spots.len(), usize::from(device.button_count));
     }
 }
