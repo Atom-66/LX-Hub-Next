@@ -47,14 +47,14 @@ Skrypt jest publiczny i można go przejrzeć przed uruchomieniem pod adresem
 - **Polling rate** — read and set supported rates through `AdjustableReportRate` (`0x8060`) and extended report rate (`0x8061`), from 125 Hz up to 1000 Hz on most gaming mice and up to 2000 Hz where the descriptor/device supports it.
 - **Assignments & G-Shift** — editable Primary and G-Shift layers covering mouse buttons/clicks, media keys, keyboard combos and hardware DPI/profile actions. Macro action tokens can be stored, but macro playback is not wired yet.
 - **Onboard profiles** — read, decode, copy, export, import, auto-initialize empty slots, back up, restore and encode profile formats 2, 3 and 4 (CRC-16/CCITT-FALSE, sector read/write). Exported profiles use a native LX-Hub-Next file, with `.g502profile` import support.
-- **Audio & PipeWire** — 5-band equalizer matching Logitech G HUB's curve (`80 / 240 / 750 / 2200 / 6600 Hz`, bipolar `-12` to `+12 dB`) applied through a managed per-device PipeWire filter-chain graph. Explicit sink/source routing, playback volume/mute, sidetone, microphone gain/mute and supported auto-sleep controls are available; a `pactl` PipeWire/PulseAudio mixer fallback covers controls not exposed over HID++ and devices without a HID++ interface.
+- **Audio & PipeWire** — 5-band equalizer matching Logitech G HUB's curve (`80 / 240 / 750 / 2200 / 6600 Hz`, bipolar `-12` to `+12 dB`) loaded live into the running PipeWire daemon through `pw-cli` without overwriting user PipeWire configuration. The Equalizer page pairs a live frequency-response chart with draggable bands; moving a band updates the running filter chain through `pw-cli set-param` while audio plays, routes playback streams from the selected physical sink through the graph and back, and removes the virtual sink on a flat curve, disconnect or exit. Selected sink/source, EQ profile and curve are restored after reconnect and app restart. Explicit sink/source routing, playback volume/mute, sidetone, microphone gain/mute and supported auto-sleep controls are available; a `pactl` PipeWire/PulseAudio mixer fallback covers controls not exposed over HID++ and devices without a HID++ interface.
 - **G-series keyboards** — HID++ Game Mode (`0x4522`), G-Keys (`0x8010`), M-Keys (`0x8020`), brightness/effects through `ColorLedEffects` (`0x8070`) and basic per-key RGB through `0x8081`, shown only when the device exposes the capability. Protocol handlers are covered by mock-transport tests; physical-hardware verification varies by model.
 - **Strict capability-driven UI** — unsupported controls are hidden instead of being faked. Lighting is hidden when neither RGB zones nor per-key RGB are exposed, battery when `!has_battery`, G-Shift when `!has_gshift`, and keyboard/audio controls follow live or descriptor capabilities.
 - **Universal device asset manager & live lighting preview** — real Logitech G HUB device renders, button marker metadata and model-specific RGB zone masks drive every visual surface. The app fetches packs at the user's request from the OpenLogi asset mirror (`https://assets.openlogi.org`, validated by size/SHA-256 and image dimensions) into a per-user cache (`$XDG_DATA_HOME/lxhub/assets`) or imports them from a local G HUB installation, serves them offline through a restricted `lxasset://` protocol, and never redistributes them in source or release artifacts. Each RGB zone has an original mask aligned to the physical light guide; the preview paints per-zone colour, brightness, effect and period (off, static, breathing, cycle, wave) at a throttled 30 fps loop, clicking a lit area selects that zone, and SVG/PNG masks scale with the device box so window resizing never drifts. Button pages show real front + side renders with clickable hotspots taken from Logitech's button metadata; keyboards use the same engine on their Lighting page. Devices without physical lighting never show the tab. Settings → Device visuals offers **Refresh asset packs** and **Import** from a local G HUB depot/extracted folder; proxy/offline use is supported after the first sync. Models whose markers or lighting zones still need hardware verification keep `partial` status and are tracked in [`docs/device-assets.md`](docs/device-assets.md).
 - **Localization** — English is the default interface language; Polish is available from a persistent switcher (saved under `lxhub.language`).
 - **Automation & live lighting** — animated effects driven by color wave, DPI state, PipeWire screen/audio sampling and a Valve GSI HTTP server on `127.0.0.1`. Rules can match the GSI game name to switch onboard profiles or lighting; focused-window detection is not wired yet, so process and Steam app ID triggers are schema-only and disabled in the UI.
 - **Macro library, recorder & Button Spy** — local macro library, step editor, key/mouse binding storage, passive input recording and physical-button Button Spy. **Macro playback and input grabbing are not implemented yet**; saved macros and button bindings are not executed by LX-Hub-Next, and uinput injection is not wired to a playback engine.
-- **Updates & notifications** — an opt-in button checks GitHub Releases only when clicked; no background update polling. It reports precise errors, shows the release notes, selects the package for the system architecture and installation type, updates AppImage installs in place after SHA-256 verification, and prints the correct package-manager command for deb, RPM, AUR and source installs. Optional freedesktop desktop notifications via D-Bus announce profile and DPI stage changes.
+- **Automatic updates & notifications** — checks GitHub Releases after startup and every 6 hours in the background, with stable and prerelease channels, a discreet in-app banner and a Settings update card showing current/available versions, release notes and download/install progress. Settings control automatic checking, downloading and installing; downloads are cancellable and verified. AppImage installs use the signed Tauri Updater (minisign signatures, cached package, atomic replace, previous-AppImage backup and rollback); deb/RPM/AUR/source installs never bypass the system package manager and show the exact package-manager command instead. Optional freedesktop desktop notifications via D-Bus announce profile and DPI stage changes.
 - **Diagnostics** — privacy-safe hardware / HID++ / udev report with one-click copy; no serial numbers or raw descriptor dumps.
 - **Modular TOML descriptors** — devices live in `devices/*.toml` (mice), `devices/audio/*.toml` (audio) and `devices/keyboards/*.toml` (keyboards); add a supported model without touching core code.
 
@@ -167,9 +167,9 @@ curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall
 curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall --purge
 
 # Manual package links (verified by SHA256SUMS.txt and its Ed25519 signature)
-sudo apt install ./LX-Hub-Next_0.7.0_amd64.deb
-sudo dnf install ./LX-Hub-Next-0.7.0-1.x86_64.rpm
-chmod +x LX-Hub-Next_0.7.0_amd64.AppImage && ./LX-Hub-Next_0.7.0_amd64.AppImage
+sudo apt install ./LX-Hub-Next_0.8.0_amd64.deb
+sudo dnf install ./LX-Hub-Next-0.8.0-1.x86_64.rpm
+chmod +x LX-Hub-Next_0.8.0_amd64.AppImage && ./LX-Hub-Next_0.8.0_amd64.AppImage
 ```
 
 The public installer script is readable before running at
@@ -200,31 +200,30 @@ cargo build --release --workspace
 
 ## Updates
 
-The About page checks GitHub Releases only when you click **Check for updates**;
-nothing polls in the background. The checker lists published releases, picks
-the newest SemVer release compatible with the installed version (prereleases
-only for prerelease installs, drafts ignored), and resolves the asset for the
-current architecture and installation format from `update-manifest.json`:
-AppImage installs are downloaded to a temporary file, verified against the
-published SHA-256 and ELF header, and swapped in atomically before a restart;
-deb, RPM, AUR and source installs show the exact package-manager command.
-Configuration, profiles and other user data stay outside the replaced package.
-The deb/rpm/AppImage packages also ship the canonical `lxhub-gui.desktop` entry
-(Name=LX-Hub-Next, Icon=lxhub-gui, StartupWMClass=lxhub-gui, matching the GTK
-Wayland app id and X11 WM_CLASS); one-command installers remove legacy
-`pl.atomicmc.lxhub.desktop`/`LX-Hub.desktop` files and stale `/usr/local` copies,
-refresh desktop/icon/KDE caches and preserve user settings, profiles, autostart
-choice and asset cache.
-Errors are reported precisely (offline, GitHub unavailable, API rate limit,
-invalid repository, no releases, TLS certificate, invalid API response,
-missing compatible package, download/install failure) and logged without
-secrets to `~/.config/lx-hub/update.log`.
+LX-Hub-Next checks for updates in the background — once after a short delay at
+startup and then every six hours — and also from **Settings → Updates** or the
+About page. The check never blocks the UI; errors are logged to
+`~/.config/lx-hub/update.log` and surfaced only in the update card. Settings
+control automatic checking, automatic downloading, automatic installation and
+the release channel (`stable` or `prerelease`), persisted in
+`~/.config/lx-hub/updates.json`.
 
-Releases are built by `.github/workflows/release.yml` when a `v<version>` tag
-is pushed; the workflow validates the version across `Cargo.toml`,
-`tauri.conf.json` and the frontend, runs the test suite, builds deb/RPM/AppImage
-bundles, verifies each package launches with the expected version, and
-publishes the checksums and update manifest with the GitHub Release.
+For **AppImage** installs, updates use the official Tauri Updater with minisign
+signature verification against the release's `latest.json` and
+`LX-Hub-Next_<version>_amd64.AppImage.sig`. Downloads show progress and can be
+cancelled; the previous AppImage is backed up beside the running file before an
+atomic replacement so a broken release can be rolled back from the update
+card. User configuration, profiles and device assignments are kept untouched.
+
+For **deb, RPM, AUR/source and other package-manager installs**, the app reports
+the available version and the correct package-manager command, and never
+silently replaces system-managed files. The release workflow publishes deb,
+RPM, AppImage, source archive, signed `latest.json`/AppImage `.sig`, checksums
+and Ed25519-signed `SHA256SUMS.txt` for every stable `v<version>` tag.
+
+Headless verification commands are available for automation:
+`lxhub-gui --update-check`, `--update-install`, `--update-rollback`,
+`--update-settings-get` and `--update-settings-set '<json>'`.
 
 ## udev setup
 

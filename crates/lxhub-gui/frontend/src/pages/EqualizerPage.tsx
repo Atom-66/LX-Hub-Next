@@ -182,7 +182,7 @@ export function EqualizerPage() {
           <Card className="!rounded-xl !p-3.5">
             <SectionTitle
               title={t("Frequency response")}
-              subtitle={t("Curve preview updates while dragging; +12 dB to -12 dB, 20 Hz to 20 kHz.")}
+              subtitle={t("Combined response of all bands; band sliders set each stage.")}
               right={
                 <span className="font-mono text-[11px] text-inkMuted">
                   {audio.eqBands} {t("bands")}
@@ -192,9 +192,9 @@ export function EqualizerPage() {
             <EqCurve labels={audio.eqLabels} gains={normalizedDraft} activeIndex={activeBand} />
           </Card>
 
-          <Card className="!rounded-xl !p-3.5">
-            <div className="overflow-x-auto pb-1">
-              <div className="mx-auto flex min-w-max items-start justify-center gap-2 sm:gap-4">
+          <Card className="flex flex-1 flex-col !rounded-xl !p-3.5">
+            <div className="flex flex-1 items-center overflow-x-auto py-1">
+              <div className="mx-auto flex min-w-max items-start justify-center gap-2 sm:gap-5">
                 {audio.eqLabels.map((label, index) => {
                   const value = normalizedDraft[index] ?? 0;
                   const freq = parseBandFrequency(label);
@@ -208,7 +208,7 @@ export function EqualizerPage() {
                       <span
                         className={cn(
                           "h-4 text-center font-mono text-[11px] leading-4",
-                          value === 0 ? "text-inkFaint" : "text-accent",
+                          value === 0 ? "text-inkMuted" : "text-accent",
                         )}
                       >
                         {value > 0 ? `+${value}` : value} dB
@@ -231,7 +231,7 @@ export function EqualizerPage() {
                           "h-4 text-center font-mono text-[10px] leading-4",
                           activeBand === index ? "text-ink" : "text-inkMuted",
                         )}
-                        title={`${freq} Hz`}
+                        title={`${formatFrequency(freq)} Hz`}
                       >
                         {formatFrequency(freq)} Hz
                       </span>
@@ -240,7 +240,7 @@ export function EqualizerPage() {
                 })}
               </div>
             </div>
-            <p className="mt-2 text-[11px] leading-relaxed text-inkFaint">
+            <p className="mt-2 text-[11px] leading-relaxed text-inkMuted">
               {audio.eqActive
                 ? t("Playing audio from the selected output is routed through the live filter chain; the physical device and its volume/mute controls stay unchanged.")
                 : flat

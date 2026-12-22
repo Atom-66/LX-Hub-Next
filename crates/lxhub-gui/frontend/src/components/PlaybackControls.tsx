@@ -23,8 +23,6 @@ export function PlaybackControls() {
   if (audio.sinks.length === 0) return null;
 
   const hasSink = audio.selectedSink.length > 0;
-  const selectedLabel =
-    audio.sinks.find((node) => node.name === audio.selectedSink)?.label ?? audio.selectedSink;
   const commitVolume = () => {
     if (hasSink && volumeDraft !== audio.outputVolume) {
       void call(api.setOutputVolume(volumeDraft));
@@ -69,9 +67,6 @@ export function PlaybackControls() {
             onKeyUp={commitVolume}
             className="mt-2 w-full accent-accent"
           />
-          <div className="mt-1 truncate text-[11px] text-inkFaint" title={audio.selectedSink}>
-            {selectedLabel}
-          </div>
         </div>
       ) : (
         <p className="text-xs leading-relaxed text-inkFaint">

@@ -6,8 +6,8 @@ import {
   EQ_MAX_FREQ,
   EQ_MIN_DB,
   EQ_MIN_FREQ,
-  eqResponseDb,
   eqCurvePoints,
+  eqResponseDb,
   formatFrequency,
   parseBandFrequency,
 } from "./eqCurve";
@@ -18,7 +18,7 @@ const MARGIN = { top: 14, right: 14, bottom: 26, left: 38 };
 const PLOT_W = WIDTH - MARGIN.left - MARGIN.right;
 const PLOT_H = HEIGHT - MARGIN.top - MARGIN.bottom;
 
-const FREQ_TICKS = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
+const FREQ_TICKS = [20, 50, 100, 200, 500, 1000, 2000, 5000, 20000];
 const DB_TICKS = [12, 6, 0, -6, -12];
 
 function xForFreq(freq: number): number {
@@ -173,19 +173,6 @@ export function EqCurve({
           />
         </g>
       ))}
-      <text x={MARGIN.left + 6} y={MARGIN.top + 14} fontSize="10" fill="#94a3b8" fontFamily="JetBrains Mono, monospace">
-        dB
-      </text>
-      <text
-        x={MARGIN.left + PLOT_W - 4}
-        y={HEIGHT - 7}
-        textAnchor="end"
-        fontSize="10"
-        fill="#94a3b8"
-        fontFamily="JetBrains Mono, monospace"
-      >
-        Hz
-      </text>
     </svg>
   );
 }

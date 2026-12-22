@@ -274,7 +274,7 @@ impl DemoWorker {
     fn audio_snapshot_key(&self) -> String {
         let s = &self.snapshot;
         format!(
-            "{:?}|{:?}|{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            "{:?}|{:?}|{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
             s.eq_active,
             s.eq_gains,
             s.eq_profiles
@@ -290,7 +290,10 @@ impl DemoWorker {
             s.surround_enabled,
             s.selected_sink,
             s.selected_source,
-            format!("{}|{}|{}|{}", s.node_error, s.eq_error, s.audio_sinks.len(), s.audio_sources.len())
+            s.node_error,
+            s.eq_error,
+            s.audio_sinks.len(),
+            s.audio_sources.len()
         )
     }
 

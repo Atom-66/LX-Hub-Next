@@ -136,7 +136,7 @@ export function ProfileToolbar({
                 "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40",
                 activeProfile
                   ? "border-accent/70 bg-accent/15 text-accent"
-                  : "border-line bg-panel/60 text-inkMuted hover:border-lineStrong hover:text-ink",
+                  : "border-lineStrong bg-panel/60 text-ink hover:border-accent/50 hover:text-accentSoft",
               )}
             >
               <span className="max-w-[130px] truncate">
@@ -146,7 +146,7 @@ export function ProfileToolbar({
                 className={cn(
                   "rounded border px-1 py-0.5 font-mono text-[9px] font-medium",
                   profile.isBuiltin
-                    ? "border-line bg-panel/70 text-inkFaint"
+                    ? "border-lineStrong bg-panel/70 text-inkMuted"
                     : "border-accent/30 bg-accent/10 text-accent",
                 )}
               >

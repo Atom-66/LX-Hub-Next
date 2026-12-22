@@ -1,0 +1,85 @@
+# Changelog
+
+All notable changes to LX-Hub-Next are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/).
+
+## [0.8.0] - 2026-12-22
+
+### Added
+
+- Live PipeWire equalizer graph loaded into the running PipeWire daemon with
+  `pw-cli load-module` (no user PipeWire configuration files are overwritten),
+  with live band gain updates through `pw-cli set-param` while audio is
+  playing.
+- Automatic stream routing from the selected physical playback sink into the
+  equalizer and back, with loop protection so LX-Hub-Next's own virtual nodes
+  are never selected as the physical device.
+- Real-time frequency-response chart on the Equalizer page with logarithmic
+  20 Hz–20 kHz axis, ±12 dB scale, live curve preview while dragging bands,
+  selected-band highlight and dB/frequency readouts.
+- Automatic update system: startup and periodic GitHub Releases checks,
+  stable/prerelease channels, discreet update banner, Settings update card
+  with release notes, download/install progress, cancellation, restart and
+  rollback. AppImage installs use the signed Tauri updater flow; package
+  manager installs are reported with the correct package-manager instructions
+  and never self-install over the system manager.
+- Update preferences (`autoCheck`, `autoDownload`, `autoInstall`, `channel`)
+  persisted atomically in `$XDG_CONFIG_HOME/lx-hub/updates.json`, plus
+  headless `--update-check`, `--update-install`, `--update-rollback`,
+  `--update-settings-get` and `--update-settings-set` commands.
+- Release pipeline publishes signed `latest.json` and AppImage `.sig` updater
+  artifacts alongside deb, rpm, AppImage, source archive, checksums and the
+  existing Ed25519-signed `SHA256SUMS.txt`.
+- Demo mode supports audio descriptors and drives the real PipeWire-backed
+  audio controller for hardware-less UI verification.
+
+### Changed
+
+- Equalizer page redesigned around the curve: compact profile column,
+  playback and routing cards, central chart and five-band slider bank, with
+  reduced empty space, flatter surfaces, clearer contrast and responsive
+  side-by-side/stacked layouts.
+- Microphone page uses the same responsive layout with gain, sidetone,
+  auto-sleep and mute controls and the shared playback/routing cards.
+- Profile management shows custom-only actions only for custom profiles and
+  distinguishes "Reset profile" from "Restore all presets".
+- Playback mute switch is labelled and output volume, microphone gain/mute
+  and node selection are verified against real PipeWire nodes.
+- Audio device matching accepts all USB product IDs declared by a model
+  descriptor, while guarding against ambiguous or unrelated Logitech devices.
+
+### Fixed
+
+- Fixed the equalizer startup failure (`filter-chain exited during startup`,
+  exit status 254) caused by invalid filter-chain configuration: the graph is
+  now generated with real `builtin` biquad filters (`bq_lowshelf`,
+  `bq_peaking`, `bq_highshelf`), serial links between stages and explicit
+  playback sink targets, then validated and loaded into the existing daemon.
+- Flat curves bypass the filter chain and remove the virtual sink instead of
+  leaving an inactive graph around.
+- Graph teardown on flat curve, device disconnect, session close and app exit
+  removes the virtual sink without duplicating nodes on repeated updates.
+- Disconnect/reconnect and app restart restore the selected sink, profile
+  curve and live graph automatically; EQ and profile changes persist without
+  restarting the application.
+- Audio unit tests now cover every supported headset/microphone descriptor,
+  profile persistence, real PipeWire lifecycle (create, live gain update,
+  duplicate check, flat teardown, unplug/replug, restart restore, volume/mute
+  and microphone mixer controls) and UI curve math.
+
+## [0.7.0] - 2026-12-22
+
+### Added
+
+- Verified one-command Linux installer served at
+  `https://lxhub.atomicmc.pl/install.sh` with SHA-256 and Ed25519 signature
+  verification, native package selection, safe upgrade, `--uninstall` and
+  `--purge`.
+
+## [0.6.2] - 2026-12-22
+
+### Fixed
+
+- Compile device descriptors into release binaries and restore package
+  release bundling.

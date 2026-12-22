@@ -536,5 +536,6 @@ export type Message =
   | "Capture gain, mute and headset monitoring use the selected PipeWire capture source."
   | "Adjusts the capture source volume through PipeWire."
   | "Mute the selected capture source."
+  | "Combined response of all bands; band sliders set each stage."
   | "Reset profile"
   | "Restore all presets";

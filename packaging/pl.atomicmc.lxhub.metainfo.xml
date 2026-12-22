@@ -21,10 +21,10 @@
       <li>DPI stage ruler with default/sniper markers, polling rate (including 0x8061 up to 2000 Hz where supported)</li>
       <li>Button assignments with Primary and G-Shift layers</li>
       <li>Onboard profile copy, export, import, auto-initialization, backup, restore and editing</li>
-      <li>Audio controls with a 5-band PipeWire filter-chain EQ graph, explicit routing, playback controls and PipeWire/PulseAudio mixer fallback</li>
+      <li>Live 5-band PipeWire filter-chain EQ with frequency-response chart, automatic stream routing, playback controls and PipeWire/PulseAudio mixer fallback</li>
       <li>G-series keyboard Game Mode, G-Keys, M-Keys and lighting controls including basic 0x8081 per-key RGB where supported</li>
       <li>Automation rules matched by Valve GSI game name, live RGB lighting effects and local macro library/recorder/Button Spy (macro playback and input grabbing not yet implemented)</li>
-      <li>Manual update check on request and opt-in freedesktop desktop notifications</li>
+      <li>Automatic update checks with stable/prerelease channels, in-app download/install progress, signature verification, rollback and optional freedesktop desktop notifications</li>
       <li>Strict capability-driven UI with English and Polish localization</li>
       <li>Privacy-safe diagnostics and bundled offline SVG schematics for 13 mouse models</li>
       <li>Modular devices/**/*.toml descriptors for mice, audio devices and keyboards</li>
@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.8.0" date="2026-12-22">
+      <description>
+        <p>Live PipeWire equalizer: the filter-chain graph is loaded into the running PipeWire daemon without overwriting user configuration, band changes update audio while playing, playback streams route automatically through the selected physical sink, flat curves and disconnects remove the virtual sink, and reconnect/app restart restore the profile and sink. The Equalizer and Microphone pages were redesigned around a frequency-response chart, compact controls and clear profile management. Automatic updates with stable/prerelease channels, signed Tauri Updater for AppImage, cancellable download/cache, rollback, package-manager-aware instructions and update settings are included.</p>
+      </description>
+    </release>
     <release version="0.7.0" date="2026-12-22">
       <description>
         <p>Official one-command installer served at https://lxhub.atomicmc.pl/install.sh: downloads the latest stable GitHub Release, verifies the signed SHA-256 checksums with an Ed25519 key, selects the native package (Arch .pkg.tar.zst via pacman, Fedora .rpm via dnf, Debian/Ubuntu .deb via apt, AppImage fallback), migrates older unmanaged installs, preserves user profiles/settings and supports --uninstall / --purge. Release pipeline now builds and publishes the Arch package plus signed checksums automatically.</p>

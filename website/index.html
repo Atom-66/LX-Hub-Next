@@ -464,7 +464,7 @@ section + section{border-top:1px solid var(--color-border)}
     <div class="section-head">
       <span class="eyebrow">Screenshots</span>
       <h2>Inside LX-Hub-Next.</h2>
-      <p>Real captures of the LX-Hub-Next desktop app running on Linux with the Logitech G502 X PLUS demo device across the Sensitivity, Profiles, Buttons and Lighting views. Device renders come from Logitech G HUB asset packs loaded into LX-Hub-Next's local cache, with original RGB zone masks aligned to the physical light strip for live per-zone previews.</p>
+      <p>Real captures of the LX-Hub-Next desktop app running on Linux with the Logitech G502 X PLUS and G PRO X Gaming Headset demo devices across the Sensitivity, Profiles, Buttons, Lighting, Equalizer and Microphone views. Device renders come from Logitech G HUB asset packs loaded into LX-Hub-Next's local cache, with original RGB zone masks aligned to the physical light strip for live per-zone previews. The Equalizer capture shows the live PipeWire curve and band sliders with the Bass profile active.</p>
     </div>
     <div class="gallery">
       <figure class="shot shot-main">
@@ -491,6 +491,18 @@ section + section{border-top:1px solid var(--color-border)}
         </div>
         <figcaption><span class="fig-index">04</span>Lighting — eight per-zone controls for the G502 X PLUS; each zone paints its own colour and effect over the real G HUB render, with the strip glowing exactly along the physical light guide (magenta, violet and cyan zones shown).</figcaption>
       </figure>
+      <figure class="shot">
+        <div class="shot-frame">
+          <img src="app-equalizer.png?v=1" width="1600" height="1000" loading="lazy" decoding="async" alt="LX-Hub-Next Equalizer page for the Logitech G PRO X Gaming Headset demo device: live frequency-response chart, five band sliders with the Bass profile active, profiles, playback and PipeWire routing cards" onload="this.closest('.shot').classList.add('is-loaded')" onerror="this.closest('.shot').remove()" />
+        </div>
+        <figcaption><span class="fig-index">05</span>Equalizer — live PipeWire filter-chain curve with a frequency-response chart, draggable ±12 dB bands, profile management and explicit playback/capture routing without overwriting user PipeWire configuration.</figcaption>
+      </figure>
+      <figure class="shot">
+        <div class="shot-frame">
+          <img src="app-microphone.png?v=1" width="1600" height="1000" loading="lazy" decoding="async" alt="LX-Hub-Next Microphone page for the Logitech G PRO X Gaming Headset demo device: input gain and sidetone sliders, mute control, playback volume and PipeWire capture/playback routing" onload="this.closest('.shot').classList.add('is-loaded')" onerror="this.closest('.shot').remove()" />
+        </div>
+        <figcaption><span class="fig-index">06</span>Microphone — capture gain, mute, sidetone, playback volume and PipeWire source/sink routing in the same responsive audio layout.</figcaption>
+      </figure>
     </div>
   </div>
 </section>
@@ -505,7 +517,7 @@ section + section{border-top:1px solid var(--color-border)}
     <div class="compat" aria-label="Platform compatibility">
       <div class="compat-item"><b>Linux · /dev/hidraw*</b><span>Direct HID++ access, no proprietary daemon</span></div>
       <div class="compat-item"><b>HID++ 2.0 / 4.2</b><span>Short and long report framing</span></div>
-      <div class="compat-item"><b>PipeWire / PulseAudio</b><span>Managed 5-band EQ and audio routing</span></div>
+      <div class="compat-item"><b>PipeWire / PulseAudio</b><span>Live 5-band EQ, chart and audio routing</span></div>
       <div class="compat-item"><b>Rust + Tauri v2</b><span>Native desktop app, zero telemetry</span></div>
     </div>
     <div class="cards">
@@ -519,7 +531,7 @@ section + section{border-top:1px solid var(--color-border)}
       </article>
       <article class="card">
         <div><h3>6 audio devices</h3><div class="pid">devices/audio/*.toml</div></div>
-        <p class="card-copy">Five headsets with a 5-band equalizer managed as a per-device PipeWire filter-chain graph (80 / 240 / 750 / 2200 / 6600 Hz, −12 to +12 dB), plus the Blue Yeti microphone via the PipeWire mixer.</p>
+        <p class="card-copy">Five headsets with a live 5-band Equalizer page (frequency-response chart, 80 / 240 / 750 / 2200 / 6600 Hz, −12 to +12 dB) loaded into the running PipeWire filter chain without touching user config, with automatic stream routing, flat-curve bypass and per-device profiles. The Blue Yeti microphone uses the PipeWire mixer.</p>
         <div class="spec-row">
           <span class="badge on">5-band PipeWire EQ</span>
           <span class="badge">Explicit routing</span>
@@ -684,8 +696,8 @@ section + section{border-top:1px solid var(--color-border)}
       </article>
       <article class="feature">
         <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3z"/><path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg></div>
-        <h3>Audio EQ &amp; PipeWire</h3>
-        <p>A 5-band EQ managed as a per-device PipeWire filter-chain graph (80 / 240 / 750 / 2200 / 6600 Hz, bipolar −12 to +12 dB), with explicit sink/source routing, playback volume/mute, sidetone, mic gain/mute, auto-sleep and a <code>pactl</code> mixer fallback for devices like the Blue Yeti.</p>
+        <h3>Live Audio EQ &amp; PipeWire</h3>
+        <p>A 5-band EQ loaded live into the running PipeWire daemon with a frequency-response chart and draggable bands (80 / 240 / 750 / 2200 / 6600 Hz, ±12 dB). Band changes update the playing filter chain without restarting the app, playback streams route through the selected physical sink, and a flat curve removes the virtual device. Includes explicit sink/source routing, playback volume/mute, sidetone, mic gain/mute, auto-sleep and a <code>pactl</code> mixer fallback for devices like the Blue Yeti.</p>
       </article>
       <article class="feature">
         <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg></div>
@@ -694,8 +706,8 @@ section + section{border-top:1px solid var(--color-border)}
       </article>
       <article class="feature">
         <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></div>
-        <h3>Updates &amp; notifications</h3>
-        <p>Check GitHub Releases manually when you ask — nothing polls in the background. Optional freedesktop desktop notifications via D-Bus announce profile and DPI stage changes.</p>
+        <h3>Automatic updates &amp; notifications</h3>
+        <p>Background checks after startup and every 6 h, stable/prerelease channels, a discreet update banner and a Settings card with release notes, download/install progress, cancellation and rollback. AppImage installs use the signed Tauri Updater; deb/RPM/AUR/source installs show the correct package-manager command instead of bypassing it. Optional freedesktop notifications announce profile and DPI stage changes.</p>
       </article>
       <article class="feature">
         <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/></svg></div>
@@ -739,10 +751,10 @@ section + section{border-top:1px solid var(--color-border)}
         </div>
         <div class="tab-panel" id="panel-script" role="tabpanel" aria-labelledby="tab-script" tabindex="0" data-panel="script">
           <div class="code-block"><span class="c"># Manual downloads remain available on every GitHub Release</span>
-<span class="c">$</span> sudo apt install ./LX-Hub-Next_0.7.0_amd64.deb      # Debian / Ubuntu
-<span class="c">$</span> sudo dnf install ./LX-Hub-Next-0.7.0-1.x86_64.rpm  # Fedora
-<span class="c">$</span> sudo pacman -U lx-hub-next-0.7.0-1-x86_64.pkg.tar.zst  # Arch / Garuda
-<span class="c">$</span> chmod +x LX-Hub-Next_0.7.0_amd64.AppImage && ./LX-Hub-Next_0.7.0_amd64.AppImage
+<span class="c">$</span> sudo apt install ./LX-Hub-Next_0.8.0_amd64.deb      # Debian / Ubuntu
+<span class="c">$</span> sudo dnf install ./LX-Hub-Next-0.8.0-1.x86_64.rpm  # Fedora
+<span class="c">$</span> sudo pacman -U lx-hub-next-0.8.0-1-x86_64.pkg.tar.zst  # Arch / Garuda
+<span class="c">$</span> chmod +x LX-Hub-Next_0.8.0_amd64.AppImage && ./LX-Hub-Next_0.8.0_amd64.AppImage
 
 <span class="c"># Every release includes SHA256SUMS.txt and an Ed25519 .sig file</span></div>
         </div>

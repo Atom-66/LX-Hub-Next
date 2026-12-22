@@ -232,7 +232,7 @@ export function Switch({
       onClick={() => onChange(!checked)}
       className={cn(
         "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors",
-        checked ? "border-accent/70 bg-accent/80" : "border-line bg-panel",
+        checked ? "border-accent bg-accent/80" : "border-lineStrong bg-card",
         disabled && "cursor-not-allowed opacity-40",
       )}
     >

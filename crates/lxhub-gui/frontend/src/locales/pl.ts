@@ -539,5 +539,6 @@ export const polish = {
   "Adjusts the capture source volume through PipeWire.": "Reguluje głośność źródła przechwytywania przez PipeWire.",
   "Reset profile": "Resetuj profil",
   "Restore all presets": "Przywróć wszystkie presety",
-  "Mute the selected capture source.": "Wycisz wybrane źródło przechwytywania."
+  "Mute the selected capture source.": "Wycisz wybrane źródło przechwytywania.",
+  "Combined response of all bands; band sliders set each stage.": "Łączna odpowiedź wszystkich pasm; suwaki ustawiają każdy stopień."
 } satisfies Record<Message, string>;

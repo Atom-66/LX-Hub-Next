@@ -24,7 +24,7 @@ function NodePicker({
   const { t } = useLanguage();
   return (
     <div>
-      <div className="text-[10px] font-semibold uppercase tracking-widest text-inkFaint">{title}</div>
+      <div className="text-[10px] font-semibold uppercase tracking-widest text-inkMuted">{title}</div>
       {candidates.length > 1 ? (
         <select
           className={selectClass}
@@ -42,7 +42,7 @@ function NodePicker({
           ))}
         </select>
       ) : candidates.length === 1 ? (
-        <div className="mt-1 truncate text-xs text-ink" title={candidates[0].label}>
+        <div className="mt-1 break-words text-[11px] leading-snug text-ink" title={candidates[0].label}>
           {candidates[0].label}
         </div>
       ) : (
