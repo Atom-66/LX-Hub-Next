@@ -1,14 +1,14 @@
-import { useLanguage } from "../i18n";
 import { RefreshCw } from "lucide-react";
 
 import { api } from "../api";
-import { Button, Card, SectionTitle } from "./ui";
-import { useApp } from "../store";
 import { isAudioCategory } from "../navigation";
+import { useLanguage } from "../i18n";
+import { useApp } from "../store";
 import type { AudioNodeView } from "../types";
+import { Button, Card, SectionTitle } from "./ui";
 
 const selectClass =
-  "mt-1.5 w-full rounded-xl border border-line bg-panel/70 px-3 py-2 text-xs text-ink outline-none transition-colors focus:border-accent/60";
+  "mt-1 w-full rounded-lg border border-line bg-panel/70 px-2.5 py-1.5 text-xs text-ink outline-none transition-colors focus:border-accent/70";
 
 function NodePicker({
   title,
@@ -24,7 +24,7 @@ function NodePicker({
   const { t } = useLanguage();
   return (
     <div>
-      <div className="text-[10px] uppercase tracking-widest text-inkFaint">{title}</div>
+      <div className="text-[10px] font-semibold uppercase tracking-widest text-inkFaint">{title}</div>
       {candidates.length > 1 ? (
         <select
           className={selectClass}
@@ -42,7 +42,9 @@ function NodePicker({
           ))}
         </select>
       ) : candidates.length === 1 ? (
-        <div className="mt-1 truncate text-xs text-inkMuted">{candidates[0].label}</div>
+        <div className="mt-1 truncate text-xs text-ink" title={candidates[0].label}>
+          {candidates[0].label}
+        </div>
       ) : (
         <div className="mt-1 text-xs text-inkFaint">{t("No matching node")}</div>
       )}
@@ -59,27 +61,26 @@ export function AudioRoutingCard() {
   if (!device || !device.connected || !audio || !isAudioCategory(device)) return null;
 
   return (
-    <Card>
+    <Card className="!rounded-xl !p-3.5">
       <SectionTitle
-        icon={<RefreshCw size={16} />}
-        title={t("PipeWire routing")}
-        subtitle={t("Choose which Logitech sink and source this device controls.")}
+        title={t("Output & input routing")}
         right={
           <Button
             variant="ghost"
-            className="px-2.5 py-1 text-xs"
+            className="px-2 py-1 text-xs"
             aria-label={t("Refresh audio nodes")}
+            title={t("Refresh audio nodes")}
             icon={<RefreshCw size={13} />}
             onClick={() => void call(api.refreshAudioNodes())}
           />
         }
       />
       {audio.nodeError ? (
-        <p className="mb-3 rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-2 text-[11px] leading-relaxed text-danger">
+        <p className="mb-2 rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-2 text-[11px] leading-relaxed text-danger">
           {t("Audio node discovery failed: {message}", { message: deviceText(audio.nodeError) })}
         </p>
       ) : null}
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-2.5">
         <NodePicker
           title={t("Playback sink")}
           candidates={audio.sinks}

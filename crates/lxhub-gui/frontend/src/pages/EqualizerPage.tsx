@@ -1,23 +1,23 @@
-import { useLanguage } from "../i18n";
-import { useEffect, useState } from "react";
-import { RefreshCw, SlidersHorizontal } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Activity, AlertTriangle, RefreshCw, SlidersHorizontal } from "lucide-react";
 
 import { api } from "../api";
 import { AudioRoutingCard } from "../components/AudioRoutingCard";
-import { EQ_MAX_DB, EQ_MIN_DB, EqBandSlider } from "../components/EqBandSlider";
+import { EqBandSlider } from "../components/EqBandSlider";
+import { EqCurve } from "../components/EqCurve";
+import { formatFrequency, parseBandFrequency } from "../components/eqCurve";
 import { PlaybackControls } from "../components/PlaybackControls";
 import { ProfileToolbar } from "../components/ProfileToolbar";
 import {
   Button,
   Card,
   EmptyState,
-  LeftPanel,
-  Metric,
-  Page,
+  Pill,
   SectionTitle,
   Stage,
   cn,
 } from "../components/ui";
+import { useLanguage } from "../i18n";
 import { useApp } from "../store";
 
 function sameBands(left: number[], right: number[]): boolean {
@@ -25,55 +25,45 @@ function sameBands(left: number[], right: number[]): boolean {
   return left.every((value, index) => value === (right[index] ?? 0));
 }
 
-/** dB ruler drawn on the edge of the band bank (`+12 dB` → `0` → `-12 dB`). */
-function DbScale({ align }: { align: "left" | "right" }) {
-  return (
-    <div
-      className={cn(
-        "flex h-56 shrink-0 flex-col justify-between font-mono text-[10px] leading-none text-inkFaint",
-        align === "left" ? "items-end pr-1" : "items-start pl-1",
-      )}
-    >
-      <span>+{EQ_MAX_DB} dB</span>
-      <span>0</span>
-      <span>{EQ_MIN_DB} dB</span>
-    </div>
-  );
-}
-
 export function EqualizerPage() {
   const { t, deviceText } = useLanguage();
   const { state, call } = useApp();
   const { device } = state;
   const [draft, setDraft] = useState<number[]>([]);
+  const [activeBand, setActiveBand] = useState(0);
 
   const devicePath = device?.path;
   const deviceGains = device?.audio.eqGains;
   useEffect(() => {
     setDraft(deviceGains ?? []);
+    setActiveBand(0);
   }, [devicePath, deviceGains]);
 
-  if (!device || !device.connected || !device.audio.hasEq) {
+  const audio = device?.audio;
+  const activeProfile = useMemo(() => {
+    if (!audio) return null;
     return (
-      <Page>
-        <Stage>
-          <EmptyState
-            icon={<SlidersHorizontal size={22} />}
-            title={t("No equalizer available")}
-            hint={t("Select a headset with an equalizer in the device switcher to shape its curve.")}
-          />
-        </Stage>
-      </Page>
+      audio.profiles.find((profile) => profile.id === audio.activeProfileId) ??
+      audio.profiles.find((profile) => profile.isActive) ??
+      null
+    );
+  }, [audio]);
+
+  if (!device || !device.connected || !audio || !audio.hasEq) {
+    return (
+      <Stage className="min-h-[420px] flex-1">
+        <EmptyState
+          icon={<SlidersHorizontal size={22} />}
+          title={t("No equalizer available")}
+          hint={t("Select a headset with an equalizer in the device switcher to shape its curve.")}
+        />
+      </Stage>
     );
   }
 
-  const audio = device.audio;
-  const activeProfile =
-    audio.profiles.find((profile) => profile.id === audio.activeProfileId) ??
-    audio.profiles.find((profile) => profile.isActive) ??
-    null;
   const activeBands = activeProfile?.bands ?? audio.eqGains;
-  const dirty = draft.length > 0 && !sameBands(draft, activeBands);
+  const normalizedDraft = audio.eqLabels.map((_, index) => draft[index] ?? 0);
+  const dirty = normalizedDraft.length > 0 && !sameBands(normalizedDraft, activeBands);
   const activeLabel = !activeProfile
     ? t("Custom")
     : activeProfile.isBuiltin
@@ -85,134 +75,181 @@ export function EqualizerPage() {
             ? t("Voice")
             : activeProfile.name
       : activeProfile.name;
-  const commit = (index: number) => {
-    const value = draft[index] ?? 0;
+  const flat = normalizedDraft.every((value) => value === 0);
+  const commit = (index: number, value: number) => {
     const current = audio.eqGains[index] ?? 0;
     if (value !== current) {
       void call(api.setEqBand(index, value));
     }
   };
-  const peak = draft.reduce((max, value) => Math.max(max, Math.abs(value)), 0);
+  const clearDraftFor = (bands: number[]) => {
+    setDraft(audio.eqLabels.map((_, index) => bands[index] ?? 0));
+  };
+  const zeroBands = audio.eqLabels.map(() => 0);
 
   return (
-    <Page>
-      <LeftPanel>
-        <SectionTitle
-          icon={<SlidersHorizontal size={18} />}
-          title={t("Equalizer")}
-          subtitle={t("Shape the output curve with presets or per-band trims.")}
-          right={
-            <Button
-              variant="ghost"
-              className="px-2.5 py-1 text-xs"
-              aria-label={t("Refresh audio")}
-              icon={<RefreshCw size={13} />}
-              onClick={() => void call(api.refreshAudio())}
-            />
-          }
-        />
-
+    <div className="flex h-full min-h-0 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+      <aside className="order-2 flex shrink-0 flex-col gap-3 border-t border-line bg-panel/40 p-3.5 lg:order-1 lg:w-[318px] lg:overflow-y-auto lg:border-l lg:border-r lg:border-t-0 xl:w-[330px] xl:p-4">
         <ProfileToolbar
-          icon={<SlidersHorizontal size={16} />}
+          dense
+          icon={<SlidersHorizontal size={15} />}
           title={t("Profiles")}
-          subtitle={t("Choose a profile to apply, or save the current curve as a new one.")}
           profiles={audio.profiles.map((profile) => ({
             id: profile.id,
             name: profile.name,
             isBuiltin: profile.isBuiltin,
-            isActive:
-              profile.id === audio.activeProfileId || profile.isActive,
+            isActive: profile.id === audio.activeProfileId || profile.isActive,
           }))}
           dirty={dirty}
-          onSelect={(profile) => void call(api.applyEqProfile(profile.id))}
-          onSaveNew={(name) => void call(api.saveEqProfile(name, draft))}
+          onSelect={(profile) => {
+            const stored = audio.profiles.find((item) => item.id === profile.id);
+            if (stored) clearDraftFor(stored.bands);
+            void call(api.applyEqProfile(profile.id));
+          }}
+          onSaveNew={(name) => void call(api.saveEqProfile(name, normalizedDraft))}
           onEdit={(profile, name) => {
-            const stored =
-              audio.profiles.find((item) => item.id === profile.id)?.bands ?? draft;
+            const stored = audio.profiles.find((item) => item.id === profile.id)?.bands ?? normalizedDraft;
             void call(api.updateEqProfile(profile.id, name, stored));
           }}
           onUpdate={() => {
             if (!activeProfile) return;
-            void call(
-              api.updateEqProfile(activeProfile.id, activeProfile.name, draft),
-            );
+            void call(api.updateEqProfile(activeProfile.id, activeProfile.name, normalizedDraft));
           }}
-          onDelete={(profile) => void call(api.deleteEqProfile(profile.id))}
-          onReset={(profile) => void call(api.resetEqProfile(profile.id))}
-          onRestoreDefaults={() => void call(api.restoreDefaultEqProfiles())}
+          onDelete={(profile) => {
+            if (profile.id === audio.activeProfileId) clearDraftFor(zeroBands);
+            void call(api.deleteEqProfile(profile.id));
+          }}
+          onReset={(profile) => {
+            const stored = audio.profiles.find((item) => item.id === profile.id);
+            clearDraftFor(stored?.isBuiltin ? stored.bands : zeroBands);
+            void call(api.resetEqProfile(profile.id));
+          }}
+          onRestoreDefaults={() => {
+            clearDraftFor(zeroBands);
+            void call(api.restoreDefaultEqProfiles());
+          }}
         />
-
-        <Card>
-          <SectionTitle title={t("Curve")} />
-          <div className="grid grid-cols-3 gap-3">
-            <Metric label={t("Bands")} value={`${audio.eqBands}`} />
-            <Metric label={t("Peak")} value={`${peak} dB`} />
-            <Metric
-              label={t("Status")}
-              value={dirty ? t("Unsaved changes") : activeLabel}
-            />
-          </div>
-          <p className="mt-3 text-[11px] leading-relaxed text-inkFaint">
-            {t("Band gains range from {min} dB to +{max} dB. The curve is written to the PipeWire filter-chain configuration for this device.", { min: EQ_MIN_DB, max: EQ_MAX_DB })}
-          </p>
-          {audio.eqError ? (
-            <div className="mt-3 rounded-xl border border-danger/40 bg-danger/5 p-3">
-              <p className="text-[11px] leading-relaxed text-danger">
-                {t("Equalizer graph error: {message}", { message: deviceText(audio.eqError) })}
-              </p>
-              <Button
-                variant="ghost"
-                className="mt-2 px-2.5 py-1 text-xs"
-                onClick={() => void call(api.reloadEqGraph())}
-              >
-                {t("Retry")}
-              </Button>
-            </div>
-          ) : null}
-        </Card>
-
         <PlaybackControls />
         <AudioRoutingCard />
-      </LeftPanel>
+      </aside>
 
-      <Stage>
-        <div className="flex flex-1 flex-col justify-center gap-6 px-10 py-8">
-          <SectionTitle
-            icon={<SlidersHorizontal size={18} />}
-            title={t("Band control")}
-            subtitle={t("Drag a band to adjust its gain. Values are committed on release.")}
-          />
-          <div className="flex items-center justify-center gap-5 overflow-x-auto rounded-2xl border border-line bg-card/40 px-6 py-8 lg:gap-8">
-            <DbScale align="left" />
-            <div className="flex items-start gap-4 lg:gap-8">
-              {draft.map((value, index) => (
-                <div key={index} className="flex flex-col items-center gap-2">
-                  <span
-                    className={cn(
-                      "h-4 w-16 text-center font-mono text-[11px] leading-4",
-                      value === 0 ? "text-inkFaint" : "text-accent",
-                    )}
-                  >
-                    {value > 0 ? `+${value}` : value} dB
-                  </span>
-                  <EqBandSlider
-                    value={value}
-                    label={t("{band} gain", { band: audio.eqLabels[index] ?? t("Band {number}", { number: index + 1 }) })}
-                    onChange={(next) =>
-                      setDraft((prev) => prev.map((item, i) => (i === index ? next : item)))
-                    }
-                    onCommit={() => commit(index)}
-                  />
-                  <span className="h-4 w-16 text-center font-mono text-[10px] leading-4 text-inkMuted">
-                    {audio.eqLabels[index] ?? t("Band {number}", { number: index + 1 })}
-                  </span>
-                </div>
-              ))}
+      <Stage className="order-1 min-w-0 flex-none lg:order-2 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+        <div className="flex flex-col gap-4 p-3.5 sm:p-4 lg:min-h-full xl:p-5">
+          <header className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <div className="icon-tile">
+                <SlidersHorizontal size={17} />
+              </div>
+              <div>
+                <h1 className="text-base font-semibold tracking-wide text-ink">{t("Equalizer")}</h1>
+                <p className="mt-0.5 max-w-xl text-xs leading-relaxed text-inkMuted">
+                  {t("Drag a band and release to apply it live through PipeWire to the selected output device.")}
+                </p>
+              </div>
             </div>
-            <DbScale align="right" />
-          </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Pill tone={audio.eqActive ? "success" : "default"}>
+                <Activity size={12} />
+                {audio.eqActive ? t("Live") : flat ? t("Bypassed") : t("Inactive")}
+              </Pill>
+              <Pill tone="accent">{activeLabel}</Pill>
+              {dirty ? <Pill tone="accent">{t("Unsaved changes")}</Pill> : null}
+            </div>
+          </header>
+
+          {audio.eqError ? (
+            <div className="rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-3">
+              <div className="flex items-start gap-2">
+                <AlertTriangle size={15} className="mt-0.5 shrink-0 text-danger" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-medium text-danger">{t("Equalizer graph error")}</p>
+                  <p className="mt-1 break-words text-[11px] leading-relaxed text-ink">
+                    {deviceText(audio.eqError)}
+                  </p>
+                </div>
+                <Button
+                  variant="ghost"
+                  className="shrink-0 px-2.5 py-1 text-xs"
+                  icon={<RefreshCw size={13} />}
+                  onClick={() => void call(api.reloadEqGraph())}
+                >
+                  {t("Retry")}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          <Card className="!rounded-xl !p-3.5">
+            <SectionTitle
+              title={t("Frequency response")}
+              subtitle={t("Curve preview updates while dragging; +12 dB to -12 dB, 20 Hz to 20 kHz.")}
+              right={
+                <span className="font-mono text-[11px] text-inkMuted">
+                  {audio.eqBands} {t("bands")}
+                </span>
+              }
+            />
+            <EqCurve labels={audio.eqLabels} gains={normalizedDraft} activeIndex={activeBand} />
+          </Card>
+
+          <Card className="!rounded-xl !p-3.5">
+            <div className="overflow-x-auto pb-1">
+              <div className="mx-auto flex min-w-max items-start justify-center gap-2 sm:gap-4">
+                {audio.eqLabels.map((label, index) => {
+                  const value = normalizedDraft[index] ?? 0;
+                  const freq = parseBandFrequency(label);
+                  return (
+                    <div
+                      key={index}
+                      className="flex w-16 shrink-0 flex-col items-center gap-1.5 sm:w-20"
+                      onPointerEnter={() => setActiveBand(index)}
+                      onFocus={() => setActiveBand(index)}
+                    >
+                      <span
+                        className={cn(
+                          "h-4 text-center font-mono text-[11px] leading-4",
+                          value === 0 ? "text-inkFaint" : "text-accent",
+                        )}
+                      >
+                        {value > 0 ? `+${value}` : value} dB
+                      </span>
+                      <EqBandSlider
+                        value={value}
+                        active={activeBand === index}
+                        label={t("{band} gain", {
+                          band: audio.eqLabels[index] ?? t("Band {number}", { number: index + 1 }),
+                        })}
+                        onChange={(next) =>
+                          setDraft((prev) =>
+                            audio.eqLabels.map((_, i) => (i === index ? next : (prev[i] ?? 0))),
+                          )
+                        }
+                        onCommit={(next) => commit(index, next)}
+                      />
+                      <span
+                        className={cn(
+                          "h-4 text-center font-mono text-[10px] leading-4",
+                          activeBand === index ? "text-ink" : "text-inkMuted",
+                        )}
+                        title={`${freq} Hz`}
+                      >
+                        {formatFrequency(freq)} Hz
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-inkFaint">
+              {audio.eqActive
+                ? t("Playing audio from the selected output is routed through the live filter chain; the physical device and its volume/mute controls stay unchanged.")
+                : flat
+                  ? t("A flat curve bypasses the filter chain and creates no virtual audio device.")
+                  : t("The filter chain starts automatically when a band is moved above or below 0 dB.")}
+            </p>
+          </Card>
         </div>
       </Stage>
-    </Page>
+    </div>
   );
 }

@@ -58,16 +58,21 @@ pub(crate) fn open_audio(
         capabilities.audio().copied().unwrap_or_default(),
         capabilities.has_battery,
     );
-    audio.set_identity(lxhub_audio::DeviceIdentity::new(
-        info.map(|node| node.vendor_id),
-        (pid != 0).then_some(pid),
-        vec![model_name.clone(), device_name.clone()],
-    ));
+    audio.set_identity(
+        lxhub_audio::DeviceIdentity::new(
+            info.map(|node| node.vendor_id),
+            (pid != 0).then_some(pid),
+            vec![model_name.clone(), device_name.clone()],
+        )
+        .with_product_ids(
+            descriptor
+                .map(|descriptor| descriptor.usb_pids.clone())
+                .unwrap_or_default(),
+        ),
+    );
     let _ = audio.refresh_audio_nodes();
     audio.load_profiles(&model_id);
-    if capabilities.audio().is_some_and(|caps| caps.supports_eq()) {
-        let _ = audio.reload_eq_graph();
-    }
+    crate::audio::restore_profile_metadata(&mut audio, device.as_mut());
     if let Some(dev) = device.as_mut() {
         audio.probe_battery(dev);
     }

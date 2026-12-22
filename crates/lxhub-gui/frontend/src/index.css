@@ -44,12 +44,9 @@
 }
 
 @layer components {
-  /* Expansive dark radial spotlight for the right-hand stage. */
+  /* Flat dark stage: keep the cyan identity without decorative glows. */
   .stage-spotlight {
-    background:
-      radial-gradient(900px 640px at 62% 38%, rgba(34, 211, 238, 0.12), transparent 70%),
-      radial-gradient(1200px 820px at 50% 120%, rgba(14, 21, 37, 0.95), transparent 62%),
-      #07090e;
+    background: #07090e;
   }
 
   .card {

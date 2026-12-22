@@ -244,6 +244,8 @@ pub struct DeviceSnapshot {
     pub wheel_hi_res: bool,
     /// Whether the HiRes wheel scroll direction is inverted.
     pub wheel_inverted: bool,
+    /// Whether the live PipeWire equalizer graph is loaded and routed.
+    pub eq_active: bool,
     /// Equalizer band gains in dB (empty when the device has no equalizer).
     pub eq_gains: Vec<i8>,
     /// Equalizer profiles: read-only factory presets plus user custom profiles.
@@ -321,6 +323,7 @@ impl Default for DeviceSnapshot {
             supports_profile_auto_init: false,
             wheel_hi_res: false,
             wheel_inverted: false,
+            eq_active: false,
             eq_gains: Vec::new(),
             eq_profiles: Vec::new(),
             eq_active_profile_id: String::new(),

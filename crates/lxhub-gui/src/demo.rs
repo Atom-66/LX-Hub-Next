@@ -11,6 +11,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use lxhub_audio::{AudioNodeKind, DeviceIdentity};
 use lxhub_core::{
     BatteryReading, BatteryStatus, ButtonAction, ButtonAssignment, DpiLevel, Key, KeyModifiers,
     KeyboardBinding, LightingConfig, LightingEffect, MediaKey, MouseAction, PollingRate, Profile,
@@ -18,6 +19,7 @@ use lxhub_core::{
 use lxhub_devices::DeviceRegistry;
 
 use crate::actions::token_to_action;
+use crate::audio::AudioControl;
 use crate::messages::{Command, DeviceEntry, DeviceSnapshot, Event};
 use crate::worker::Emitter;
 
@@ -48,6 +50,10 @@ struct DemoWorker {
     active: u8,
     max_profiles: u8,
     max_stages: usize,
+    /// Real PipeWire-backed audio controller for audio-model demos.
+    audio: Option<AudioControl>,
+    demo_sidetone: u8,
+    demo_auto_sleep: u8,
 }
 
 impl DemoWorker {
@@ -147,10 +153,10 @@ impl DemoWorker {
             path: DEMO_PATH.into(),
             device_name: format!("{model_name} (demo)"),
             model_id: model_id.clone(),
-            model_name,
+            model_name: model_name.clone(),
             connection,
             firmware: "43.01.0007 · 14.02.0000".into(),
-            capabilities,
+            capabilities: capabilities.clone(),
             battery: Some(BatteryReading {
                 percent: Some(78),
                 status: BatteryStatus::Discharging,
@@ -171,6 +177,29 @@ impl DemoWorker {
             ..DeviceSnapshot::default()
         };
 
+        let audio = descriptor
+            .as_ref()
+            .filter(|descriptor| descriptor.category.is_audio())
+            .map(|descriptor| {
+                let pid = descriptor.usb_pids.first().copied().unwrap_or(0x0aaa);
+                let mut control = AudioControl::new(
+                    pid,
+                    capabilities.audio().copied().unwrap_or_default(),
+                    capabilities.has_battery,
+                );
+                control.set_identity(
+                    DeviceIdentity::new(
+                        Some(descriptor.vendor_id),
+                        Some(pid),
+                        vec![model_name.clone(), descriptor.name.clone()],
+                    )
+                    .with_product_ids(descriptor.usb_pids.clone()),
+                );
+                let _ = control.refresh_audio_nodes();
+                control.load_profiles(&model_id);
+                control
+            });
+
         let mut worker = Self {
             emitter,
             model_id,
@@ -180,8 +209,14 @@ impl DemoWorker {
             active,
             max_profiles,
             max_stages: 5,
+            audio,
+            demo_sidetone: 0,
+            demo_auto_sleep: 0,
         };
         worker.apply_active_profile();
+        if let Some(audio) = worker.audio.as_mut() {
+            let _ = audio.refresh_audio_nodes();
+        }
         worker
     }
 
@@ -199,17 +234,99 @@ impl DemoWorker {
     fn run(mut self, rx: Receiver<Command>) {
         let interval = Duration::from_secs(60);
         let mut deadline = Instant::now() + interval;
+        let mut next_audio = Instant::now() + Duration::from_secs(1);
         // Publish the device list immediately, exactly like the real worker's
         // first `RefreshDevices` (which the UI also sends on startup).
         self.refresh_devices();
         loop {
-            match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            let until = if self.audio.is_some() && next_audio < deadline {
+                next_audio
+            } else {
+                deadline
+            };
+            match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
                 Err(RecvTimeoutError::Timeout) => {
-                    deadline = Instant::now() + interval;
+                    let now = Instant::now();
+                    if now >= deadline {
+                        deadline = now + interval;
+                    }
+                    if self.audio.is_some() && now >= next_audio {
+                        next_audio = now + Duration::from_secs(1);
+                        self.tick_audio();
+                    }
                 }
                 Ok(Command::Shutdown) | Err(_) => return,
                 Ok(command) => self.handle(command),
             }
+        }
+    }
+
+    fn apply_audio_snapshot(&mut self) {
+        if let Some(audio) = self.audio.as_ref() {
+            audio.apply_snapshot(&mut self.snapshot);
+        }
+        // Hardware HID++ sidetone/auto-sleep are synthetic in the demo; keep
+        // the values chosen through the UI instead of the controller defaults.
+        self.snapshot.sidetone = self.demo_sidetone;
+        self.snapshot.auto_sleep_minutes = self.demo_auto_sleep;
+    }
+
+    fn audio_snapshot_key(&self) -> String {
+        let s = &self.snapshot;
+        format!(
+            "{:?}|{:?}|{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            s.eq_active,
+            s.eq_gains,
+            s.eq_profiles
+                .iter()
+                .map(|p| (p.id.clone(), p.name.clone(), p.bands.clone(), p.is_builtin))
+                .collect::<Vec<_>>(),
+            s.eq_active_profile_id,
+            s.sidetone,
+            s.mic_gain,
+            s.mic_muted,
+            s.output_volume,
+            s.output_muted,
+            s.surround_enabled,
+            s.selected_sink,
+            s.selected_source,
+            format!("{}|{}|{}|{}", s.node_error, s.eq_error, s.audio_sinks.len(), s.audio_sources.len())
+        )
+    }
+
+    fn tick_audio(&mut self) {
+        if self.audio.is_none() {
+            return;
+        }
+        let before = self.audio_snapshot_key();
+        if let Some(audio) = self.audio.as_mut() {
+            let _ = audio.refresh_audio_nodes();
+        }
+        self.apply_audio_snapshot();
+        if self.audio_snapshot_key() != before {
+            self.emit(Event::Snapshot(self.snapshot.clone()));
+        }
+    }
+
+    fn with_audio(
+        &mut self,
+        success: Option<&str>,
+        action: impl FnOnce(&mut AudioControl) -> Result<(), String>,
+    ) {
+        let Some(audio) = self.audio.as_mut() else {
+            self.toast("this demo model has no audio controls", true);
+            return;
+        };
+        let result = action(audio);
+        self.apply_audio_snapshot();
+        self.emit(Event::Snapshot(self.snapshot.clone()));
+        match result {
+            Ok(()) => {
+                if let Some(message) = success {
+                    self.toast(message, false);
+                }
+            }
+            Err(error) => self.toast(error, true),
         }
     }
 
@@ -230,6 +347,10 @@ impl DemoWorker {
         self.opened = true;
         self.emit(Event::Busy(true));
         self.apply_active_profile();
+        if let Some(audio) = self.audio.as_mut() {
+            let _ = audio.refresh_audio_nodes();
+        }
+        self.apply_audio_snapshot();
         self.emit(Event::Snapshot(self.snapshot.clone()));
         self.emit(Event::Profiles {
             profiles: self.profiles.clone(),
@@ -497,7 +618,102 @@ impl DemoWorker {
                     self.toast("Lighting applied to demo device", false);
                 }
             }
-            Command::RefreshAudio => self.emit(Event::Snapshot(self.snapshot.clone())),
+            Command::RefreshAudio => {
+                self.tick_audio();
+                self.emit(Event::Snapshot(self.snapshot.clone()));
+            }
+            Command::SetEqBand { band, gain_db } => self.with_audio(None, |audio| {
+                audio.set_eq_band(band, gain_db).map(|_| ())
+            }),
+            Command::ApplyEqPreset(name) => self.with_audio(Some("Equalizer preset applied"), |audio| {
+                audio.apply_preset(&name)
+            }),
+            Command::SaveEqProfile { name, bands } => {
+                self.with_audio(Some("EQ profile saved"), |audio| {
+                    audio.save_eq_profile(&name, &bands).map(|_| ())
+                })
+            }
+            Command::UpdateEqProfile { id, name, bands } => {
+                self.with_audio(Some("EQ profile updated"), |audio| {
+                    audio.update_eq_profile(&id, &name, &bands)
+                })
+            }
+            Command::DeleteEqProfile { id } => self.with_audio(Some("EQ profile deleted"), |audio| {
+                audio.delete_eq_profile(&id)
+            }),
+            Command::ApplyEqProfile { id } => self.with_audio(Some("EQ profile applied"), |audio| {
+                audio.apply_eq_profile(&id)
+            }),
+            Command::ResetEqProfile { id } => self.with_audio(Some("EQ profile reset"), |audio| {
+                audio.reset_eq_profile(&id)
+            }),
+            Command::RestoreDefaultEqProfiles => {
+                self.with_audio(Some("Default EQ profiles restored"), |audio| {
+                    audio.restore_default_eq_profiles()
+                })
+            }
+            Command::SetMicGain(percent) => self.with_audio(Some("Microphone gain updated"), |audio| {
+                audio.set_mic_gain(percent)
+            }),
+            Command::SetMicMute(muted) => self.with_audio(Some("Microphone state updated"), |audio| {
+                audio.set_mic_mute(muted)
+            }),
+            Command::SetOutputVolume(percent) => {
+                self.with_audio(Some("Playback volume updated"), |audio| {
+                    audio.set_output_volume(percent)
+                })
+            }
+            Command::SetOutputMute(muted) => self.with_audio(Some("Playback state updated"), |audio| {
+                audio.set_output_mute(muted)
+            }),
+            Command::SetSurround(enabled) => self.with_audio(Some("Surround updated"), |audio| {
+                audio.set_surround(enabled)
+            }),
+            Command::RefreshAudioNodes => {
+                self.with_audio(Some("Audio nodes refreshed"), |audio| audio.refresh_audio_nodes())
+            }
+            Command::SelectAudioNode { kind, node_name } => {
+                self.with_audio(Some("Audio routing updated"), |audio| {
+                    let kind = AudioNodeKind::from_str(&kind)
+                        .ok_or_else(|| "audio node kind must be 'sink' or 'source'".to_string())?;
+                    audio.select_audio_node(kind, &node_name)
+                })
+            }
+            Command::ReloadEqGraph => {
+                self.with_audio(Some("Equalizer graph reloaded"), |audio| audio.reload_eq_graph())
+            }
+            Command::SetSidetone(level) => {
+                if self.audio.is_some()
+                    && self
+                        .snapshot
+                        .capabilities
+                        .audio()
+                        .is_some_and(|caps| caps.has_sidetone)
+                {
+                    self.demo_sidetone = level.min(100);
+                    self.snapshot.sidetone = self.demo_sidetone;
+                    self.toast("Sidetone updated", false);
+                    self.emit(Event::Snapshot(self.snapshot.clone()));
+                } else {
+                    self.toast("this model has no sidetone control", true);
+                }
+            }
+            Command::SetAutoSleep(minutes) => {
+                if self.audio.is_some()
+                    && self
+                        .snapshot
+                        .capabilities
+                        .audio()
+                        .is_some_and(|caps| caps.has_auto_sleep)
+                {
+                    self.demo_auto_sleep = minutes.min(60);
+                    self.snapshot.auto_sleep_minutes = self.demo_auto_sleep;
+                    self.toast("Auto-sleep updated", false);
+                    self.emit(Event::Snapshot(self.snapshot.clone()));
+                } else {
+                    self.toast("this model has no auto-sleep control", true);
+                }
+            }
             Command::BuildDiagnostics => {
                 let text = format!(
                     "LX-Hub-Next demo device report\nmodel: {} ({})\nconnection: virtual demo transport\nfirmware: {}\nprofiles: {} / {} slots\nDPI stages: {}\npolling rates: {}\n",

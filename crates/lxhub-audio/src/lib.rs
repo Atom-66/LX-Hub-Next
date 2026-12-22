@@ -7,6 +7,7 @@ pub mod hidpp;
 pub mod mixer;
 pub mod pipewire;
 pub mod profiles;
+pub mod runtime;
 
 use std::fmt;
 

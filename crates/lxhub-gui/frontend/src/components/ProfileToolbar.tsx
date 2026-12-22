@@ -24,6 +24,7 @@ interface ProfileToolbarProps {
   subtitle?: string;
   profiles: ToolbarProfile[];
   dirty?: boolean;
+  dense?: boolean;
   disabled?: boolean;
   saveNewDisabled?: boolean;
   deleteDisabled?: boolean;
@@ -45,6 +46,7 @@ export function ProfileToolbar({
   subtitle,
   profiles,
   dirty = false,
+  dense = false,
   disabled = false,
   saveNewDisabled = false,
   deleteDisabled = false,
@@ -107,8 +109,9 @@ export function ProfileToolbar({
     setConfirm(null);
   };
 
+  const buttonClass = dense ? "justify-start px-2.5 py-1.5 text-xs" : undefined;
   return (
-    <Card>
+    <Card className={dense ? "!rounded-xl !bg-card/70 !p-3.5" : undefined}>
       <SectionTitle
         icon={icon}
         title={title}
@@ -158,6 +161,7 @@ export function ProfileToolbar({
         {onSaveNew ? (
           <Button
             variant="ghost"
+            className={buttonClass}
             disabled={disabled || saveNewDisabled}
             icon={<Plus size={14} />}
             onClick={() => {
@@ -169,9 +173,10 @@ export function ProfileToolbar({
             {saveNewLabel ?? t("Save as new")}
           </Button>
         ) : null}
-        {onEdit ? (
+        {onEdit && customActive ? (
           <Button
             variant="ghost"
+            className={buttonClass}
             disabled={disabled || !customActive}
             icon={<Pencil size={14} />}
             onClick={() => {
@@ -184,9 +189,10 @@ export function ProfileToolbar({
             {t("Edit / Rename")}
           </Button>
         ) : null}
-        {onUpdate ? (
+        {onUpdate && customActive ? (
           <Button
             variant="ghost"
+            className={buttonClass}
             disabled={disabled || !customActive || !dirty}
             icon={<Save size={14} />}
             onClick={() => onUpdate()}
@@ -194,9 +200,10 @@ export function ProfileToolbar({
             {t("Update saved")}
           </Button>
         ) : null}
-        {onDelete ? (
+        {onDelete && customActive ? (
           <Button
             variant="danger"
+            className={buttonClass}
             disabled={disabled || deleteDisabled || !customActive}
             icon={<Trash2 size={14} />}
             onClick={() => {
@@ -212,9 +219,10 @@ export function ProfileToolbar({
             {t("Delete")}
           </Button>
         ) : null}
-        {onReset ? (
+        {onReset && customActive ? (
           <Button
             variant="ghost"
+            className={buttonClass}
             disabled={disabled || !active}
             icon={<RotateCcw size={14} />}
             onClick={() => {
@@ -227,12 +235,13 @@ export function ProfileToolbar({
               });
             }}
           >
-            {t("Reset to default")}
+            {t("Reset profile")}
           </Button>
         ) : null}
         {onRestoreDefaults ? (
           <Button
             variant="ghost"
+            className={buttonClass}
             disabled={disabled}
             icon={<RotateCcw size={14} />}
             onClick={() => {
@@ -240,7 +249,7 @@ export function ProfileToolbar({
               setConfirm({ kind: "restore" });
             }}
           >
-            {t("Restore defaults")}
+            {t("Restore all presets")}
           </Button>
         ) : null}
       </div>
@@ -299,7 +308,8 @@ export function ProfileToolbar({
             <Button variant="subtle" onClick={() => setConfirm(null)}>
               {t("Cancel")}
             </Button>
-            <Button variant="danger" onClick={acceptConfirm}>
+            <Button variant="danger"
+            className={buttonClass} onClick={acceptConfirm}>
               {confirm.kind === "delete"
                 ? t("Delete")
                 : confirm.kind === "reset"

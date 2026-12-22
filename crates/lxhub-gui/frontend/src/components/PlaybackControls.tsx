@@ -1,9 +1,9 @@
-import { useLanguage } from "../i18n";
 import { useEffect, useState } from "react";
-import { Volume2 } from "lucide-react";
+import { Volume2, VolumeX } from "lucide-react";
 
 import { api } from "../api";
 import { Card, SectionTitle, Switch } from "./ui";
+import { useLanguage } from "../i18n";
 import { useApp } from "../store";
 
 export function PlaybackControls() {
@@ -23,6 +23,8 @@ export function PlaybackControls() {
   if (audio.sinks.length === 0) return null;
 
   const hasSink = audio.selectedSink.length > 0;
+  const selectedLabel =
+    audio.sinks.find((node) => node.name === audio.selectedSink)?.label ?? audio.selectedSink;
   const commitVolume = () => {
     if (hasSink && volumeDraft !== audio.outputVolume) {
       void call(api.setOutputVolume(volumeDraft));
@@ -30,39 +32,45 @@ export function PlaybackControls() {
   };
 
   return (
-    <Card>
+    <Card className="!rounded-xl !p-3.5">
       <SectionTitle
-        icon={<Volume2 size={16} />}
         title={t("Playback")}
-        subtitle={t("Output volume and mute for the selected playback sink.")}
+        right={
+          hasSink ? (
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] text-inkMuted">{t("Mute")}</span>
+              <Switch
+                checked={audio.outputMuted}
+                onChange={(next) => void call(api.setOutputMute(next))}
+                label={t("Mute output")}
+              />
+            </div>
+          ) : undefined
+        }
       />
       {hasSink ? (
-        <div className="mt-1">
-          <div className="flex items-center justify-between text-[11px] text-inkMuted">
-            <span>{t("Output volume")}</span>
-            <span className="font-mono text-inkFaint">{volumeDraft}%</span>
+        <div>
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="flex items-center gap-1.5 text-inkMuted">
+              {audio.outputMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+              {t("Output volume")}
+            </span>
+            <span className="font-mono text-ink">{volumeDraft}%</span>
           </div>
-          <div className="mt-1.5 flex items-center gap-3">
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={1}
-              value={volumeDraft}
-              aria-label={t("Output volume")}
-              onChange={(event) => setVolumeDraft(Number(event.target.value))}
-              onPointerUp={commitVolume}
-              onKeyUp={commitVolume}
-              className="w-full accent-accent"
-            />
-            <Switch
-              checked={audio.outputMuted}
-              onChange={(next) => void call(api.setOutputMute(next))}
-              label={t("Mute output")}
-            />
-          </div>
-          <div className="mt-1.5 truncate font-mono text-[10px] text-inkFaint">
-            {audio.selectedSink}
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={volumeDraft}
+            aria-label={t("Output volume")}
+            onChange={(event) => setVolumeDraft(Number(event.target.value))}
+            onPointerUp={commitVolume}
+            onKeyUp={commitVolume}
+            className="mt-2 w-full accent-accent"
+          />
+          <div className="mt-1 truncate text-[11px] text-inkFaint" title={audio.selectedSink}>
+            {selectedLabel}
           </div>
         </div>
       ) : (

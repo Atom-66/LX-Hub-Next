@@ -1,14 +1,21 @@
 //! Audio control state for the active session: HID++ sidetone/auto-sleep and
-//! battery probes, equalizer curve state, and the `pactl` mixer fallback.
+//! battery probes, equalizer curve state, the PipeWire filter-chain runtime
+//! (loaded live into the running PipeWire daemon through `pw-cli`) and the
+//! `pactl` mixer fallback.
 //!
 //! Every method blocks and is only ever called on the worker thread.
 
-use std::fs::File;
+use std::fs::{self, OpenOptions};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 
-use lxhub_audio::eq::EqState;
+use lxhub_audio::eq::{
+    EQ_SINK_DESCRIPTION, EqState, eq_node_names, sanitize_node_key as eq_key,
+};
 use lxhub_audio::hidpp::{self, AudioHidppProfile};
 use lxhub_audio::mixer::{
     run_pactl, set_sink_mute_args, set_sink_volume_args, set_source_mute_args,
@@ -18,6 +25,10 @@ use lxhub_audio::pipewire::{
     AudioNode, AudioNodeKind, DeviceIdentity, discover_audio_nodes_with, matching_nodes,
 };
 use lxhub_audio::profiles::EqProfileStore;
+use lxhub_audio::runtime::{
+    move_sink_input_args, output_tail, pactl_sink_index, pw_dump_has_link, pw_dump_node_id,
+    pw_link_args, set_props_args, sink_inputs_to_reroute,
+};
 use lxhub_audio::{AudioError, PactlMixer};
 use lxhub_core::{AudioCapabilities, EqPreset};
 use lxhub_hidpp::{HidppDevice, HidrawTransport};
@@ -26,31 +37,154 @@ use crate::messages::DeviceSnapshot;
 
 type CommandRunner = Box<dyn Fn(&[String]) -> Result<String, AudioError> + Send>;
 
-struct FilterChainProcess {
+const PW_HELPER_START_TIMEOUT: Duration = Duration::from_secs(3);
+const PW_LINK_TIMEOUT: Duration = Duration::from_millis(1500);
+const GRAPH_RETRY_BACKOFF: Duration = Duration::from_secs(5);
+
+/// Long-lived `pw-cli` helper that loads one filter-chain module into the
+/// running PipeWire session and keeps it alive until the stdin pipe closes.
+struct PwCliHelper {
     child: Child,
-    log_path: PathBuf,
+    stdin: Option<std::process::ChildStdin>,
+    output: Arc<Mutex<String>>,
 }
 
-impl FilterChainProcess {
-    fn stop(mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+impl PwCliHelper {
+    fn spawn(log_path: Option<&Path>) -> Result<Self, String> {
+        let mut command = Command::new("pw-cli");
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(unix)]
+        unsafe {
+            use std::os::unix::process::CommandExt;
+            command.pre_exec(|| {
+                // Kill the helper if the GUI process dies unexpectedly so no
+                // orphan virtual sink can survive an app crash/restart.
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                Ok(())
+            });
+        }
+        if let Some(path) = log_path
+            && let Some(parent) = path.parent()
+        {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Some(path) = log_path {
+            let _ = fs::write(path, b"");
+        }
+        let mut child = command.spawn().map_err(|err| {
+            format!(
+                "failed to start PipeWire CLI (pw-cli): {err}; install the PipeWire utilities (pipewire / pipewire-bin)"
+            )
+        })?;
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let output = Arc::new(Mutex::new(String::new()));
+        let readers: Vec<Box<dyn Read + Send>> = [
+            stdout.map(|s| Box::new(s) as Box<dyn Read + Send>),
+            stderr.map(|s| Box::new(s) as Box<dyn Read + Send>),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        for reader in readers {
+            let buffer = output.clone();
+            let log = log_path.map(Path::to_path_buf);
+            let _ = thread::Builder::new()
+                .name("lxhub-pw-cli".into())
+                .spawn(move || drain_pw_cli_output(reader, buffer, log));
+        }
+        Ok(Self {
+            child,
+            stdin,
+            output,
+        })
     }
 
-    fn log_tail(&self) -> String {
-        std::fs::read_to_string(&self.log_path)
-            .map(|text| {
-                let mut lines: Vec<&str> = text
-                    .lines()
-                    .filter(|line| !line.trim().is_empty())
-                    .collect();
-                if lines.len() > 8 {
-                    lines = lines.split_off(lines.len() - 8);
-                }
-                lines.join(" | ")
-            })
+    fn send(&mut self, line: &str) -> Result<(), String> {
+        let Some(stdin) = self.stdin.as_mut() else {
+            return Err("pw-cli stdin is closed".to_string());
+        };
+        stdin
+            .write_all(line.as_bytes())
+            .and_then(|_| stdin.flush())
+            .map_err(|err| format!("failed to send command to pw-cli: {err}"))
+    }
+
+    fn output_tail(&self, max_lines: usize) -> String {
+        self.output
+            .lock()
+            .map(|buffer| output_tail(&buffer, max_lines))
             .unwrap_or_default()
     }
+
+    fn terminate(&mut self) {
+        self.stdin.take();
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = self.child.kill();
+        }
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for PwCliHelper {
+    fn drop(&mut self) {
+        self.terminate();
+    }
+}
+
+fn drain_pw_cli_output<R: Read>(
+    reader: R,
+    buffer: Arc<Mutex<String>>,
+    log_path: Option<PathBuf>,
+) {
+    use std::io::BufRead;
+    let lines = std::io::BufReader::new(reader);
+    for line in lines.lines().map_while(Result::ok) {
+        if let Ok(mut buffer) = buffer.lock()
+            && buffer.len() < 64 * 1024
+        {
+            buffer.push_str(&line);
+            buffer.push('\n');
+        }
+        if let Some(path) = &log_path
+            && let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path)
+        {
+            let _ = writeln!(file, "{line}");
+        }
+    }
+}
+
+fn run_external(binary: &str, args: &[String]) -> Result<String, String> {
+    let output = Command::new(binary)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err| format!("failed to run {binary}: {err}"))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let detail = if !stderr.is_empty() { stderr } else { stdout };
+        let tail = output_tail(&detail, 4);
+        Err(if tail.is_empty() {
+            format!("{binary} exited with {}", output.status)
+        } else {
+            format!("{binary} exited with {}: {tail}", output.status)
+        })
+    }
+}
+
+fn json_list_args(kind: &str) -> Vec<String> {
+    vec![
+        "--format=json".to_string(),
+        "list".to_string(),
+        kind.to_string(),
+    ]
 }
 
 /// Live audio state for one headset or microphone session.
@@ -81,7 +215,14 @@ pub struct AudioControl {
     pub node_error: Option<String>,
     pub eq_error: Option<String>,
     identity: Option<DeviceIdentity>,
-    graph: Option<FilterChainProcess>,
+    graph_helper: Option<PwCliHelper>,
+    graph_node_id: Option<u32>,
+    graph_sink_name: String,
+    graph_out_name: String,
+    graph_target: Option<String>,
+    graph_link_ok: bool,
+    graph_key: String,
+    graph_retry_after: Option<Instant>,
     runner: Option<CommandRunner>,
 }
 
@@ -91,6 +232,7 @@ impl AudioControl {
     /// persisted custom profiles when a session is opened.
     pub fn new(pid: u16, caps: AudioCapabilities, has_battery: bool) -> Self {
         let bands = caps.eq_band_count() as u8;
+        let graph_key = format!("{pid:04x}");
         Self {
             pid,
             profile: hidpp::profile_for_pid(pid),
@@ -116,7 +258,14 @@ impl AudioControl {
             node_error: None,
             eq_error: None,
             identity: None,
-            graph: None,
+            graph_helper: None,
+            graph_node_id: None,
+            graph_sink_name: String::new(),
+            graph_out_name: String::new(),
+            graph_target: None,
+            graph_link_ok: false,
+            graph_key,
+            graph_retry_after: None,
             runner: None,
         }
     }
@@ -128,21 +277,28 @@ impl AudioControl {
     }
 
     /// Loads persisted custom EQ profiles for this device and applies the
-    /// active profile's curve. A missing/invalid file keeps factory defaults.
+    /// active profile's curve. A missing file keeps factory defaults; an
+    /// invalid file is reported without crashing the session.
     pub fn load_profiles(&mut self, model_id: &str) {
         if !self.caps.supports_eq() {
             return;
         }
         if !model_id.trim().is_empty() {
             self.profile_key = sanitize_key(&format!("{model_id}-audio-eq"));
+            self.graph_key = eq_key(&format!("{model_id}-{:04x}", self.pid));
         }
         let Some(path) = self.profile_path() else {
             return;
         };
-        if let Ok(store) = EqProfileStore::load_file(&path, self.eq.bands()) {
-            self.profiles = store;
-            if let Err(err) = self.sync_active_curve() {
-                self.eq_error = Some(err);
+        match EqProfileStore::load_file(&path, self.eq.bands()) {
+            Ok(store) => {
+                self.profiles = store;
+                if let Err(err) = self.sync_active_curve() {
+                    self.eq_error = Some(err);
+                }
+            }
+            Err(err) => {
+                self.eq_error = Some(format!("failed to load equalizer profiles: {err}"));
             }
         }
     }
@@ -163,7 +319,6 @@ impl AudioControl {
             Ok(nodes) => {
                 self.apply_audio_nodes(&identity, &nodes);
                 self.node_error = None;
-                self.check_graph_health();
                 Ok(())
             }
             Err(err) => {
@@ -182,14 +337,41 @@ impl AudioControl {
         self.selected_source = reconcile_selection(&self.sources, self.selected_source.take());
         self.bind_mixer();
         self.seed_mixer_state();
-        if previous_sink.is_some() && previous_sink != self.selected_sink {
-            self.stop_graph();
-            if self.selected_sink.is_none() {
-                self.eq_error =
-                    Some("no matching PipeWire playback sink for this device".to_string());
-            } else if self.eq.bands() > 0 {
-                let _ = self.reload_eq_graph();
+        if self.config_dir.is_none() || !self.caps.supports_eq() {
+            return;
+        }
+        let sink_changed = previous_sink != self.selected_sink;
+        let health_changed = self.refresh_graph_health();
+        if self.eq.is_flat() {
+            if self.graph_active() || self.graph_helper.is_some() {
+                self.stop_graph();
             }
+            return;
+        }
+        if self.selected_sink.is_none() {
+            if self.graph_active() || self.graph_helper.is_some() {
+                self.stop_graph();
+            }
+            self.eq_error =
+                Some("no matching PipeWire playback sink for this device".to_string());
+            return;
+        }
+        if health_changed {
+            self.graph_retry_after = None;
+        }
+        let target_matches = self.graph_target == self.selected_sink;
+        if sink_changed || health_changed || !self.graph_active() || !target_matches {
+            let cooling_down = self
+                .graph_retry_after
+                .is_some_and(|deadline| Instant::now() < deadline);
+            if cooling_down && !sink_changed && !health_changed {
+                return;
+            }
+            if let Err(err) = self.sync_eq_graph(false) {
+                self.eq_error = Some(err);
+            }
+        } else {
+            self.reconcile_routing_best_effort();
         }
     }
 
@@ -217,9 +399,14 @@ impl AudioControl {
         self.bind_mixer();
         self.seed_mixer_state();
         if kind == AudioNodeKind::Sink && previous_sink.as_deref() != Some(node_name) {
-            self.reload_eq_graph()?;
+            self.persist_eq()?;
         }
         Ok(())
+    }
+
+    /// Whether the live filter-chain graph is loaded and linked to a sink.
+    pub fn eq_active(&self) -> bool {
+        self.graph_active() && self.graph_link_ok
     }
 
     fn bind_mixer(&mut self) {
@@ -481,6 +668,7 @@ impl AudioControl {
 
     /// Copies audio state into the device snapshot shown by the UI.
     pub fn apply_snapshot(&self, snapshot: &mut DeviceSnapshot) {
+        snapshot.eq_active = self.eq_active();
         snapshot.eq_gains = self.eq.gains().to_vec();
         if self.caps.supports_eq() {
             snapshot.eq_profiles = self.profiles.profiles().to_vec();
@@ -512,6 +700,14 @@ impl AudioControl {
             Err("this device has no equalizer".to_string())
         } else {
             Ok(())
+        }
+    }
+
+    /// Captured mixer/headset metadata of the active custom profile.
+    pub fn active_profile_metadata(&self) -> (Option<u8>, Option<u8>, Option<u8>) {
+        match self.profiles.active_profile() {
+            Some(profile) => (profile.sidetone, profile.mic_gain, profile.auto_sleep),
+            None => (None, None, None),
         }
     }
 
@@ -548,8 +744,8 @@ impl AudioControl {
         }
     }
 
-    /// Persists the equalizer curve and reloads its filter-chain graph when a
-    /// config directory is available.
+    /// Persists the equalizer curve (diagnostic snapshot under the app config
+    /// directory) and keeps the live PipeWire graph in sync.
     fn persist_eq(&mut self) -> Result<(), String> {
         let result = self.try_persist_eq();
         match &result {
@@ -569,86 +765,363 @@ impl AudioControl {
                 .map_err(|err| format!("failed to write eq-chain.conf: {err}"))?;
             return Ok(());
         }
+        let (sink, out) = eq_node_names(&self.graph_key);
+        if self.eq.is_flat() {
+            self.stop_graph();
+            let target = self.selected_sink.clone().unwrap_or_default();
+            self.eq
+                .save_filter_chain_for_sink(&dir, &sink, &out, &target)
+                .map_err(|err| format!("failed to write eq-chain.conf: {err}"))?;
+            return Ok(());
+        }
         let Some(target) = self.selected_sink.clone() else {
             self.stop_graph();
             return Err("no matching PipeWire playback sink for this device".to_string());
         };
-        let path = self
-            .eq
-            .save_filter_chain_for_sink(&dir, "lxhub_eq_sink", &target)
+        self.eq
+            .save_filter_chain_for_sink(&dir, &sink, &out, &target)
             .map_err(|err| format!("failed to write eq-chain.conf: {err}"))?;
-        self.reload_graph(&path)
+        self.sync_eq_graph(false)
     }
 
-    /// Rewrites the current EQ graph and restarts its PipeWire process.
+    /// Re-applies the current EQ: restarts the PipeWire graph when active and
+    /// returns an error when the device has no matching sink.
     pub fn reload_eq_graph(&mut self) -> Result<(), String> {
-        self.persist_eq()
+        let result = if self.eq.is_flat() || self.config_dir.is_none() || self.identity.is_none() {
+            self.try_persist_eq()
+        } else {
+            self.graph_retry_after = None;
+            self.stop_graph();
+            self.try_persist_eq()
+        };
+        match &result {
+            Ok(()) => self.eq_error = None,
+            Err(err) => self.eq_error = Some(err.clone()),
+        }
+        result
     }
 
-    fn reload_graph(&mut self, path: &Path) -> Result<(), String> {
-        self.stop_graph();
-        let log_path = path.with_file_name("eq-chain.log");
-        let log = File::create(&log_path)
-            .map_err(|err| format!("failed to create {}: {err}", log_path.display()))?;
-        let child = Command::new("pipewire")
-            .arg("-c")
-            .arg(path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::from(log))
-            .spawn()
-            .map_err(|err| format!("failed to start PipeWire filter-chain: {err}"))?;
-        let mut process = FilterChainProcess { child, log_path };
-        std::thread::sleep(Duration::from_millis(80));
-        match process.child.try_wait() {
-            Ok(Some(status)) => {
-                let tail = process.log_tail();
-                let log_note = if tail.is_empty() {
-                    String::new()
-                } else {
-                    format!(": {tail}")
-                };
-                Err(format!(
-                    "PipeWire filter-chain exited during startup ({status}){log_note}"
-                ))
+    fn graph_active(&self) -> bool {
+        self.graph_node_id.is_some()
+    }
+
+    fn pw_dump(&self) -> Result<String, String> {
+        run_external("pw-dump", &[])
+    }
+
+    fn refresh_graph_health(&mut self) -> bool {
+        let exited = if let Some(helper) = self.graph_helper.as_mut() {
+            match helper.child.try_wait() {
+                Ok(Some(status)) => {
+                    let tail = helper.output_tail(6);
+                    Some((status.to_string(), tail))
+                }
+                Ok(None) => None,
+                Err(err) => Some(("error".to_string(), err.to_string())),
             }
-            Ok(None) => {
-                self.graph = Some(process);
+        } else {
+            None
+        };
+        let Some((status, tail)) = exited else {
+            return false;
+        };
+        self.graph_helper = None;
+        self.graph_node_id = None;
+        self.graph_sink_name.clear();
+        self.graph_out_name.clear();
+        self.graph_target = None;
+        self.graph_link_ok = false;
+        let suffix = if tail.is_empty() {
+            String::new()
+        } else {
+            format!(": {tail}")
+        };
+        self.eq_error = Some(format!("PipeWire filter-chain stopped ({status}){suffix}"));
+        true
+    }
+
+    fn sync_eq_graph(&mut self, restart: bool) -> Result<(), String> {
+        if self.config_dir.is_none() || self.identity.is_none() || !self.caps.supports_eq() {
+            return Ok(());
+        }
+        if self.eq.is_flat() {
+            if self.graph_active() || self.graph_helper.is_some() {
+                self.stop_graph();
+            }
+            self.eq_error = None;
+            return Ok(());
+        }
+        let Some(target) = self.selected_sink.clone() else {
+            if self.graph_active() || self.graph_helper.is_some() {
+                self.stop_graph();
+            }
+            let err = "no matching PipeWire playback sink for this device".to_string();
+            self.eq_error = Some(err.clone());
+            return Err(err);
+        };
+        let (sink, out) = eq_node_names(&self.graph_key);
+        if restart {
+            self.stop_graph();
+        } else {
+            self.refresh_graph_health();
+            if self
+                .graph_retry_after
+                .is_some_and(|deadline| Instant::now() < deadline)
+            {
+                let err = self
+                    .eq_error
+                    .clone()
+                    .unwrap_or_else(|| "equalizer graph unavailable".to_string());
+                return Err(err);
+            }
+        }
+        if self.graph_active()
+            && self.graph_target.as_deref() == Some(target.as_str())
+            && self.graph_sink_name == sink
+            && self.graph_out_name == out
+        {
+            if !self.graph_link_ok {
+                self.ensure_link(&sink, &out, &target)?;
+                self.graph_link_ok = true;
+            }
+            if let Err(err) = self.update_live_gains() {
+                self.graph_retry_after = Some(Instant::now() + GRAPH_RETRY_BACKOFF);
+                self.eq_error = Some(err.clone());
+                return Err(err);
+            }
+            self.reconcile_routing_best_effort();
+            self.graph_retry_after = None;
+            self.eq_error = None;
+            return Ok(());
+        }
+        if self.graph_active() || self.graph_helper.is_some() {
+            self.stop_graph();
+        }
+        match self.start_graph(&sink, &out, &target) {
+            Ok(()) => {
+                self.graph_retry_after = None;
+                self.eq_error = None;
+                self.reconcile_routing_best_effort();
                 Ok(())
             }
             Err(err) => {
-                process.stop();
-                Err(format!("failed to check PipeWire filter-chain: {err}"))
+                self.stop_graph();
+                self.graph_retry_after = Some(Instant::now() + GRAPH_RETRY_BACKOFF);
+                self.eq_error = Some(err.clone());
+                Err(err)
             }
         }
     }
 
-    fn stop_graph(&mut self) {
-        if let Some(process) = self.graph.take() {
-            process.stop();
+    fn start_graph(&mut self, sink: &str, out: &str, target: &str) -> Result<(), String> {
+        // Never create a second virtual sink for the same device: a leftover
+        // sink is either still being torn down or belongs to another instance.
+        if let Ok(dump) = self.pw_dump()
+            && pw_dump_node_id(&dump, sink).is_some()
+        {
+            let deadline = Instant::now() + Duration::from_millis(600);
+            loop {
+                thread::sleep(Duration::from_millis(60));
+                let still_present = self
+                    .pw_dump()
+                    .ok()
+                    .and_then(|dump| pw_dump_node_id(&dump, sink))
+                    .is_some();
+                if !still_present {
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    return Err(format!(
+                        "PipeWire sink '{sink}' already exists; refusing to create a duplicate equalizer sink (close any other LX-Hub-Next instance)"
+                    ));
+                }
+            }
         }
-    }
-
-    fn check_graph_health(&mut self) {
-        let exited = match self.graph.as_mut() {
-            Some(process) => match process.child.try_wait() {
+        let log_path = self.config_dir.as_ref().map(|dir| dir.join("eq-chain.log"));
+        let mut helper = PwCliHelper::spawn(log_path.as_deref())?;
+        let args = self
+            .eq
+            .filter_chain_module_args(sink, out, target, EQ_SINK_DESCRIPTION);
+        helper.send(&format!(
+            "load-module libpipewire-module-filter-chain {args}\n"
+        ))?;
+        let deadline = Instant::now() + PW_HELPER_START_TIMEOUT;
+        let mut node_id = None;
+        let mut out_seen = false;
+        loop {
+            match helper.child.try_wait() {
                 Ok(Some(status)) => {
-                    let tail = process.log_tail();
-                    let suffix = if tail.is_empty() {
+                    let tail = helper.output_tail(8);
+                    let note = if tail.is_empty() {
                         String::new()
                     } else {
                         format!(": {tail}")
                     };
-                    Some(format!("PipeWire filter-chain stopped ({status}){suffix}"))
+                    return Err(format!(
+                        "PipeWire filter-chain helper exited during startup ({status}){note}"
+                    ));
                 }
-                Ok(None) => None,
-                Err(err) => Some(format!("failed to check PipeWire filter-chain: {err}")),
-            },
-            None => None,
+                Ok(None) => {}
+                Err(err) => {
+                    return Err(format!(
+                        "failed to check PipeWire filter-chain helper: {err}"
+                    ));
+                }
+            }
+            if let Ok(dump) = self.pw_dump() {
+                if node_id.is_none() {
+                    node_id = pw_dump_node_id(&dump, sink);
+                }
+                out_seen = pw_dump_node_id(&dump, out).is_some();
+                if node_id.is_some() && out_seen {
+                    break;
+                }
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            thread::sleep(Duration::from_millis(80));
+        }
+        let Some(node_id) = node_id else {
+            let tail = helper.output_tail(8);
+            let note = if tail.is_empty() {
+                String::new()
+            } else {
+                format!(": {tail}")
+            };
+            return Err(format!(
+                "PipeWire filter-chain did not expose virtual sink '{sink}'{note}"
+            ));
         };
-        if let Some(message) = exited {
-            self.graph = None;
-            self.eq_error = Some(message);
+        if !out_seen {
+            let tail = helper.output_tail(8);
+            let note = if tail.is_empty() {
+                String::new()
+            } else {
+                format!(": {tail}")
+            };
+            return Err(format!(
+                "PipeWire filter-chain did not expose playback node '{out}'{note}"
+            ));
+        }
+        self.ensure_link(sink, out, target)?;
+        self.graph_helper = Some(helper);
+        self.graph_node_id = Some(node_id);
+        self.graph_sink_name = sink.to_string();
+        self.graph_out_name = out.to_string();
+        self.graph_target = Some(target.to_string());
+        self.graph_link_ok = true;
+        Ok(())
+    }
+
+    fn ensure_link(&mut self, _sink: &str, out: &str, target: &str) -> Result<(), String> {
+        // WirePlumber normally links the passive playback stream to
+        // `node.target` automatically; give it a moment, then link explicitly.
+        let deadline = Instant::now() + PW_LINK_TIMEOUT;
+        loop {
+            if let Ok(dump) = self.pw_dump()
+                && pw_dump_has_link(&dump, out, target)
+            {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        let mut last_error = String::new();
+        for (channel, target_channel) in [("FL", "playback_FL"), ("FR", "playback_FR")] {
+            if let Err(err) = run_external(
+                "pw-link",
+                &pw_link_args(out, channel, target, target_channel),
+            ) {
+                last_error = err;
+            }
+        }
+        let deadline = Instant::now() + Duration::from_millis(700);
+        loop {
+            if let Ok(dump) = self.pw_dump()
+                && pw_dump_has_link(&dump, out, target)
+            {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            thread::sleep(Duration::from_millis(80));
+        }
+        let detail = if last_error.is_empty() {
+            String::new()
+        } else {
+            format!(": {last_error}")
+        };
+        Err(format!(
+            "equalizer output '{out}' is not linked to playback sink '{target}'{detail}"
+        ))
+    }
+
+    fn update_live_gains(&mut self) -> Result<(), String> {
+        let Some(node_id) = self.graph_node_id else {
+            return Err("equalizer graph is not loaded".to_string());
+        };
+        let args = set_props_args(node_id, &self.eq.gain_props_json());
+        run_external("pw-cli", &args)
+            .map(|_| ())
+            .map_err(|err| format!("failed to update equalizer gains live: {err}"))
+    }
+
+    fn stop_graph(&mut self) {
+        if self.graph_active()
+            && !self.graph_sink_name.is_empty()
+            && let Some(target) = self.graph_target.clone()
+            && !target.is_empty()
+        {
+            let from = self.graph_sink_name.clone();
+            self.move_streams_between(&from, &target);
+        }
+        self.graph_helper = None;
+        self.graph_node_id = None;
+        self.graph_sink_name.clear();
+        self.graph_out_name.clear();
+        self.graph_target = None;
+        self.graph_link_ok = false;
+    }
+
+    fn reconcile_routing_best_effort(&mut self) {
+        if !self.eq_active() {
+            return;
+        }
+        let Some(target) = self.graph_target.clone() else {
+            return;
+        };
+        let sink = self.graph_sink_name.clone();
+        if target == sink {
+            return;
+        }
+        self.move_streams_between(&target, &sink);
+    }
+
+    fn move_streams_between(&mut self, from_sink: &str, to_sink: &str) {
+        let Ok(sinks_json) = self.run_command(&json_list_args("sinks")) else {
+            return;
+        };
+        let Some(from_index) = pactl_sink_index(&sinks_json, from_sink) else {
+            return;
+        };
+        if pactl_sink_index(&sinks_json, to_sink).is_none() {
+            return;
+        }
+        let Ok(inputs_json) = self.run_command(&json_list_args("sink-inputs")) else {
+            return;
+        };
+        let indices = sink_inputs_to_reroute(
+            &inputs_json,
+            from_index,
+            "lxhub_eq_out_",
+            EQ_SINK_DESCRIPTION,
+        );
+        for index in indices {
+            let _ = self.run_command(&move_sink_input_args(index, to_sink));
         }
     }
 }
@@ -656,6 +1129,33 @@ impl AudioControl {
 impl Drop for AudioControl {
     fn drop(&mut self) {
         self.stop_graph();
+    }
+}
+
+/// Restores the mixer/headset metadata captured on a custom equalizer profile
+/// (best effort; unsupported fields are skipped). Called after applying a
+/// profile and after loading persisted profiles at session open.
+pub fn restore_profile_metadata(
+    audio: &mut AudioControl,
+    mut device: Option<&mut HidppDevice<HidrawTransport>>,
+) {
+    let (sidetone, mic_gain, auto_sleep) = audio.active_profile_metadata();
+    if let Some(gain) = mic_gain
+        && audio.caps.has_mic_gain
+    {
+        let _ = audio.set_mic_gain(gain);
+    }
+    if let Some(level) = sidetone
+        && audio.caps.has_sidetone
+        && let Some(dev) = device.as_deref_mut()
+    {
+        let _ = audio.set_sidetone(Some(dev), level);
+    }
+    if let Some(minutes) = auto_sleep
+        && audio.caps.has_auto_sleep
+        && let Some(dev) = device.as_deref_mut()
+    {
+        let _ = audio.set_auto_sleep(Some(dev), minutes);
     }
 }
 
@@ -1056,5 +1556,237 @@ mod tests {
         assert!(snapshot.output_muted);
         assert_eq!(snapshot.node_error, "discovery failed");
         assert_eq!(snapshot.eq_error, "load failed");
+    }
+
+    #[test]
+    fn every_supported_audio_descriptor_matches_only_its_own_sink() {
+        let registry = lxhub_devices::DeviceRegistry::load_default().expect("descriptor registry");
+        let audio: Vec<_> = registry
+            .devices()
+            .iter()
+            .filter(|descriptor| descriptor.category.is_audio())
+            .collect();
+        assert!(audio.len() >= 6, "expected the supported headset/mic catalog");
+        for descriptor in &audio {
+            let pid = *descriptor
+                .usb_pids
+                .first()
+                .expect("audio descriptor must declare a USB pid");
+            let vendor = descriptor.vendor_id;
+            let json = format!(
+                r#"[{{"name":"alsa_output.usb-probe","description":"Probe headset","properties":{{"device.vendor.id":"{vendor:04x}","device.product.id":"{pid:04x}"}}}}]"#
+            );
+            let nodes = parse_nodes_json(&json, AudioNodeKind::Sink).unwrap();
+            let identity = DeviceIdentity::new(
+                Some(vendor),
+                Some(pid),
+                vec![descriptor.name.clone()],
+            )
+            .with_product_ids(descriptor.usb_pids.clone());
+            let matched = matching_nodes(&nodes, &identity, AudioNodeKind::Sink);
+            assert_eq!(
+                matched.len(),
+                1,
+                "{} ({}) must match its own sink",
+                descriptor.id,
+                descriptor.name
+            );
+            for other in audio.iter().filter(|other| {
+                other.id != descriptor.id
+                    && other.vendor_id == vendor
+                    && !other.usb_pids.contains(&pid)
+                    && !other.wireless_pids.contains(&pid)
+                    && !other.receiver_pids.contains(&pid)
+            }) {
+                let other_identity = DeviceIdentity::new(
+                    Some(other.vendor_id),
+                    other.usb_pids.first().copied(),
+                    vec![other.name.clone()],
+                )
+                .with_product_ids(other.usb_pids.clone());
+                assert!(
+                    matching_nodes(&nodes, &other_identity, AudioNodeKind::Sink).is_empty(),
+                    "{} must not claim the sink belonging to {}",
+                    other.id,
+                    descriptor.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a running PipeWire session and LXHUB_LIVE_AUDIO_TEST=1"]
+    fn live_pipewire_equalizer_lifecycle_matches_real_session() {
+        if std::env::var("LXHUB_LIVE_AUDIO_TEST").ok().as_deref() != Some("1") {
+            return;
+        }
+        let target = "lxhub_probe_target_0aaa";
+        let pactl = |args: &[&str]| -> String {
+            let output = Command::new("pactl").args(args).output().expect("pactl");
+            assert!(
+                output.status.success(),
+                "pactl {args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8_lossy(&output.stdout).trim().to_string()
+        };
+        let load_target = || -> String {
+            pactl(&[
+                "load-module",
+                "module-null-sink",
+                &format!("sink_name={target}"),
+                "sink_properties=device.description=LXHub_Probe_Headset device.vendor.id=046d device.product.id=0aaa",
+            ])
+        };
+        let sinks_listing = || pactl(&["--format=json", "list", "sinks"]);
+        let mut target_module = load_target();
+        std::thread::sleep(Duration::from_millis(250));
+        assert!(
+            pactl_sink_index(&sinks_listing(), target).is_some(),
+            "virtual target sink was not created"
+        );
+
+        let dir = temp_config("live-pw");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut control = AudioControl::new(0x0aaa, caps(), false);
+        control.config_dir = Some(dir.clone());
+        control.set_identity(identity());
+        control.refresh_audio_nodes().unwrap();
+        control.load_profiles("g-pro-x-headset");
+        assert_eq!(control.selected_sink.as_deref(), Some(target));
+        assert_eq!(
+            control.selected_source.as_deref(),
+            Some("lxhub_probe_target_0aaa.monitor")
+        );
+
+        // 0. Mixer volume/mute and microphone gain/mute reach the real nodes.
+        control.set_output_volume(42).unwrap();
+        control.set_output_mute(true).unwrap();
+        let sinks_json = pactl(&["--format=json", "list", "sinks"]);
+        let parsed_sinks: serde_json::Value = serde_json::from_str(&sinks_json).unwrap();
+        let target_sink = parsed_sinks
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|sink| sink.get("name").and_then(serde_json::Value::as_str) == Some(target))
+            .expect("target sink");
+        assert_eq!(target_sink.get("mute").and_then(serde_json::Value::as_bool), Some(true));
+        assert_eq!(
+            target_sink
+                .pointer("/volume/front-left/value_percent")
+                .and_then(serde_json::Value::as_str),
+            Some("42%")
+        );
+        control.set_output_volume(100).unwrap();
+        control.set_output_mute(false).unwrap();
+
+        control.set_mic_gain(37).unwrap();
+        control.set_mic_mute(true).unwrap();
+        let sources_json = pactl(&["--format=json", "list", "sources"]);
+        let parsed_sources: serde_json::Value = serde_json::from_str(&sources_json).unwrap();
+        let monitor = parsed_sources
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|source| {
+                source.get("name").and_then(serde_json::Value::as_str)
+                    == Some("lxhub_probe_target_0aaa.monitor")
+            })
+            .expect("monitor source");
+        assert_eq!(monitor.get("mute").and_then(serde_json::Value::as_bool), Some(true));
+        assert_eq!(
+            monitor
+                .pointer("/volume/front-left/value_percent")
+                .and_then(serde_json::Value::as_str),
+            Some("37%")
+        );
+        control.set_mic_gain(100).unwrap();
+        control.set_mic_mute(false).unwrap();
+
+        // 1. A non-flat curve creates exactly one virtual sink and links it to
+        //    the physical target; no separate PipeWire daemon is spawned.
+        control.set_eq_band(0, 6).unwrap();
+        assert!(control.eq_active(), "eq_error={:?}", control.eq_error);
+        let (eq_sink, eq_out) = eq_node_names(&control.graph_key);
+        assert_eq!(eq_sink, "lxhub_eq_sink_g_pro_x_headset_0aaa");
+        assert!(pactl_sink_index(&sinks_listing(), &eq_sink).is_some());
+        let dump = run_external("pw-dump", &[]).unwrap();
+        assert!(
+            pw_dump_has_link(&dump, &eq_out, target),
+            "equalizer output must be linked to the selected physical sink"
+        );
+        let conf = std::fs::read_to_string(dir.join("eq-chain.conf")).unwrap();
+        assert!(conf.contains("links = ["));
+        assert!(conf.contains("node.target = \"lxhub_probe_target_0aaa\""));
+        assert!(conf.contains("node.name = \"lxhub_eq_sink_g_pro_x_headset_0aaa\""));
+
+        // 2. Changing bands updates gains live without spawning another graph.
+        control.set_eq_band(1, -3).unwrap();
+        assert!(control.eq_active());
+        let dump = run_external("pw-dump", &[]).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&dump).unwrap();
+        let occurrences = parsed
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|object| {
+                object
+                    .pointer("/info/props/node.name")
+                    .and_then(serde_json::Value::as_str)
+                    == Some(eq_sink.as_str())
+            })
+            .count();
+        assert_eq!(occurrences, 1, "virtual sink must not be duplicated");
+
+        // 3. Returning to a flat curve tears down the graph and virtual sink.
+        control.set_eq_band(0, 0).unwrap();
+        control.set_eq_band(1, 0).unwrap();
+        assert!(!control.eq_active());
+        assert!(pactl_sink_index(&sinks_listing(), &eq_sink).is_none());
+
+        // 4. Device unplug: graph and selection are cleaned up with an error.
+        control.set_eq_band(2, 4).unwrap();
+        assert!(control.eq_active());
+        pactl(&["unload-module", &target_module]);
+        std::thread::sleep(Duration::from_millis(300));
+        let _ = control.refresh_audio_nodes();
+        assert!(!control.eq_active());
+        assert!(control.selected_sink.is_none());
+        assert!(
+            control
+                .eq_error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("no matching PipeWire playback sink")
+        );
+
+        // 5. Device replug with the same sink name restores routing and graph.
+        target_module = load_target();
+        std::thread::sleep(Duration::from_millis(300));
+        let _ = control.refresh_audio_nodes();
+        assert_eq!(control.selected_sink.as_deref(), Some(target));
+        assert!(control.eq_active(), "eq_error={:?}", control.eq_error);
+
+        // 6. Saving a custom profile and opening a fresh session (app restart)
+        //    restores the curve, profile id and the live graph.
+        control.save_eq_profile("Live", &[3, -2, 4, 0, 0]).unwrap();
+        assert_eq!(control.profiles.active_id(), "custom-live");
+        drop(control);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(pactl_sink_index(&sinks_listing(), &eq_sink).is_none());
+
+        let mut restarted = AudioControl::new(0x0aaa, caps(), false);
+        restarted.config_dir = Some(dir.clone());
+        restarted.set_identity(identity());
+        restarted.refresh_audio_nodes().unwrap();
+        restarted.load_profiles("g-pro-x-headset");
+        assert_eq!(restarted.profiles.active_id(), "custom-live");
+        assert_eq!(restarted.eq.gains(), &[3, -2, 4, 0, 0]);
+        assert!(restarted.eq_active(), "eq_error={:?}", restarted.eq_error);
+        drop(restarted);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(pactl_sink_index(&sinks_listing(), &eq_sink).is_none());
+        pactl(&["unload-module", &target_module]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

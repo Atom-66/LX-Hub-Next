@@ -8,7 +8,7 @@ export const EQ_MIN_DB = -12;
 export const EQ_MAX_DB = 12;
 
 /** Height of the slider handle in pixels; the handle travels inside the track. */
-const THUMB_PX = 12;
+const THUMB_PX = 14;
 /** Step used by PageUp/PageDown and Shift+Arrow keyboard nudges. */
 const PAGE_STEP_DB = 4;
 
@@ -26,13 +26,15 @@ function clampGain(db: number): number {
 export function EqBandSlider({
   value,
   label,
+  active = false,
   onChange,
   onCommit,
 }: {
   value: number;
   label: string;
+  active?: boolean;
   onChange: (value: number) => void;
-  onCommit: () => void;
+  onCommit: (value: number) => void;
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
   // 0 = -12 dB (bottom of the track), 1 = +12 dB (top of the track).
@@ -65,7 +67,7 @@ export function EqBandSlider({
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
-    onCommit();
+    onCommit(value);
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -115,19 +117,18 @@ export function EqBandSlider({
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
       onKeyDown={handleKeyDown}
-      onKeyUp={onCommit}
-      className="relative h-56 w-8 shrink-0 cursor-pointer touch-none select-none rounded-full outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+      onKeyUp={(event) => {
+        if (event.key.startsWith("Arrow") || event.key.startsWith("Page") || event.key === "Home" || event.key === "End") {
+          onCommit(value);
+        }
+      }}
+      className="relative h-44 w-9 shrink-0 cursor-pointer touch-none select-none rounded-full outline-none focus-visible:ring-2 focus-visible:ring-accent/60 sm:h-52 xl:h-56"
     >
-      <span className="pointer-events-none absolute left-1/2 top-0 h-full w-1.5 -translate-x-1/2 rounded-full bg-line" />
-      <span className="pointer-events-none absolute left-1/2 top-1/2 h-px w-6 -translate-x-1/2 -translate-y-1/2 bg-lineStrong" />
+      <span className={active ? "pointer-events-none absolute left-1/2 top-0 h-full w-1.5 -translate-x-1/2 rounded-full bg-lineStrong" : "pointer-events-none absolute left-1/2 top-0 h-full w-1.5 -translate-x-1/2 rounded-full bg-line"} />
+      <span className="pointer-events-none absolute left-1/2 top-1/2 h-px w-6 -translate-x-1/2 -translate-y-1/2 bg-inkFaint/70" />
       {value !== 0 ? (
         <span
-          className={cn(
-            "pointer-events-none absolute left-1/2 w-1.5 -translate-x-1/2 rounded-full",
-            value > 0
-              ? "bg-gradient-to-t from-accentDeep to-accent"
-              : "bg-gradient-to-b from-accentDeep to-accent",
-          )}
+          className="pointer-events-none absolute left-1/2 w-1.5 -translate-x-1/2 rounded-full bg-accent/80"
           style={{
             bottom: offset > 0 ? "50%" : `calc(50% - ${travel} * ${-offset})`,
             height: `calc(${travel} * ${Math.abs(offset)})`,
@@ -135,7 +136,10 @@ export function EqBandSlider({
         />
       ) : null}
       <span
-        className="pointer-events-none absolute left-1/2 h-3 w-8 -translate-x-1/2 translate-y-1/2 rounded-full border border-accent/70 bg-panel shadow-glow"
+        className={cn(
+          "pointer-events-none absolute left-1/2 h-3.5 w-10 -translate-x-1/2 translate-y-1/2 rounded-full border bg-panel",
+          active ? "border-accent ring-2 ring-accent/25" : "border-accent/70",
+        )}
         style={{ bottom: `calc(${THUMB_PX / 2}px + ${travel} * ${ratio})` }}
       />
     </div>

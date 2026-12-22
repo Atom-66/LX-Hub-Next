@@ -93,12 +93,14 @@ impl Worker {
         use std::sync::mpsc::RecvTimeoutError;
         let discovery_interval = Duration::from_secs(2);
         let battery_interval = Duration::from_secs(60);
+        let audio_interval = Duration::from_secs(1);
         let mut next_discovery = Instant::now();
         let mut next_battery = Instant::now() + battery_interval;
+        let mut next_audio = Instant::now() + audio_interval;
         self.publish_automation();
         loop {
-            let deadline = next_discovery.min(next_battery);
-            match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            let main_deadline = next_discovery.min(next_battery).min(next_audio);
+            match rx.recv_timeout(main_deadline.saturating_duration_since(Instant::now())) {
                 Err(RecvTimeoutError::Timeout) => {
                     let now = Instant::now();
                     if now >= next_discovery {
@@ -110,6 +112,10 @@ impl Worker {
                             self.poll_battery();
                         }
                         next_battery = Instant::now() + battery_interval;
+                    }
+                    if now >= next_audio {
+                        self.tick_audio();
+                        next_audio = Instant::now() + audio_interval;
                     }
                 }
                 Ok(Command::RefreshDevices) => {
@@ -134,6 +140,20 @@ impl Worker {
         if let Some(session) = &mut self.session
             && session.refresh_battery()
         {
+            let snapshot = session.snapshot.clone();
+            self.emit(Event::Snapshot(snapshot));
+        }
+    }
+
+    /// Periodically reconciles the active audio session with PipeWire so
+    /// device unplug/replug and new playback streams are handled without UI
+    /// interaction. Emits a snapshot only when something actually changed.
+    fn tick_audio(&mut self) {
+        let changed = self
+            .session
+            .as_mut()
+            .is_some_and(|session| session.tick_audio());
+        if changed && let Some(session) = self.session.as_ref() {
             let snapshot = session.snapshot.clone();
             self.emit(Event::Snapshot(snapshot));
         }

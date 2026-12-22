@@ -493,5 +493,22 @@ export const polish = {
   "Refresh asset packs": "Odśwież pakiety zasobów",
   "{count} packs cached": "Zbuforowano pakiety: {count}",
   "Path to G HUB depots / extracted folder": "Ścieżka do depotów G HUB / rozpakowanego folderu",
-  "Import": "Importuj"
+  "Import": "Importuj",
+  "Output & input routing": "Routing wyjścia i wejścia",
+  "Frequency response curve": "Wykres odpowiedzi częstotliwościowej",
+  "Drag a band and release to apply it live through PipeWire to the selected output device.": "Przeciągnij pasmo i puść, aby zastosować zmianę na żywo przez PipeWire na wybranym urządzeniu wyjściowym.",
+  "Bypassed": "Wyłączony",
+  "Inactive": "Nieaktywny",
+  "Equalizer graph error": "Błąd grafu korektora",
+  "Frequency response": "Odpowiedź częstotliwościowa",
+  "Curve preview updates while dragging; +12 dB to -12 dB, 20 Hz to 20 kHz.": "Podgląd krzywej aktualizuje się podczas przeciągania; od +12 dB do -12 dB, 20 Hz do 20 kHz.",
+  "bands": "pasma",
+  "Playing audio from the selected output is routed through the live filter chain; the physical device and its volume/mute controls stay unchanged.": "Dźwięk z wybranego wyjścia jest kierowany przez aktywny łańcuch filtrów; fizyczne urządzenie oraz jego głośność i wyciszenie pozostają bez zmian.",
+  "A flat curve bypasses the filter chain and creates no virtual audio device.": "Płaska krzywa omija łańcuch filtrów i nie tworzy wirtualnego urządzenia audio.",
+  "The filter chain starts automatically when a band is moved above or below 0 dB.": "Łańcuch filtrów uruchamia się automatycznie po przesunięciu pasma powyżej lub poniżej 0 dB.",
+  "Capture gain, mute and headset monitoring use the selected PipeWire capture source.": "Wzmocnienie, wyciszenie i odsłuch mikrofonu działają na wybranym źródle przechwytywania PipeWire.",
+  "Adjusts the capture source volume through PipeWire.": "Reguluje głośność źródła przechwytywania przez PipeWire.",
+  "Reset profile": "Resetuj profil",
+  "Restore all presets": "Przywróć wszystkie presety",
+  "Mute the selected capture source.": "Wycisz wybrane źródło przechwytywania."
 } satisfies Record<Message, string>;

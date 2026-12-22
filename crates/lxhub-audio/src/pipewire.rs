@@ -43,6 +43,8 @@ pub struct AudioNode {
     pub name: String,
     pub description: String,
     pub kind: AudioNodeKind,
+    /// Numeric pactl sink/source index used for stream rerouting.
+    pub index: Option<u32>,
     pub vendor_id: Option<u16>,
     pub product_id: Option<u16>,
     pub volume_percent: Option<u8>,
@@ -68,11 +70,16 @@ pub struct DeviceIdentity {
     pub vendor_id: Option<u16>,
     pub product_id: Option<u16>,
     pub names: Vec<String>,
+    product_ids: Vec<u16>,
 }
 
 impl DeviceIdentity {
     /// Builds an identity from the HID descriptor and known device names.
     pub fn new(vendor_id: Option<u16>, product_id: Option<u16>, names: Vec<String>) -> Self {
+        let mut product_ids = Vec::new();
+        if let Some(id) = product_id {
+            product_ids.push(id);
+        }
         Self {
             vendor_id,
             product_id,
@@ -81,10 +88,28 @@ impl DeviceIdentity {
                 .map(|name| name.trim().to_string())
                 .filter(|name| !name.is_empty())
                 .collect(),
+            product_ids,
         }
     }
 
+    /// Adds USB product ids declared by the model descriptor (for example when
+    /// a LIGHTSPEED receiver exposes a different HID product id than the
+    /// headset's USB audio device).
+    pub fn with_product_ids(mut self, ids: impl IntoIterator<Item = u16>) -> Self {
+        for id in ids {
+            if id != 0 && !self.product_ids.contains(&id) {
+                self.product_ids.push(id);
+            }
+        }
+        self.product_id = self.product_ids.first().copied();
+        self
+    }
+
     /// Whether a discovered node belongs to this exact device.
+    ///
+    /// USB product/vendor ids are authoritative when present (any declared
+    /// product id matches). A strong model-name match is only used when the
+    /// node exposes no USB ids at all.
     pub fn matches(&self, node: &AudioNode) -> bool {
         let has_node_ids = node.vendor_id.is_some()
             || node.product_id.is_some()
@@ -97,14 +122,16 @@ impl DeviceIdentity {
                 node.product_id.is_some() || !node.product_candidates.is_empty();
             let mut matched = false;
             if node_product_present {
-                let Some(expected) = self.product_id else {
-                    return false;
-                };
-                if !node_has_id(node, false, expected) {
+                if self.product_ids.is_empty()
+                    || !self
+                        .product_ids
+                        .iter()
+                        .any(|expected| node_has_id(node, false, *expected))
+                {
                     return false;
                 }
                 matched = true;
-            } else if self.product_id.is_some() {
+            } else if !self.product_ids.is_empty() {
                 return false;
             }
             if node_vendor_present {
@@ -141,19 +168,35 @@ fn node_has_id(node: &AudioNode, vendor: bool, expected: u16) -> bool {
 }
 
 fn node_name_matches(node: &AudioNode, expected_name: &str) -> bool {
-    let expected = normalize_name(expected_name);
-    if expected.len() < 4 || is_generic_name(&expected) {
+    let raw_expected = normalize_name(expected_name);
+    if raw_expected.len() < 4 || is_generic_name(&raw_expected) {
         return false;
     }
-    [node.name.as_str(), node.description.as_str()]
+    let mut expected_variants = vec![raw_expected.clone()];
+    if let Some(stripped) = raw_expected.strip_prefix("logitech")
+        && stripped.len() >= 4
+    {
+        expected_variants.push(stripped.to_string());
+    }
+    let candidates: Vec<String> = [node.name.as_str(), node.description.as_str()]
         .into_iter()
-        .map(normalize_name)
-        .any(|candidate| {
-            !candidate.is_empty()
-                && (candidate == expected
-                    || candidate.contains(&expected)
-                    || expected.contains(&candidate))
+        .flat_map(|value| {
+            let normalized = normalize_name(value);
+            let stripped = normalized
+                .strip_prefix("logitech")
+                .filter(|rest| rest.len() >= 4)
+                .map(str::to_string);
+            std::iter::once(normalized).chain(stripped)
         })
+        .filter(|candidate| !candidate.is_empty() && !is_generic_name(candidate))
+        .collect();
+    expected_variants.iter().any(|expected| {
+        candidates.iter().any(|candidate| {
+            candidate == expected
+                || candidate.contains(expected.as_str())
+                || expected.contains(candidate.as_str())
+        })
+    })
 }
 
 fn normalize_name(value: &str) -> String {
@@ -224,6 +267,7 @@ pub fn parse_nodes_json(json: &str, kind: AudioNodeKind) -> Result<Vec<AudioNode
             name,
             description: entry.description.unwrap_or_default().trim().to_string(),
             kind,
+            index: entry.index,
             vendor_id: vendor_candidates.first().copied(),
             product_id: product_candidates.first().copied(),
             volume_percent,
@@ -239,6 +283,7 @@ pub fn parse_nodes_json(json: &str, kind: AudioNodeKind) -> Result<Vec<AudioNode
 struct RawNode {
     name: Option<String>,
     description: Option<String>,
+    index: Option<u32>,
     properties: Option<HashMap<String, serde_json::Value>>,
     volume: Option<HashMap<String, serde_json::Value>>,
     mute: Option<serde_json::Value>,
@@ -300,6 +345,10 @@ fn parse_id_candidates(raw: &str) -> Vec<u16> {
 }
 
 /// Returns nodes matching `identity`, preserving all candidates in discovery order.
+///
+/// LX-Hub-Next's own virtual equalizer nodes are always excluded so they can
+/// never be selected as the physical playback sink (which would loop audio
+/// back into the filter chain).
 pub fn matching_nodes(
     nodes: &[AudioNode],
     identity: &DeviceIdentity,
@@ -307,7 +356,13 @@ pub fn matching_nodes(
 ) -> Vec<AudioNode> {
     nodes
         .iter()
-        .filter(|node| node.kind == kind && identity.matches(node))
+        .filter(|node| {
+            node.kind == kind
+                && !node.name.starts_with("lxhub_eq_sink_")
+                && !node.name.starts_with("lxhub_eq_out_")
+                && node.description != "LX-Hub-Next Equalizer"
+                && identity.matches(node)
+        })
         .cloned()
         .collect()
 }
@@ -425,6 +480,22 @@ mod tests {
         .unwrap();
         let matched = matching_nodes(&nodes, &identity(0x0aaa), AudioNodeKind::Sink);
         assert_eq!(matched.len(), 2);
+    }
+
+    #[test]
+    fn own_equalizer_nodes_are_never_matched_as_physical_devices() {
+        let nodes = parse_nodes_json(
+            r#"[
+              {"name":"lxhub_eq_sink_g_pro_x_headset_0aaa","description":"LX-Hub-Next Equalizer","properties":{}},
+              {"name":"lxhub_eq_out_g_pro_x_headset_0aaa","description":"LX-Hub-Next Equalizer","properties":{"device.vendor.id":"046d","device.product.id":"0aaa"}},
+              {"name":"alsa_output.usb-Logitech_G_PRO_X_Headset-00.analog-stereo","description":"G PRO X Headset Analog Stereo","properties":{}}
+            ]"#,
+            AudioNodeKind::Sink,
+        )
+        .unwrap();
+        let matched = matching_nodes(&nodes, &identity(0x0aaa), AudioNodeKind::Sink);
+        assert_eq!(matched.len(), 1);
+        assert!(matched[0].name.contains("alsa_output"));
     }
 
     #[test]
