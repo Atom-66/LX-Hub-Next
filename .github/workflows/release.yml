@@ -124,6 +124,9 @@ jobs:
 
       - name: Build Tauri bundles (deb, rpm, AppImage)
         working-directory: crates/lxhub-gui
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: tauri build --bundles deb,rpm,appimage --ci --verbose
 
       - name: Normalize AppImage desktop entry
@@ -134,6 +137,20 @@ jobs:
           python3 scripts/normalize-appimage.py \
             "target/release/bundle/appimage/LX-Hub-Next_${VERSION}_amd64.AppImage" \
             packaging/lxhub-gui.desktop
+
+      - name: Sign AppImage updater artifact
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          IMAGE="target/release/bundle/appimage/LX-Hub-Next_${VERSION}_amd64.AppImage"
+          test -s "$IMAGE"
+          rm -f "${IMAGE}.sig"
+          tauri signer sign --app-version "$VERSION" "$PWD/$IMAGE"
+          test -s "${IMAGE}.sig"
 
       - name: Collect release assets
         id: assets
@@ -147,12 +164,26 @@ jobs:
           cp "target/release/bundle/deb/LX-Hub-Next_${VERSION}_amd64.deb" "$OUT/"
           cp "target/release/bundle/rpm/LX-Hub-Next-${VERSION}-1.x86_64.rpm" "$OUT/"
           cp "target/release/bundle/appimage/LX-Hub-Next_${VERSION}_amd64.AppImage" "$OUT/"
+          cp "target/release/bundle/appimage/LX-Hub-Next_${VERSION}_amd64.AppImage.sig" "$OUT/"
           chmod 0755 "$OUT/LX-Hub-Next_${VERSION}_amd64.AppImage"
           git archive --format=tar.gz --prefix="LX-Hub-Next-${VERSION}/" \
             -o "$OUT/lx-hub-next-${VERSION}-src.tar.gz" HEAD
           cp LICENSE NOTICE.md "$OUT/"
           ls -lh "$OUT"
           echo "out=$OUT" >> "$GITHUB_OUTPUT"
+
+      - name: Generate Tauri updater manifest (latest.json)
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          python3 packaging/make_latest_json.py \
+            --assets-dir "$PWD/release-assets" \
+            --version "$VERSION" \
+            --tag "$TAG" \
+            --notes "LX-Hub-Next $VERSION" \
+            --output "$PWD/release-assets/latest.json"
 
       - name: Verify packaged artifacts
         shell: bash
@@ -280,6 +311,17 @@ jobs:
           find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\n' | sort \
             | xargs sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
+
+      - name: Verify updater signature and latest.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          python3 packaging/verify_updater_assets.py \
+            --assets-dir "$PWD/release-assets" \
+            --version "$VERSION" \
+            --tag "$TAG"
 
       - name: Publish GitHub Release
         env:

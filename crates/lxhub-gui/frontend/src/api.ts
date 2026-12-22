@@ -12,7 +12,8 @@ import type {
   MacroDraft,
   RuleDraft,
   UiEvent,
-  UpdateCheckView,
+  UpdatePreferences,
+  UpdateStatus,
 } from "./types";
 
 /**
@@ -23,11 +24,20 @@ import type {
  */
 export const api = {
   bootstrap: () => invoke<BootstrapView>("get_bootstrap"),
-  checkForUpdates: () => invoke<UpdateCheckView>("check_for_updates"),
+  getUpdateStatus: () => invoke<UpdateStatus>("get_update_status"),
+  checkForUpdates: () => invoke<UpdateStatus>("check_for_updates"),
+  downloadUpdate: () => invoke<UpdateStatus>("download_update"),
+  installUpdate: () => invoke<UpdateStatus>("install_update"),
+  cancelUpdateDownload: () => invoke<UpdateStatus>("cancel_update_download"),
+  rollbackUpdate: () => invoke<UpdateStatus>("rollback_update"),
+  getUpdatePreferences: () => invoke<UpdatePreferences>("get_update_preferences"),
+  setUpdatePreferences: (prefs: UpdatePreferences) =>
+    invoke<UpdateStatus>("set_update_preferences", { prefs }),
+  onUpdateEvent: (handler: (status: UpdateStatus) => void): Promise<UnlistenFn> =>
+    listen<UpdateStatus>("lxhub://update", (event) => handler(event.payload)),
   assetsStatus: () => invoke<CachedPackView[]>("assets_status"),
   assetsSync: (force: boolean) => invoke<AssetSyncResult>("assets_sync", { force }),
   assetsImport: (path: string) => invoke<AssetImportResult>("assets_import", { path }),
-  installUpdate: () => invoke<UpdateCheckView>("install_update"),
   restartApp: () => invoke<void>("restart_app"),
   notifyDesktop: (summary: string, body: string) =>
     invoke<void>("notify_desktop", { summary, body }),

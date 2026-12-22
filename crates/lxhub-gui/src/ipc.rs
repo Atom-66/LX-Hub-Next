@@ -18,7 +18,7 @@ use crate::desktop;
 use crate::macro_service::{MacroCommand, MacroSender};
 use crate::macros::MacroDraft;
 use crate::messages::Command;
-use crate::update::{self, UpdateCheckView};
+use crate::update::{UpdateManager, UpdatePreferences, UpdateStatus};
 use crate::view::{AutostartView, BootstrapView};
 
 /// Managed state holding the send half of the worker command channel.
@@ -111,17 +111,75 @@ pub fn get_bootstrap() -> BootstrapView {
     BootstrapView::new()
 }
 
-/// Checks the GitHub Releases API on explicit request. Never called at startup.
+/// Returns the current in-app update status.
 #[tauri::command]
-pub async fn check_for_updates() -> UpdateCheckView {
-    update::check_for_updates().await
+pub fn get_update_status(state: State<'_, Arc<UpdateManager>>) -> UpdateStatus {
+    state.snapshot()
 }
 
-/// Downloads, verifies and atomically installs an update when the current
-/// distribution format supports safe self-update (AppImage).
+/// Checks the GitHub Releases API on explicit request.
 #[tauri::command]
-pub async fn install_update() -> UpdateCheckView {
-    update::install_update().await
+pub async fn check_for_updates(
+    state: State<'_, Arc<UpdateManager>>,
+) -> Result<UpdateStatus, String> {
+    let manager = state.inner().clone();
+    Ok(manager.check(false).await)
+}
+
+/// Downloads the update into the persistent cache with progress events.
+#[tauri::command]
+pub async fn download_update(
+    state: State<'_, Arc<UpdateManager>>,
+) -> Result<UpdateStatus, String> {
+    let manager = state.inner().clone();
+    Ok(manager.download_update().await)
+}
+
+/// Downloads (if needed), verifies and installs an AppImage update.
+#[tauri::command]
+pub async fn install_update(
+    state: State<'_, Arc<UpdateManager>>,
+) -> Result<UpdateStatus, String> {
+    let manager = state.inner().clone();
+    Ok(manager.install_update().await)
+}
+
+/// Cancels an in-flight update download.
+#[tauri::command]
+pub fn cancel_update_download(state: State<'_, Arc<UpdateManager>>) -> UpdateStatus {
+    state.cancel_download()
+}
+
+/// Restores the previous AppImage version from its sibling backup and restarts.
+#[tauri::command]
+pub fn rollback_update(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<UpdateManager>>,
+) -> UpdateStatus {
+    let manager = state.inner().clone();
+    let status = manager.rollback_update();
+    if status.phase == "installed_restart_required" {
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(800));
+            app.restart();
+        });
+    }
+    status
+}
+
+/// Returns persisted update preferences.
+#[tauri::command]
+pub fn get_update_preferences(state: State<'_, Arc<UpdateManager>>) -> UpdatePreferences {
+    state.snapshot().prefs
+}
+
+/// Persists update preferences atomically and returns the updated status.
+#[tauri::command]
+pub fn set_update_preferences(
+    prefs: UpdatePreferences,
+    state: State<'_, Arc<UpdateManager>>,
+) -> Result<UpdateStatus, String> {
+    state.inner().set_preferences(prefs)
 }
 
 /// Restarts the application after an update was installed.

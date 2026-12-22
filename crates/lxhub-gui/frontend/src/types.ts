@@ -57,22 +57,58 @@ export interface DpiStageView {
   isSniper: boolean;
 }
 
-export interface UpdateCheckView {
-  status: "available" | "up_to_date" | "failed" | "installed_restart_required" | string;
+export type ReleaseChannel = "stable" | "prerelease";
+
+export interface UpdatePreferences {
+  autoCheck: boolean;
+  autoDownload: boolean;
+  autoInstall: boolean;
+  channel: ReleaseChannel;
+}
+
+export interface UpdateProgress {
+  downloaded: number;
+  total: number | null;
+  percent: number | null;
+}
+
+export type UpdatePhase =
+  | "idle"
+  | "checking"
+  | "available"
+  | "downloading"
+  | "verifying"
+  | "installing"
+  | "downloaded"
+  | "installed_restart_required"
+  | "up_to_date"
+  | "failed"
+  | "cancelled"
+  | "rolling_back";
+
+export interface UpdateStatus {
+  phase: UpdatePhase | string;
   currentVersion: string;
   latestVersion: string | null;
   releaseUrl: string | null;
   releaseName: string | null;
   releaseNotes: string | null;
   publishedAt: string | null;
-  errorCode: string | null;
-  errorDetail: string | null;
   installMethod: string;
   canInstall: boolean;
   updateCommand: string | null;
   assetName: string | null;
   canRestart: boolean;
+  errorCode: string | null;
+  errorDetail: string | null;
+  progress: UpdateProgress;
+  prefs: UpdatePreferences;
+  rollbackAvailable: boolean;
+  rollbackVersion: string | null;
 }
+
+/** Backwards-compatible alias kept for older imports. */
+export type UpdateCheckView = UpdateStatus;
 
 export interface RateView {
   hz: number;
