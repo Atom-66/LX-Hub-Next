@@ -169,13 +169,19 @@ jobs:
           set +e
           (cd "$RPM_DIR" && rpm2cpio "$OUT/LX-Hub-${VERSION}-1.x86_64.rpm" | cpio -idm --quiet)
           RPM_EXTRACT_RC=$?
+          RPM_META=$(rpm -qp --qf '%{NAME} %{VERSION} %{ARCH}' "$OUT/LX-Hub-${VERSION}-1.x86_64.rpm" 2>/dev/null)
+          RPM_META_RC=$?
           RPM_OUT=$("$RPM_DIR/usr/bin/lxhub-gui" --version 2>&1)
           RPM_RC=$?
           set -e
-          echo "rpm extract rc=$RPM_EXTRACT_RC; lxhub-gui --version rc=$RPM_RC output=[$RPM_OUT]"
+          # Ubuntu's cpio/rpm2cpio combination can return 1 after a complete
+          # extraction; the package metadata and extracted files below are the
+          # authoritative verification.
+          echo "rpm extract rc=$RPM_EXTRACT_RC meta rc=$RPM_META_RC [$RPM_META] gui rc=$RPM_RC [$RPM_OUT]"
           ls -l "$RPM_DIR/usr/bin/"
           file "$RPM_DIR/usr/bin/lxhub-gui"
-          [[ $RPM_EXTRACT_RC -eq 0 ]]
+          [[ $RPM_META_RC -eq 0 ]]
+          [[ "$RPM_META" == "lx-hub ${VERSION} x86_64" ]]
           [[ $RPM_RC -eq 0 ]]
           [[ "$RPM_OUT" == "$EXPECT" ]]
           test -x "$RPM_DIR/usr/bin/lxhub"
