@@ -198,7 +198,10 @@ mod tests {
                 button: s.button,
                 x: s.x.into(),
                 y: s.y.into(),
-                badge: s.badge.map(|b| [b[0].into(), b[1].into()]).unwrap_or([s.x.into(), s.y.into()]),
+                badge: s
+                    .badge
+                    .map(|b| [b[0].into(), b[1].into()])
+                    .unwrap_or([s.x.into(), s.y.into()]),
             })
             .collect();
         positions[0].x = 31.26;

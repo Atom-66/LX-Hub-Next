@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use crate::{ConnectionKind, DeviceError, MouseDescriptor};
 
+include!(concat!(env!("OUT_DIR"), "/embedded_devices.rs"));
+
 /// A resolved match between a `(vendor, product)` pair and a device descriptor.
 #[derive(Debug, Clone, Copy)]
 pub struct Lookup<'a> {
@@ -109,17 +111,18 @@ impl DeviceRegistry {
             return None;
         }
         let name = normalize_model_name(device_name?)?;
-        if let Some(exact) = candidates
-            .iter()
-            .find(|candidate| normalize_model_name(&candidate.device.name).as_deref() == Some(&name))
-        {
+        if let Some(exact) = candidates.iter().find(|candidate| {
+            normalize_model_name(&candidate.device.name).as_deref() == Some(&name)
+        }) {
             return Some(*exact);
         }
         let loose: Vec<&Lookup<'_>> = candidates
             .iter()
             .filter(|candidate| {
                 normalize_model_name(&candidate.device.name).is_some_and(|candidate| {
-                    candidate == name || candidate.starts_with(&name) || name.starts_with(&candidate)
+                    candidate == name
+                        || candidate.starts_with(&name)
+                        || name.starts_with(&candidate)
                 })
             })
             .collect();
@@ -158,23 +161,25 @@ impl DeviceRegistry {
         Ok(())
     }
 
-    /// Loads the default descriptor directories. Honors `LXHUB_DEVICES_DIR`
-    /// (a single directory); otherwise loads the workspace `devices/` directory
-    /// and, when present, the `devices/audio/` and `devices/keyboards/`
-    /// subdirectories.
+    /// Loads the default descriptors. `LXHUB_DEVICES_DIR` can override the
+    /// descriptor directory (useful for development); otherwise the descriptors
+    /// are compiled into the binary so installed packages, AppImages and
+    /// relocated builds never depend on the build machine's workspace path.
     pub fn load_default() -> Result<Self, DeviceError> {
         if let Ok(dir) = std::env::var("LXHUB_DEVICES_DIR") {
             return Self::load_dir(dir);
         }
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../devices");
-        let mut registry = Self::load_dir(&root)?;
-        let audio = root.join("audio");
-        if audio.is_dir() {
-            registry.extend_from_dir(&audio)?;
-        }
-        let keyboards = root.join("keyboards");
-        if keyboards.is_dir() {
-            registry.extend_from_dir(&keyboards)?;
+        Self::load_embedded()
+    }
+
+    fn load_embedded() -> Result<Self, DeviceError> {
+        let mut registry = DeviceRegistry::with_capacity(EMBEDDED_DEVICE_TOML.len());
+        for (path, raw) in EMBEDDED_DEVICE_TOML {
+            let device: MouseDescriptor = toml::from_str(raw).map_err(|e| DeviceError::Toml {
+                path: (*path).to_string(),
+                source: e,
+            })?;
+            registry.insert(device)?;
         }
         Ok(registry)
     }
@@ -251,6 +256,18 @@ mod tests {
     }
 
     #[test]
+    fn embedded_registry_contains_all_descriptors_without_source_tree() {
+        let reg = DeviceRegistry::load_embedded().expect("embedded descriptors should load");
+        assert_eq!(reg.len(), 32, "19 mice + 6 audio + 7 keyboards");
+        let g502x = reg.get("g502x").expect("g502x descriptor");
+        assert_eq!(g502x.button_count, 11);
+        assert_eq!(g502x.name, "Logitech G502 X");
+        assert!(reg.get("blue-yeti").is_some());
+        assert!(reg.get("g915-lightspeed").is_some());
+        assert!(!reg.lookup(0x046d, 0xc099).is_empty());
+    }
+
+    #[test]
     fn insert_and_get() {
         let mut reg = DeviceRegistry::new();
         reg.insert(descriptor("a", &[0x1111], &[])).unwrap();
@@ -321,15 +338,18 @@ mod tests {
         reg.insert(xp).unwrap();
 
         assert_eq!(
-            reg.resolve(0x046d, 0xc547, Some("G502 X")).map(|l| l.device.id.clone()),
+            reg.resolve(0x046d, 0xc547, Some("G502 X"))
+                .map(|l| l.device.id.clone()),
             Some("g502x".to_string())
         );
         assert_eq!(
-            reg.resolve(0x046d, 0xc547, Some("G502 X LIGHTSPEED")).map(|l| l.device.id.clone()),
+            reg.resolve(0x046d, 0xc547, Some("G502 X LIGHTSPEED"))
+                .map(|l| l.device.id.clone()),
             Some("g502x-lightspeed".to_string())
         );
         assert_eq!(
-            reg.resolve(0x046d, 0xc547, Some("G502 X PLUS")).map(|l| l.device.id.clone()),
+            reg.resolve(0x046d, 0xc547, Some("G502 X PLUS"))
+                .map(|l| l.device.id.clone()),
             Some("g502x-plus".to_string())
         );
         // Unknown or missing names never fall back to another model's descriptor.

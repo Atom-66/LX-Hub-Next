@@ -113,7 +113,10 @@ fn ladder_profile(stages: &[u16], active: u8) -> Profile {
     Profile {
         index: 0,
         name: "Ladder".into(),
-        dpi_levels: stages.iter().map(|value| DpiLevel::uniform(*value)).collect(),
+        dpi_levels: stages
+            .iter()
+            .map(|value| DpiLevel::uniform(*value))
+            .collect(),
         active_dpi: active,
         ..Profile::default()
     }
@@ -163,7 +166,10 @@ fn removing_the_active_dpi_level_clamps_to_remaining_stage() {
 fn cannot_remove_the_last_remaining_dpi_level() {
     let entries = full_directory();
     let memory = Arc::new(Mutex::new(Memory::new(&entries, DpiRange::default())));
-    memory.lock().unwrap().put_profile(1, &ladder_profile(&[800], 0));
+    memory
+        .lock()
+        .unwrap()
+        .put_profile(1, &ladder_profile(&[800], 0));
     let mut client = memory_client(Arc::clone(&memory));
 
     let raw = OnboardProfiles::read_sector(&mut client, 1, SECTOR_SIZE).unwrap();
@@ -177,7 +183,10 @@ fn cannot_remove_the_last_remaining_dpi_level() {
 fn resetting_dpi_levels_repopulates_the_factory_ladder() {
     let entries = full_directory();
     let memory = Arc::new(Mutex::new(Memory::new(&entries, DpiRange::default())));
-    memory.lock().unwrap().put_profile(1, &ladder_profile(&[800], 0));
+    memory
+        .lock()
+        .unwrap()
+        .put_profile(1, &ladder_profile(&[800], 0));
     let mut client = memory_client(Arc::clone(&memory));
 
     let raw = OnboardProfiles::read_sector(&mut client, 1, SECTOR_SIZE).unwrap();
@@ -189,7 +198,11 @@ fn resetting_dpi_levels_repopulates_the_factory_ladder() {
     let raw = OnboardProfiles::read_sector(&mut client, 1, SECTOR_SIZE).unwrap();
     let decoded = decode_profile(FORMAT, &raw).unwrap();
     assert_eq!(
-        decoded.dpi_levels.iter().map(|level| level.x).collect::<Vec<_>>(),
+        decoded
+            .dpi_levels
+            .iter()
+            .map(|level| level.x)
+            .collect::<Vec<_>>(),
         vec![400, 800, 1600, 3200, 6400]
     );
     assert_eq!(decoded.active_dpi, 0);
@@ -199,7 +212,10 @@ fn resetting_dpi_levels_repopulates_the_factory_ladder() {
 fn adding_a_dpi_level_round_trips_through_onboard_memory() {
     let entries = full_directory();
     let memory = Arc::new(Mutex::new(Memory::new(&entries, DpiRange::default())));
-    memory.lock().unwrap().put_profile(1, &ladder_profile(&[800], 0));
+    memory
+        .lock()
+        .unwrap()
+        .put_profile(1, &ladder_profile(&[800], 0));
     let mut client = memory_client(Arc::clone(&memory));
 
     let raw = OnboardProfiles::read_sector(&mut client, 1, SECTOR_SIZE).unwrap();
@@ -230,7 +246,11 @@ fn deleting_the_last_active_profile_is_rejected() {
     let err = manage::disable_slot(&mut client, &entries, 0, SECTOR_SIZE).unwrap_err();
     assert!(err.to_string().contains("last active profile"));
     let directory = memory.lock().unwrap().directory();
-    assert!(directory.iter().any(|entry| entry.sector_id == 1 && entry.enabled));
+    assert!(
+        directory
+            .iter()
+            .any(|entry| entry.sector_id == 1 && entry.enabled)
+    );
 }
 
 #[test]
@@ -249,7 +269,10 @@ fn deleting_a_profile_disables_its_entry_and_keeps_slot_sectors() {
     assert_eq!(stored, next);
     // Disabled entries stay in place so slot numbering is stable.
     assert_eq!(
-        stored.iter().map(|entry| entry.sector_id).collect::<Vec<_>>(),
+        stored
+            .iter()
+            .map(|entry| entry.sector_id)
+            .collect::<Vec<_>>(),
         vec![1, 2, 3, 4, 5]
     );
 }
@@ -282,7 +305,11 @@ fn creating_a_profile_reuses_a_disabled_slot_with_a_valid_payload() {
     let profile = decode_profile(FORMAT, &raw).unwrap();
     assert_eq!(profile.name, "Sniper");
     assert_eq!(
-        profile.dpi_levels.iter().map(|level| level.x).collect::<Vec<_>>(),
+        profile
+            .dpi_levels
+            .iter()
+            .map(|level| level.x)
+            .collect::<Vec<_>>(),
         vec![400, 800, 1600, 3200, 6400]
     );
 }
@@ -304,7 +331,10 @@ fn creating_a_profile_fails_when_every_slot_is_active() {
     )
     .unwrap_err();
     assert!(err.to_string().contains("already in use"));
-    assert_eq!(manage::enabled_count(&memory.lock().unwrap().directory()), 5);
+    assert_eq!(
+        manage::enabled_count(&memory.lock().unwrap().directory()),
+        5
+    );
 }
 
 #[test]
@@ -315,7 +345,10 @@ fn restoring_defaults_reenables_slots_and_repopulates_stage_ladders() {
     let after_first = manage::disable_slot(&mut client, &entries, 1, SECTOR_SIZE).unwrap();
     let after_second = manage::disable_slot(&mut client, &after_first, 3, SECTOR_SIZE).unwrap();
     assert_eq!(manage::enabled_count(&after_second), 3);
-    memory.lock().unwrap().put_profile(1, &ladder_profile(&[100], 0));
+    memory
+        .lock()
+        .unwrap()
+        .put_profile(1, &ladder_profile(&[100], 0));
 
     let restored = manage::restore_defaults(
         &mut client,
@@ -335,7 +368,11 @@ fn restoring_defaults_reenables_slots_and_repopulates_stage_ladders() {
         let raw = memory.raw_sector(entry.sector_id);
         let profile = decode_profile(FORMAT, &raw).unwrap();
         assert_eq!(
-            profile.dpi_levels.iter().map(|level| level.x).collect::<Vec<_>>(),
+            profile
+                .dpi_levels
+                .iter()
+                .map(|level| level.x)
+                .collect::<Vec<_>>(),
             vec![400, 800, 1600, 3200, 6400]
         );
     }
@@ -396,7 +433,11 @@ fn copying_a_profile_preserves_markers_and_remaps_the_index() {
     assert!(target.dpi_levels[0].is_default);
     assert!(target.dpi_levels[1].is_sniper);
     assert_eq!(
-        target.dpi_levels.iter().map(|level| level.x).collect::<Vec<_>>(),
+        target
+            .dpi_levels
+            .iter()
+            .map(|level| level.x)
+            .collect::<Vec<_>>(),
         vec![400, 1600, 3200]
     );
     let untouched = decode_profile(FORMAT, &memory.raw_sector(2)).unwrap();
@@ -424,7 +465,11 @@ fn initializing_a_disabled_slot_reenables_it_with_factory_defaults() {
     let memory = memory.lock().unwrap();
     let decoded = decode_profile(FORMAT, &memory.raw_sector(2)).unwrap();
     assert_eq!(
-        decoded.dpi_levels.iter().map(|level| level.x).collect::<Vec<_>>(),
+        decoded
+            .dpi_levels
+            .iter()
+            .map(|level| level.x)
+            .collect::<Vec<_>>(),
         vec![400, 800, 1600, 3200, 6400]
     );
 }

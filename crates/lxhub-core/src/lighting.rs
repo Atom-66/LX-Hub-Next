@@ -12,7 +12,11 @@ pub struct RgbColor {
 
 impl RgbColor {
     pub const BLACK: RgbColor = RgbColor { r: 0, g: 0, b: 0 };
-    pub const WHITE: RgbColor = RgbColor { r: 255, g: 255, b: 255 };
+    pub const WHITE: RgbColor = RgbColor {
+        r: 255,
+        g: 255,
+        b: 255,
+    };
 
     pub const fn new(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b }
@@ -40,9 +44,16 @@ pub enum LightingEffect {
     #[default]
     Off,
     Static(RgbColor),
-    Breathing { color: RgbColor, period_ms: u16 },
-    Cycle { period_ms: u16 },
-    Wave { period_ms: u16 },
+    Breathing {
+        color: RgbColor,
+        period_ms: u16,
+    },
+    Cycle {
+        period_ms: u16,
+    },
+    Wave {
+        period_ms: u16,
+    },
     Custom(Vec<RgbColor>),
 }
 
@@ -57,7 +68,10 @@ pub struct LightingConfig {
 
 impl Default for LightingConfig {
     fn default() -> Self {
-        Self { brightness: 100, effect: LightingEffect::Off }
+        Self {
+            brightness: 100,
+            effect: LightingEffect::Off,
+        }
     }
 }
 
@@ -75,7 +89,10 @@ mod tests {
         let cases = vec![
             LightingEffect::Off,
             LightingEffect::Static(RgbColor::new(34, 211, 238)),
-            LightingEffect::Breathing { color: RgbColor::new(1, 2, 3), period_ms: 4000 },
+            LightingEffect::Breathing {
+                color: RgbColor::new(1, 2, 3),
+                period_ms: 4000,
+            },
             LightingEffect::Cycle { period_ms: 5000 },
             LightingEffect::Wave { period_ms: 3000 },
             LightingEffect::Custom(vec![RgbColor::WHITE, RgbColor::BLACK]),

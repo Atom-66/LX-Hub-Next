@@ -157,8 +157,14 @@ mod tests {
         assert_eq!(state.mode, SmartShiftMode::Freespin);
         assert_eq!(state.threshold, 50);
 
-        SmartShift::set(&mut client, SmartShiftState { mode: SmartShiftMode::SmartShift, threshold: 60 })
-            .unwrap();
+        SmartShift::set(
+            &mut client,
+            SmartShiftState {
+                mode: SmartShiftMode::SmartShift,
+                threshold: 60,
+            },
+        )
+        .unwrap();
         let request = client.transport().last_written().unwrap();
         assert_eq!(&request.params()[..2], &[0, 60]);
     }
@@ -186,7 +192,11 @@ mod tests {
 
     #[test]
     fn mode_byte_mapping_round_trips() {
-        for mode in [SmartShiftMode::SmartShift, SmartShiftMode::Freespin, SmartShiftMode::Ratchet] {
+        for mode in [
+            SmartShiftMode::SmartShift,
+            SmartShiftMode::Freespin,
+            SmartShiftMode::Ratchet,
+        ] {
             assert_eq!(SmartShiftMode::from_byte(mode.as_byte()), mode);
         }
         assert_eq!(SmartShiftMode::from_byte(9), SmartShiftMode::SmartShift);

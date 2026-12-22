@@ -15,7 +15,9 @@
 //! encoder, so LX-Hub-Next refuses to write them rather than risk corrupting the
 //! device's onboard memory.
 
-use lxhub_core::{ButtonAssignment, DpiLevel, LightingConfig, LightingEffect, PollingRate, Profile};
+use lxhub_core::{
+    ButtonAssignment, DpiLevel, LightingConfig, LightingEffect, PollingRate, Profile,
+};
 
 use crate::crc16::verify_crc16;
 use crate::error::HidppError;
@@ -147,7 +149,13 @@ mod tests {
         sector[3] = 0;
         for index in 0..5 {
             let at = DPI_OFFSET + index * DPI_STAGE_LEN;
-            let dpi = if index == 0 { 800 } else if index == 1 { stage_dpi } else { 0 };
+            let dpi = if index == 0 {
+                800
+            } else if index == 1 {
+                stage_dpi
+            } else {
+                0
+            };
             sector[at..at + 2].copy_from_slice(&dpi.to_le_bytes());
             sector[at + 2..at + 4].copy_from_slice(&dpi.to_le_bytes());
             sector[at + 4] = 1;

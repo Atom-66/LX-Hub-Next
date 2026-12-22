@@ -87,7 +87,10 @@ impl HiResWheel {
         let reply = client.request_feature(FEATURE_ID, FN_GET_CAPABILITIES, &[])?;
         let params = reply.params();
         require_params(params, 2, "HiResWheel.getCapabilities")?;
-        Ok(HiResWheelCapabilities { mode_count: params[0], flags: params[1] })
+        Ok(HiResWheelCapabilities {
+            mode_count: params[0],
+            flags: params[1],
+        })
     }
 
     /// `getMode()`.
@@ -157,7 +160,11 @@ mod tests {
     #[test]
     fn set_mode_encodes_bitmask() {
         let mut client = client(|req| req.reply(&[]));
-        let mode = HiResWheelMode { target: true, hi_res: true, inverted: true };
+        let mode = HiResWheelMode {
+            target: true,
+            hi_res: true,
+            inverted: true,
+        };
         HiResWheel::set_mode(&mut client, mode).unwrap();
         let request = client.transport().last_written().unwrap();
         assert_eq!(request.params()[0], MODE_TARGET | MODE_HI_RES | MODE_INVERT);

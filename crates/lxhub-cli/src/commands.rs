@@ -20,7 +20,10 @@ fn print_header(opened: &OpenDevice) {
                 info.product_id
             );
             println!("Sysfs node      : {} ({})", info.name, info.device_name);
-            println!("HID++ descriptor: {}", if info.is_hidpp { "yes" } else { "no" });
+            println!(
+                "HID++ descriptor: {}",
+                if info.is_hidpp { "yes" } else { "no" }
+            );
         }
         None => println!("Device          : (not discovered in sysfs)"),
     }
@@ -44,7 +47,11 @@ pub fn devices() -> Result<(), String> {
     }
     for info in nodes {
         let marker = if info.is_hidpp { "HID++" } else { "hid  " };
-        let access = if info.accessible { "accessible" } else { "no access " };
+        let access = if info.accessible {
+            "accessible"
+        } else {
+            "no access "
+        };
         let mut line = format!(
             "{}  {:04x}:{:04x}  {marker}  {access}  {}",
             info.path.display(),
@@ -53,9 +60,16 @@ pub fn devices() -> Result<(), String> {
             info.device_name
         );
         if let Ok(registry) = &registry
-            && let Some(lookup) = registry.lookup(info.vendor_id, info.product_id).into_iter().next()
+            && let Some(lookup) = registry
+                .lookup(info.vendor_id, info.product_id)
+                .into_iter()
+                .next()
         {
-            line.push_str(&format!("  -> {} ({})", lookup.device.id, lookup.kind.as_str()));
+            line.push_str(&format!(
+                "  -> {} ({})",
+                lookup.device.id,
+                lookup.kind.as_str()
+            ));
         }
         println!("{line}");
     }
@@ -81,7 +95,11 @@ pub fn info(device_path: Option<&Path>) -> Result<(), String> {
         Ok(entries) => {
             for fw in entries {
                 let name = if fw.name.is_empty() { "-" } else { &fw.name };
-                println!("Firmware        : {:?} {name} {}", fw.kind, fw.version_string());
+                println!(
+                    "Firmware        : {:?} {name} {}",
+                    fw.kind,
+                    fw.version_string()
+                );
             }
         }
         Err(err) => println!("Firmware        : unavailable ({err})"),
@@ -156,7 +174,11 @@ pub fn profiles(device_path: Option<&Path>, sector: Option<u16>, raw: bool) -> R
         match profiles::decode_profile(format, &data) {
             Ok(profile) => {
                 let active_dpi = profile.active_dpi_level().map(|level| level.x).unwrap_or(0);
-                let name = if profile.name.is_empty() { "-" } else { &profile.name };
+                let name = if profile.name.is_empty() {
+                    "-"
+                } else {
+                    &profile.name
+                };
                 println!(
                     "Sector 0x{sector:04x}: slot {} '{name}', {} Hz, {} DPI, {} stage(s), {} button(s)",
                     profile.index,
@@ -186,7 +208,11 @@ pub fn dpi(
         if values.is_empty() {
             println!("Sensor {sensor} reported no DPI values.");
         } else {
-            let joined = values.iter().map(u16::to_string).collect::<Vec<_>>().join(", ");
+            let joined = values
+                .iter()
+                .map(u16::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
             println!("{joined}");
         }
         return Ok(());
@@ -213,9 +239,11 @@ pub fn rate(device_path: Option<&Path>, hz: Option<u16>) -> Result<(), String> {
     let device = &mut opened.device;
     match hz {
         Some(hz) => {
-            let rate =
-                PollingRate::from_hz(hz).ok_or_else(|| format!("unsupported polling rate {hz} Hz"))?;
-            device.set_report_rate(rate).map_err(|err| err.to_string())?;
+            let rate = PollingRate::from_hz(hz)
+                .ok_or_else(|| format!("unsupported polling rate {hz} Hz"))?;
+            device
+                .set_report_rate(rate)
+                .map_err(|err| err.to_string())?;
             println!("Polling rate set to {} Hz.", rate.as_hz());
         }
         None => {

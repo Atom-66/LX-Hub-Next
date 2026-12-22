@@ -71,10 +71,12 @@ pub fn decode_effect(bytes: &[u8]) -> Option<LightingEffect> {
     match b[0] {
         MODE_OFF => Some(LightingEffect::Off),
         MODE_STATIC => Some(LightingEffect::Static(color)),
-        MODE_CYCLE => {
-            Some(LightingEffect::Cycle { period_ms: u16::from_be_bytes([b[6], b[7]]) })
-        }
-        MODE_WAVE => Some(LightingEffect::Wave { period_ms: u16::from_be_bytes([b[7], b[8]]) }),
+        MODE_CYCLE => Some(LightingEffect::Cycle {
+            period_ms: u16::from_be_bytes([b[6], b[7]]),
+        }),
+        MODE_WAVE => Some(LightingEffect::Wave {
+            period_ms: u16::from_be_bytes([b[7], b[8]]),
+        }),
         MODE_BREATHING => Some(LightingEffect::Breathing {
             color,
             period_ms: u16::from_be_bytes([b[4], b[5]]),
@@ -92,7 +94,10 @@ mod tests {
         let cases = [
             LightingEffect::Off,
             LightingEffect::Static(RgbColor::new(34, 211, 238)),
-            LightingEffect::Breathing { color: RgbColor::new(1, 2, 3), period_ms: 4000 },
+            LightingEffect::Breathing {
+                color: RgbColor::new(1, 2, 3),
+                period_ms: 4000,
+            },
             LightingEffect::Cycle { period_ms: 5000 },
             LightingEffect::Wave { period_ms: 3000 },
         ];
@@ -126,7 +131,10 @@ mod tests {
     #[test]
     fn unknown_and_erased_modes_decode_to_none() {
         assert_eq!(decode_effect(&[0xFF; LED_ENCODED_LEN]), None);
-        assert_eq!(decode_effect(&[0; LED_ENCODED_LEN]), Some(LightingEffect::Off));
+        assert_eq!(
+            decode_effect(&[0; LED_ENCODED_LEN]),
+            Some(LightingEffect::Off)
+        );
         assert_eq!(decode_effect(&[0x01, 0, 0]), None);
     }
 
@@ -137,6 +145,9 @@ mod tests {
             decode_effect(&encode_effect(&custom)),
             Some(LightingEffect::Static(RgbColor::new(9, 8, 7)))
         );
-        assert_eq!(decode_effect(&encode_effect(&LightingEffect::Custom(vec![]))), Some(LightingEffect::Off));
+        assert_eq!(
+            decode_effect(&encode_effect(&LightingEffect::Custom(vec![]))),
+            Some(LightingEffect::Off)
+        );
     }
 }

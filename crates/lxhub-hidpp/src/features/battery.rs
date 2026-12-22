@@ -144,7 +144,10 @@ impl UnifiedBattery {
         let reply = client.request_feature(FEATURE_ID, FN_GET_CAPABILITIES, &[])?;
         let params = reply.params();
         require_params(params, 2, "UnifiedBattery.getCapabilities")?;
-        Ok(BatteryCapabilities { supported_levels: params[0], flags: params[1] })
+        Ok(BatteryCapabilities {
+            supported_levels: params[0],
+            flags: params[1],
+        })
     }
 
     pub fn status<T: Transport>(client: &mut HidppClient<T>) -> Result<BatteryStatus, HidppError> {
@@ -177,14 +180,24 @@ mod tests {
     #[test]
     fn readings_follow_charge_transitions_and_percentage_capabilities() {
         use lxhub_core::BatteryStatus as Status;
-        let mut caps = BatteryCapabilities { supported_levels: 0, flags: FLAG_STATE_OF_CHARGE };
+        let mut caps = BatteryCapabilities {
+            supported_levels: 0,
+            flags: FLAG_STATE_OF_CHARGE,
+        };
         let mut raw = BatteryStatus {
-            state_of_charge: 145, level: BatteryLevel::Critical,
-            charge_state: ChargeState::Discharging, external_power: 0,
+            state_of_charge: 145,
+            level: BatteryLevel::Critical,
+            charge_state: ChargeState::Discharging,
+            external_power: 0,
         };
         assert_eq!(raw.reading(caps).percent, Some(100));
         assert_eq!(raw.reading(caps).status, Status::Critical);
-        for (byte, status) in [(1, Status::Charging), (2, Status::Charging), (3, Status::Full), (4, Status::Unknown)] {
+        for (byte, status) in [
+            (1, Status::Charging),
+            (2, Status::Charging),
+            (3, Status::Full),
+            (4, Status::Unknown),
+        ] {
             raw.charge_state = ChargeState::from_byte(byte);
             assert_eq!(raw.reading(caps).status, status);
         }
@@ -194,7 +207,6 @@ mod tests {
         raw.state_of_charge = 74;
         assert_eq!(raw.reading(caps).percent, None);
     }
-
 
     fn client<F>(handler: F) -> HidppClient<MockTransport>
     where
@@ -235,7 +247,10 @@ mod tests {
         assert_eq!(BatteryLevel::from_flags(LEVEL_FULL), BatteryLevel::Full);
         assert_eq!(BatteryLevel::from_flags(LEVEL_GOOD), BatteryLevel::Good);
         assert_eq!(BatteryLevel::from_flags(LEVEL_LOW), BatteryLevel::Low);
-        assert_eq!(BatteryLevel::from_flags(LEVEL_CRITICAL), BatteryLevel::Critical);
+        assert_eq!(
+            BatteryLevel::from_flags(LEVEL_CRITICAL),
+            BatteryLevel::Critical
+        );
         assert_eq!(BatteryLevel::from_flags(0), BatteryLevel::Unknown);
         assert_eq!(ChargeState::from_byte(3), ChargeState::Full);
         assert_eq!(ChargeState::from_byte(4), ChargeState::Error);

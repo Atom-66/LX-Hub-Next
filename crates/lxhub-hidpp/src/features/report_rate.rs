@@ -165,9 +165,7 @@ impl ExtendedReportRate {
     pub const FEATURE_ID: u16 = EXTENDED_FEATURE_ID;
 
     /// `getActualReportRateList()` – the one-byte supported-rate mask.
-    pub fn supported_mask<T: Transport>(
-        client: &mut HidppClient<T>,
-    ) -> Result<u8, HidppError> {
+    pub fn supported_mask<T: Transport>(client: &mut HidppClient<T>) -> Result<u8, HidppError> {
         let reply =
             client.request_feature(EXTENDED_FEATURE_ID, FN_GET_ACTUAL_REPORT_RATE_LIST, &[])?;
         let params = reply.params();
@@ -364,11 +362,7 @@ mod tests {
             req.reply(&[0xFF, 0b0000_1000])
         });
         assert!(matches!(
-            ExtendedReportRate::set_rate(
-                &mut client,
-                ConnectionType::Wired,
-                PollingRate::Hz2000
-            ),
+            ExtendedReportRate::set_rate(&mut client, ConnectionType::Wired, PollingRate::Hz2000),
             Err(HidppError::InvalidData(_))
         ));
         let written = client.transport().written();

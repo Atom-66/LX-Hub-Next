@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-use lxhub_audio::profiles::builtin_profiles;
 use lxhub_audio::EqProfileStore;
+use lxhub_audio::profiles::builtin_profiles;
 use lxhub_core::EqPreset;
 
 fn temp_file(name: &str) -> PathBuf {
@@ -120,7 +120,11 @@ fn rename_and_update_custom_rejects_builtins_and_unknowns() {
         assert!(err.to_string().contains("read-only"), "{err}");
     }
     assert!(store.rename_or_update_profile("missing", "X", &[]).is_err());
-    assert!(store.rename_or_update_profile(&created.id, " ", &[]).is_err());
+    assert!(
+        store
+            .rename_or_update_profile(&created.id, " ", &[])
+            .is_err()
+    );
 }
 
 #[test]

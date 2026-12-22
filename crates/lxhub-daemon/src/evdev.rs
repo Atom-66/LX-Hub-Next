@@ -251,17 +251,93 @@ fn keyboard_events(binding: KeyboardBinding) -> Vec<InputEvent> {
 }
 
 const NAMED_KEYS: &[Key] = &[
-    Key::A, Key::B, Key::C, Key::D, Key::E, Key::F, Key::G, Key::H, Key::I, Key::J, Key::K,
-    Key::L, Key::M, Key::N, Key::O, Key::P, Key::Q, Key::R, Key::S, Key::T, Key::U, Key::V,
-    Key::W, Key::X, Key::Y, Key::Z, Key::Num0, Key::Num1, Key::Num2, Key::Num3, Key::Num4,
-    Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9, Key::F1, Key::F2, Key::F3,
-    Key::F4, Key::F5, Key::F6, Key::F7, Key::F8, Key::F9, Key::F10, Key::F11, Key::F12,
-    Key::F13, Key::F14, Key::F15, Key::F16, Key::F17, Key::F18, Key::F19, Key::F20,
-    Key::F21, Key::F22, Key::F23, Key::F24, Key::Space, Key::Enter, Key::Backspace,
-    Key::Escape, Key::Tab, Key::CapsLock, Key::LeftCtrl, Key::RightCtrl, Key::LeftShift,
-    Key::RightShift, Key::LeftAlt, Key::RightAlt, Key::LeftGui, Key::RightGui, Key::ArrowUp,
-    Key::ArrowDown, Key::ArrowLeft, Key::ArrowRight, Key::Home, Key::End, Key::PageUp,
-    Key::PageDown, Key::Insert, Key::Delete, Key::PrintScreen, Key::ScrollLock, Key::Pause,
+    Key::A,
+    Key::B,
+    Key::C,
+    Key::D,
+    Key::E,
+    Key::F,
+    Key::G,
+    Key::H,
+    Key::I,
+    Key::J,
+    Key::K,
+    Key::L,
+    Key::M,
+    Key::N,
+    Key::O,
+    Key::P,
+    Key::Q,
+    Key::R,
+    Key::S,
+    Key::T,
+    Key::U,
+    Key::V,
+    Key::W,
+    Key::X,
+    Key::Y,
+    Key::Z,
+    Key::Num0,
+    Key::Num1,
+    Key::Num2,
+    Key::Num3,
+    Key::Num4,
+    Key::Num5,
+    Key::Num6,
+    Key::Num7,
+    Key::Num8,
+    Key::Num9,
+    Key::F1,
+    Key::F2,
+    Key::F3,
+    Key::F4,
+    Key::F5,
+    Key::F6,
+    Key::F7,
+    Key::F8,
+    Key::F9,
+    Key::F10,
+    Key::F11,
+    Key::F12,
+    Key::F13,
+    Key::F14,
+    Key::F15,
+    Key::F16,
+    Key::F17,
+    Key::F18,
+    Key::F19,
+    Key::F20,
+    Key::F21,
+    Key::F22,
+    Key::F23,
+    Key::F24,
+    Key::Space,
+    Key::Enter,
+    Key::Backspace,
+    Key::Escape,
+    Key::Tab,
+    Key::CapsLock,
+    Key::LeftCtrl,
+    Key::RightCtrl,
+    Key::LeftShift,
+    Key::RightShift,
+    Key::LeftAlt,
+    Key::RightAlt,
+    Key::LeftGui,
+    Key::RightGui,
+    Key::ArrowUp,
+    Key::ArrowDown,
+    Key::ArrowLeft,
+    Key::ArrowRight,
+    Key::Home,
+    Key::End,
+    Key::PageUp,
+    Key::PageDown,
+    Key::Insert,
+    Key::Delete,
+    Key::PrintScreen,
+    Key::ScrollLock,
+    Key::Pause,
 ];
 
 /// Converts a Linux evdev keycode back into a `Key`, preferring a named
@@ -443,7 +519,10 @@ pub fn open_input_capture() -> InputCapture {
                 .custom_flags(libc::O_NONBLOCK)
                 .open(&path)
             {
-                Ok(file) => devices.push(InputDevice { path: display, file }),
+                Ok(file) => devices.push(InputDevice {
+                    path: display,
+                    file,
+                }),
                 Err(err) => errors.push(InputDeviceError {
                     path: display,
                     permission_denied: err.kind() == std::io::ErrorKind::PermissionDenied,
@@ -479,9 +558,8 @@ pub fn decode_input_events(bytes: &[u8]) -> Vec<CapturedInput> {
             .filter_map(|chunk| {
                 // SAFETY: `input_event` is plain-old-data and `chunk` is aligned-
                 // independent because it is read unaligned.
-                let ev = unsafe {
-                    std::ptr::read_unaligned(chunk.as_ptr().cast::<libc::input_event>())
-                };
+                let ev =
+                    unsafe { std::ptr::read_unaligned(chunk.as_ptr().cast::<libc::input_event>()) };
                 let kind = match ev.type_ as u16 {
                     EV_KEY => CapturedInputKind::Key {
                         code: ev.code,
@@ -551,10 +629,7 @@ mod capture_tests {
         assert_eq!(decoded[0].timestamp_ms, 12_345);
         assert_eq!(
             decoded[0].kind,
-            CapturedInputKind::Key {
-                code: 30,
-                state: 1
-            }
+            CapturedInputKind::Key { code: 30, state: 1 }
         );
         assert_eq!(
             decoded[1].kind,

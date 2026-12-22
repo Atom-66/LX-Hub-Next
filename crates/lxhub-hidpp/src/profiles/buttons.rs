@@ -98,7 +98,12 @@ pub fn action_to_bytes(action: &ButtonAction) -> [u8; 4] {
         },
         ButtonAction::Keyboard(binding) => {
             let usage = key_to_usage(binding.key) as u8;
-            [TYPE_HID, HID_KEYBOARD, modifiers_to_byte(binding.modifiers), usage]
+            [
+                TYPE_HID,
+                HID_KEYBOARD,
+                modifiers_to_byte(binding.modifiers),
+                usage,
+            ]
         }
         ButtonAction::Media(media) => {
             let usage = media_usage(*media);
@@ -209,7 +214,10 @@ mod tests {
             action_to_bytes(&ButtonAction::Mouse(MouseAction::Back)),
             [0x80, 0x01, 0x00, 0x08]
         );
-        assert_eq!(action_to_bytes(&ButtonAction::GShift), [0x90, 0x0B, 0x00, 0x00]);
+        assert_eq!(
+            action_to_bytes(&ButtonAction::GShift),
+            [0x90, 0x0B, 0x00, 0x00]
+        );
         assert_eq!(
             action_to_bytes(&ButtonAction::Mouse(MouseAction::ProfileCycleUp)),
             [0x90, 0x08, 0x00, 0x00]

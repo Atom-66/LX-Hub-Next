@@ -28,12 +28,22 @@ impl Eq for DpiLevel {}
 impl DpiLevel {
     /// Creates a DPI level with independent X/Y resolutions.
     pub const fn new(x: u16, y: u16) -> Self {
-        Self { x, y, is_default: false, is_sniper: false }
+        Self {
+            x,
+            y,
+            is_default: false,
+            is_sniper: false,
+        }
     }
 
     /// Creates a DPI level where both axes share the same resolution.
     pub const fn uniform(dpi: u16) -> Self {
-        Self { x: dpi, y: dpi, is_default: false, is_sniper: false }
+        Self {
+            x: dpi,
+            y: dpi,
+            is_default: false,
+            is_sniper: false,
+        }
     }
 
     /// Marks this stage as the profile's default stage.
@@ -70,13 +80,20 @@ impl DpiRange {
 
     /// Returns `true` if `dpi` is within the range and aligned to `step`.
     pub fn contains(&self, dpi: u16) -> bool {
-        self.step > 0 && dpi >= self.min && dpi <= self.max && (dpi - self.min).is_multiple_of(self.step)
+        self.step > 0
+            && dpi >= self.min
+            && dpi <= self.max
+            && (dpi - self.min).is_multiple_of(self.step)
     }
 }
 
 impl Default for DpiRange {
     fn default() -> Self {
-        Self { min: 100, max: 25_600, step: 50 }
+        Self {
+            min: 100,
+            max: 25_600,
+            step: 50,
+        }
     }
 }
 

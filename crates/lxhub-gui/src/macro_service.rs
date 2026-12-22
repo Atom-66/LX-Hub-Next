@@ -5,9 +5,9 @@
 //! Button Spy is active and communicates over channels; it never grabs devices.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -56,9 +56,19 @@ pub struct MacroState {
 #[derive(Debug, Clone)]
 pub enum MacroEvent {
     State(MacroState),
-    Capture { steps: Vec<MacroStep>, skipped: u32 },
-    ButtonSpy { button: Option<u8>, code: u16, pressed: bool },
-    Toast { message: String, error: bool },
+    Capture {
+        steps: Vec<MacroStep>,
+        skipped: u32,
+    },
+    ButtonSpy {
+        button: Option<u8>,
+        code: u16,
+        pressed: bool,
+    },
+    Toast {
+        message: String,
+        error: bool,
+    },
 }
 
 /// Commands from IPC to the macro service.
@@ -366,7 +376,10 @@ impl MacroRuntime {
                     return;
                 }
                 ServiceInput::Command(command) => self.handle_command(command, &tx),
-                ServiceInput::Capture { generation, message } => {
+                ServiceInput::Capture {
+                    generation,
+                    message,
+                } => {
                     if generation == self.generation {
                         self.handle_capture(message, &tx);
                     }
@@ -586,9 +599,7 @@ impl MacroRuntime {
                 pressed: state == 1,
             });
         }
-        if self.recording
-            && self.recorder.feed(input) == RecorderControl::Stop
-        {
+        if self.recording && self.recorder.feed(input) == RecorderControl::Stop {
             self.stop_recording();
         }
     }
@@ -671,10 +682,7 @@ mod tests {
         Box::new(move |event| events.lock().unwrap().push(event))
     }
 
-    fn runtime(
-        path: &Path,
-        events: Arc<Mutex<Vec<MacroEvent>>>,
-    ) -> MacroRuntime {
+    fn runtime(path: &Path, events: Arc<Mutex<Vec<MacroEvent>>>) -> MacroRuntime {
         MacroRuntime::new(
             path.to_path_buf(),
             capture_emitter(events),
@@ -791,7 +799,9 @@ mod tests {
             .unwrap()
             .iter()
             .filter_map(|event| match event {
-                MacroEvent::ButtonSpy { button, pressed, .. } => Some((*button, *pressed)),
+                MacroEvent::ButtonSpy {
+                    button, pressed, ..
+                } => Some((*button, *pressed)),
                 _ => None,
             })
             .collect();

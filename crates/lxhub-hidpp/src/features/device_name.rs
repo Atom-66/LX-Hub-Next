@@ -54,11 +54,9 @@ impl DeviceName {
     /// `getNameLength()` – length of the UTF-8 device name in bytes.
     pub fn name_length<T: Transport>(client: &mut HidppClient<T>) -> Result<u8, HidppError> {
         let reply = client.request_feature(FEATURE_ID, FN_GET_NAME_LENGTH, &[])?;
-        reply
-            .params()
-            .first()
-            .copied()
-            .ok_or_else(|| HidppError::InvalidData("DeviceName.getNameLength reply is empty".into()))
+        reply.params().first().copied().ok_or_else(|| {
+            HidppError::InvalidData("DeviceName.getNameLength reply is empty".into())
+        })
     }
 
     /// Reads the full device name, requesting fragments until `name_length` bytes arrive.
@@ -84,17 +82,19 @@ impl DeviceName {
             bytes.extend_from_slice(&fragment[..take]);
         }
 
-        String::from_utf8(bytes)
-            .map_err(|err| HidppError::InvalidData(format!("device name is not valid UTF-8: {err}")))
+        String::from_utf8(bytes).map_err(|err| {
+            HidppError::InvalidData(format!("device name is not valid UTF-8: {err}"))
+        })
     }
 
     /// `getDeviceType()`.
-    pub fn device_type<T: Transport>(client: &mut HidppClient<T>) -> Result<DeviceType, HidppError> {
+    pub fn device_type<T: Transport>(
+        client: &mut HidppClient<T>,
+    ) -> Result<DeviceType, HidppError> {
         let reply = client.request_feature(FEATURE_ID, FN_GET_DEVICE_TYPE, &[])?;
-        let value = *reply
-            .params()
-            .first()
-            .ok_or_else(|| HidppError::InvalidData("DeviceName.getDeviceType reply is empty".into()))?;
+        let value = *reply.params().first().ok_or_else(|| {
+            HidppError::InvalidData("DeviceName.getDeviceType reply is empty".into())
+        })?;
         Ok(DeviceType::from_byte(value))
     }
 }
@@ -142,14 +142,23 @@ mod tests {
             }
             _ => Err(HidppError::InvalidData("unexpected function".into())),
         });
-        assert_eq!(DeviceName::name(&mut client).unwrap(), "Logitech G502 X PLUS");
+        assert_eq!(
+            DeviceName::name(&mut client).unwrap(),
+            "Logitech G502 X PLUS"
+        );
     }
 
     #[test]
     fn maps_device_type_bytes() {
         let mut mouse = client(|req| req.reply(&[3]));
-        assert_eq!(DeviceName::device_type(&mut mouse).unwrap(), DeviceType::Mouse);
+        assert_eq!(
+            DeviceName::device_type(&mut mouse).unwrap(),
+            DeviceType::Mouse
+        );
         let mut other = client(|req| req.reply(&[0x7F]));
-        assert_eq!(DeviceName::device_type(&mut other).unwrap(), DeviceType::Unknown(0x7F));
+        assert_eq!(
+            DeviceName::device_type(&mut other).unwrap(),
+            DeviceType::Unknown(0x7F)
+        );
     }
 }

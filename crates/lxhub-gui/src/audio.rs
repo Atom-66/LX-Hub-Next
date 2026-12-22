@@ -15,7 +15,7 @@ use lxhub_audio::mixer::{
     set_source_volume_args,
 };
 use lxhub_audio::pipewire::{
-    discover_audio_nodes_with, matching_nodes, AudioNode, AudioNodeKind, DeviceIdentity,
+    AudioNode, AudioNodeKind, DeviceIdentity, discover_audio_nodes_with, matching_nodes,
 };
 use lxhub_audio::profiles::EqProfileStore;
 use lxhub_audio::{AudioError, PactlMixer};
@@ -40,7 +40,10 @@ impl FilterChainProcess {
     fn log_tail(&self) -> String {
         std::fs::read_to_string(&self.log_path)
             .map(|text| {
-                let mut lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+                let mut lines: Vec<&str> = text
+                    .lines()
+                    .filter(|line| !line.trim().is_empty())
+                    .collect();
                 if lines.len() > 8 {
                     lines = lines.split_off(lines.len() - 8);
                 }
@@ -355,12 +358,7 @@ impl AudioControl {
     }
 
     /// Renames and/or updates the bands of an existing custom profile.
-    pub fn update_eq_profile(
-        &mut self,
-        id: &str,
-        name: &str,
-        bands: &[i8],
-    ) -> Result<(), String> {
+    pub fn update_eq_profile(&mut self, id: &str, name: &str, bands: &[i8]) -> Result<(), String> {
         self.require_eq()?;
         self.profiles
             .rename_or_update_profile(id, name, bands)
@@ -425,9 +423,10 @@ impl AudioControl {
     /// Sets microphone gain through the selected capture source.
     pub fn set_mic_gain(&mut self, percent: u8) -> Result<(), String> {
         let percent = percent.min(100);
-        let target = self.selected_source.clone().ok_or_else(|| {
-            "no matching PipeWire capture source for this device".to_string()
-        })?;
+        let target = self
+            .selected_source
+            .clone()
+            .ok_or_else(|| "no matching PipeWire capture source for this device".to_string())?;
         self.run_command(&set_source_volume_args(&target, percent))
             .map_err(|e| e.to_string())?;
         self.mic_gain = percent;
@@ -436,9 +435,10 @@ impl AudioControl {
 
     /// Mutes or unmutes the microphone through the selected capture source.
     pub fn set_mic_mute(&mut self, muted: bool) -> Result<(), String> {
-        let target = self.selected_source.clone().ok_or_else(|| {
-            "no matching PipeWire capture source for this device".to_string()
-        })?;
+        let target = self
+            .selected_source
+            .clone()
+            .ok_or_else(|| "no matching PipeWire capture source for this device".to_string())?;
         self.run_command(&set_source_mute_args(&target, muted))
             .map_err(|e| e.to_string())?;
         self.mic_muted = muted;
@@ -448,9 +448,10 @@ impl AudioControl {
     /// Sets playback volume through the selected output sink.
     pub fn set_output_volume(&mut self, percent: u8) -> Result<(), String> {
         let percent = percent.min(100);
-        let target = self.selected_sink.clone().ok_or_else(|| {
-            "no matching PipeWire playback sink for this device".to_string()
-        })?;
+        let target = self
+            .selected_sink
+            .clone()
+            .ok_or_else(|| "no matching PipeWire playback sink for this device".to_string())?;
         self.run_command(&set_sink_volume_args(&target, percent))
             .map_err(|e| e.to_string())?;
         self.output_volume = percent;
@@ -459,9 +460,10 @@ impl AudioControl {
 
     /// Mutes or unmutes playback through the selected output sink.
     pub fn set_output_mute(&mut self, muted: bool) -> Result<(), String> {
-        let target = self.selected_sink.clone().ok_or_else(|| {
-            "no matching PipeWire playback sink for this device".to_string()
-        })?;
+        let target = self
+            .selected_sink
+            .clone()
+            .ok_or_else(|| "no matching PipeWire playback sink for this device".to_string())?;
         self.run_command(&set_sink_mute_args(&target, muted))
             .map_err(|e| e.to_string())?;
         self.output_muted = muted;
@@ -534,9 +536,10 @@ impl AudioControl {
     }
 
     fn profile_path(&self) -> Option<PathBuf> {
-        self.config_dir
-            .as_ref()
-            .map(|dir| dir.join("profiles").join(format!("{}.json", self.profile_key)))
+        self.config_dir.as_ref().map(|dir| {
+            dir.join("profiles")
+                .join(format!("{}.json", self.profile_key))
+        })
     }
 
     fn persist_profiles(&self) {
@@ -844,7 +847,9 @@ mod tests {
         control.reset_eq_profile(&id).unwrap();
         assert_eq!(control.eq.gains(), &[0, 0, 0, 0, 0]);
 
-        control.save_eq_profile("Another", &[1, 1, 1, 1, 1]).unwrap();
+        control
+            .save_eq_profile("Another", &[1, 1, 1, 1, 1])
+            .unwrap();
         control.restore_default_eq_profiles().unwrap();
         assert_eq!(control.eq.gains(), &[0, 0, 0, 0, 0]);
         assert_eq!(control.profiles.profiles().len(), 4);
@@ -932,7 +937,11 @@ mod tests {
         assert!(control.selected_sink.is_none());
         assert_eq!(control.selected_source.as_deref(), Some("source0"));
 
-        assert!(control.select_audio_node(AudioNodeKind::Sink, "unrelated").is_err());
+        assert!(
+            control
+                .select_audio_node(AudioNodeKind::Sink, "unrelated")
+                .is_err()
+        );
         assert!(control.selected_sink.is_none());
         control
             .select_audio_node(AudioNodeKind::Sink, "sink-b")
@@ -1018,7 +1027,13 @@ mod tests {
         control.set_identity(identity());
         let err = control.set_eq_band(0, 6).unwrap_err();
         assert!(err.contains("no matching PipeWire playback sink"), "{err}");
-        assert!(control.eq_error.as_deref().unwrap_or_default().contains("no matching"));
+        assert!(
+            control
+                .eq_error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("no matching")
+        );
         assert!(!dir.join("eq-chain.conf").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }

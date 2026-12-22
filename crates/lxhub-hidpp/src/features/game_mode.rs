@@ -83,5 +83,4 @@ mod tests {
         GameMode::set(&mut client, false).unwrap();
         assert_eq!(client.transport().last_written().unwrap().params()[0], 0);
     }
-
 }

@@ -9,8 +9,8 @@ use crate::features::color_led::{ColorLedEffects, LedInfo};
 use crate::features::device_name::{DeviceName, DeviceType};
 use crate::features::dpi::{AdjustableDpi, SensorDpi};
 use crate::features::fw_version::{DeviceFwVersion, FirmwareInfo};
-use crate::features::game_mode::{GameMode, GameModeState};
 use crate::features::g_keys::{GKey, GKeyCapabilities};
+use crate::features::game_mode::{GameMode, GameModeState};
 use crate::features::hi_res_wheel::{HiResWheel, HiResWheelCapabilities, HiResWheelMode};
 use crate::features::m_keys::{MKey, MKeyCapabilities};
 use crate::features::onboard::{OnboardProfiles, PROFILE_DIRECTORY_SECTOR, ProfilesDesc};
@@ -174,13 +174,7 @@ impl<T: Transport> HidppDevice<T> {
     }
 
     /// Writes one per-key RGB zone and commits the frame via feature 0x8081.
-    pub fn set_per_key_color(
-        &mut self,
-        zone: u8,
-        r: u8,
-        g: u8,
-        b: u8,
-    ) -> Result<(), HidppError> {
+    pub fn set_per_key_color(&mut self, zone: u8, r: u8, g: u8, b: u8) -> Result<(), HidppError> {
         PerKeyIllumination::set_color(&mut self.client, zone, r, g, b)
     }
 

@@ -124,8 +124,19 @@ impl Report {
         software_id: u8,
         params: &[u8],
     ) -> Result<Self, HidppError> {
-        let id = if params.len() <= SHORT_PARAM_LEN { ReportId::Short } else { ReportId::Long };
-        Self::new(id, device_index, feature_index, function_id, software_id, params)
+        let id = if params.len() <= SHORT_PARAM_LEN {
+            ReportId::Short
+        } else {
+            ReportId::Long
+        };
+        Self::new(
+            id,
+            device_index,
+            feature_index,
+            function_id,
+            software_id,
+            params,
+        )
     }
 
     /// Active parameter bytes for this report's size.
@@ -243,4 +254,3 @@ impl Report {
         }
     }
 }
-

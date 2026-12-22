@@ -39,8 +39,7 @@ pub fn read_directory<T: Transport>(
     let entries: Vec<ProfileDirectoryEntry> = parse_profile_directory(&raw)
         .into_iter()
         .filter(|entry| {
-            entry.sector_id != PROFILE_DIRECTORY_SECTOR
-                && entry.sector_id != PROFILE_DIRECTORY_END
+            entry.sector_id != PROFILE_DIRECTORY_SECTOR && entry.sector_id != PROFILE_DIRECTORY_END
         })
         .collect();
     if entries.is_empty() {
@@ -155,8 +154,9 @@ pub fn allocatable_directory(
             "all {capacity} onboard profile slots are already in use"
         )));
     }
-    let sector = next_free_sector(&next, profile_count)
-        .ok_or_else(|| HidppError::InvalidData("no free onboard sector for a new profile".into()))?;
+    let sector = next_free_sector(&next, profile_count).ok_or_else(|| {
+        HidppError::InvalidData("no free onboard sector for a new profile".into())
+    })?;
     next.push(ProfileDirectoryEntry {
         sector_id: sector,
         enabled: true,
@@ -262,8 +262,9 @@ pub fn initialize_slot<T: Transport>(
                 "all {capacity} onboard profile slots are already in use"
             )));
         }
-        let sector = next_free_sector(&next, profile_count)
-            .ok_or_else(|| HidppError::InvalidData("no free onboard sector for a new profile".into()))?;
+        let sector = next_free_sector(&next, profile_count).ok_or_else(|| {
+            HidppError::InvalidData("no free onboard sector for a new profile".into())
+        })?;
         next.push(ProfileDirectoryEntry {
             sector_id: sector,
             enabled: true,

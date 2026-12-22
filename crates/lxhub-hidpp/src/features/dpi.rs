@@ -44,11 +44,9 @@ impl AdjustableDpi {
     /// `getSensorCount()` – number of adjustable sensors.
     pub fn sensor_count<T: Transport>(client: &mut HidppClient<T>) -> Result<u8, HidppError> {
         let reply = client.request_feature(FEATURE_ID, FN_GET_SENSOR_COUNT, &[])?;
-        reply
-            .params()
-            .first()
-            .copied()
-            .ok_or_else(|| HidppError::InvalidData("AdjustableDpi.getSensorCount reply is empty".into()))
+        reply.params().first().copied().ok_or_else(|| {
+            HidppError::InvalidData("AdjustableDpi.getSensorCount reply is empty".into())
+        })
     }
 
     /// `getSensorDpiList(sensor)` – expanded list of supported DPI values.
@@ -179,7 +177,14 @@ mod tests {
             _ => Err(HidppError::InvalidData("unexpected function".into())),
         });
         let dpi = AdjustableDpi::sensor_dpi(&mut client, 1).unwrap();
-        assert_eq!(dpi, SensorDpi { sensor: 1, current: 3200, default: 1600 });
+        assert_eq!(
+            dpi,
+            SensorDpi {
+                sensor: 1,
+                current: 3200,
+                default: 1600
+            }
+        );
 
         AdjustableDpi::set_sensor_dpi(&mut client, 1, 0x0C80).unwrap();
         let request = client.transport().last_written().unwrap();
@@ -190,6 +195,9 @@ mod tests {
     #[test]
     fn empty_dpi_list_terminates_immediately() {
         let mut client = client(|req| req.reply(&[0, 0, 0]));
-        assert_eq!(AdjustableDpi::sensor_dpi_list(&mut client, 0).unwrap(), Vec::<u16>::new());
+        assert_eq!(
+            AdjustableDpi::sensor_dpi_list(&mut client, 0).unwrap(),
+            Vec::<u16>::new()
+        );
     }
 }

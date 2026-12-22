@@ -4,8 +4,8 @@
 use lxhub_core::{DeviceCapabilities, KeyboardCapabilities};
 use lxhub_devices::MouseDescriptor;
 use lxhub_hidpp::features::color_led::ColorLedEffects;
-use lxhub_hidpp::features::game_mode::GameMode;
 use lxhub_hidpp::features::g_keys::GKey;
+use lxhub_hidpp::features::game_mode::GameMode;
 use lxhub_hidpp::features::m_keys::MKey;
 use lxhub_hidpp::features::rgb_effects::RgbEffects;
 use lxhub_hidpp::{HidppDevice, HidrawDeviceInfo, HidrawTransport};

@@ -73,11 +73,9 @@ impl DeviceFwVersion {
     /// `getCount()` – number of firmware entities.
     pub fn entity_count<T: Transport>(client: &mut HidppClient<T>) -> Result<u8, HidppError> {
         let reply = client.request_feature(FEATURE_ID, FN_GET_COUNT, &[])?;
-        reply
-            .params()
-            .first()
-            .copied()
-            .ok_or_else(|| HidppError::InvalidData("DeviceFwVersion.getCount reply is empty".into()))
+        reply.params().first().copied().ok_or_else(|| {
+            HidppError::InvalidData("DeviceFwVersion.getCount reply is empty".into())
+        })
     }
 
     /// `getFwInfo(entityIdx)`.
@@ -164,7 +162,8 @@ mod tests {
 
     #[test]
     fn reads_bootloader_and_hardware_entities() {
-        let mut bootloader = client(|req| req.reply(&[0x01, b'B', b'L', b' ', 0x03, 0x04, 0x00, 0x00]));
+        let mut bootloader =
+            client(|req| req.reply(&[0x01, b'B', b'L', b' ', 0x03, 0x04, 0x00, 0x00]));
         let info = DeviceFwVersion::firmware_info(&mut bootloader, 0).unwrap();
         assert_eq!(info.kind, FirmwareKind::Bootloader);
         assert_eq!(info.version_string(), "03.04");

@@ -18,8 +18,7 @@ fn point_in_polygon(x: f32, y: f32, polygon: &[[f32; 2]]) -> bool {
     for i in 0..polygon.len() {
         let [xi, yi] = polygon[i];
         let [xj, yj] = polygon[j];
-        let crosses = (yi > y) != (yj > y)
-            && x < (xj - xi) * (y - yi) / (yj - yi) + xi;
+        let crosses = (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi;
         if crosses {
             inside = !inside;
         }
@@ -55,13 +54,19 @@ fn no_duplicate_usb_or_wireless_pids_across_descriptors() {
         }
         for pid in &device.wireless_pids {
             if let Some(other) = wireless_seen.insert(*pid, device.id.clone()) {
-                panic!("wireless PID {pid:#06x} shared by {other} and {}", device.id);
+                panic!(
+                    "wireless PID {pid:#06x} shared by {other} and {}",
+                    device.id
+                );
             }
         }
     }
 
     assert!(!usb_seen.is_empty(), "expected at least one USB PID");
-    assert!(!wireless_seen.is_empty(), "expected at least one wireless PID");
+    assert!(
+        !wireless_seen.is_empty(),
+        "expected at least one wireless PID"
+    );
 }
 
 #[test]
@@ -138,11 +143,7 @@ fn image_dimensions(path: &std::path::Path) -> (u32, u32) {
             let bits = u32::from_le_bytes([bytes[21], bytes[22], bytes[23], bytes[24]]);
             ((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1)
         }
-        other => panic!(
-            "{} has unsupported WebP chunk {:?}",
-            path.display(),
-            other
-        ),
+        other => panic!("{} has unsupported WebP chunk {:?}", path.display(), other),
     }
 }
 
@@ -155,7 +156,10 @@ fn mask_is_valid(path: &std::path::Path) -> Result<(), String> {
         return Err(format!("{} must use a 0 0 100 100 viewBox", path.display()));
     }
     if !raw.contains("fill=\"#fff\"") && !raw.contains("fill=\"white\"") {
-        return Err(format!("{} must paint opaque white mask shapes", path.display()));
+        return Err(format!(
+            "{} must paint opaque white mask shapes",
+            path.display()
+        ));
     }
     for forbidden in [
         "<script",
@@ -168,7 +172,10 @@ fn mask_is_valid(path: &std::path::Path) -> Result<(), String> {
         "onload",
     ] {
         if raw.contains(forbidden) {
-            return Err(format!("{} must stay self-contained, found {forbidden}", path.display()));
+            return Err(format!(
+                "{} must stay self-contained, found {forbidden}",
+                path.display()
+            ));
         }
     }
     Ok(())
@@ -180,18 +187,18 @@ fn every_device_declares_a_valid_visual_asset_pack() {
     let mut with_photo = 0;
     let mut missing = 0;
     let public = frontend_public_dir();
-    let mut referenced_files: std::collections::HashSet<String> =
-        std::collections::HashSet::new();
+    let mut referenced_files: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     for reg in all_registries() {
         for device in reg.devices() {
             total += 1;
-            device.validate().unwrap_or_else(|err| {
-                panic!("{} should validate: {err}", device.id)
-            });
-            let visual = device.visual.as_ref().unwrap_or_else(|| {
-                panic!("{} must declare a [visual] section", device.id)
-            });
+            device
+                .validate()
+                .unwrap_or_else(|err| panic!("{} should validate: {err}", device.id));
+            let visual = device
+                .visual
+                .as_ref()
+                .unwrap_or_else(|| panic!("{} must declare a [visual] section", device.id));
             match visual.status {
                 lxhub_devices::VisualStatus::NeedsAsset => {
                     missing += 1;
@@ -372,9 +379,17 @@ fn audio_descriptors_load_and_resolve_capabilities() {
     assert!(reg.len() >= 6, "expected six audio descriptors");
 
     for device in reg.devices() {
-        assert!(device.category.is_audio(), "{} should be an audio device", device.id);
+        assert!(
+            device.category.is_audio(),
+            "{} should be an audio device",
+            device.id
+        );
         let caps = device.capabilities().expect("capabilities should resolve");
-        assert!(caps.supports_audio(), "{} should report audio support", device.id);
+        assert!(
+            caps.supports_audio(),
+            "{} should report audio support",
+            device.id
+        );
         let audio = caps.audio().expect("audio capabilities should be present");
         assert!(
             !audio.has_eq || matches!(audio.eq_bands, 5 | 10),
@@ -393,14 +408,26 @@ fn known_audio_pids_resolve_to_audio_devices() {
     let pro_x = reg.lookup(0x046d, 0x0aaa);
     assert_eq!(pro_x.len(), 1);
     assert_eq!(pro_x[0].device.id, "g-pro-x-headset");
-    assert_eq!(pro_x[0].device.category, lxhub_core::DeviceCategory::Headset);
+    assert_eq!(
+        pro_x[0].device.category,
+        lxhub_core::DeviceCategory::Headset
+    );
     assert!(!pro_x[0].device.has_battery);
 
     let yeti = reg.lookup(0x046d, 0x0ab7);
     assert_eq!(yeti.len(), 1);
     assert_eq!(yeti[0].device.id, "blue-yeti");
-    assert_eq!(yeti[0].device.category, lxhub_core::DeviceCategory::Microphone);
-    let audio = yeti[0].device.capabilities().unwrap().audio().cloned().unwrap();
+    assert_eq!(
+        yeti[0].device.category,
+        lxhub_core::DeviceCategory::Microphone
+    );
+    let audio = yeti[0]
+        .device
+        .capabilities()
+        .unwrap()
+        .audio()
+        .cloned()
+        .unwrap();
     assert!(!audio.has_eq);
     assert!(audio.has_mic_gain);
     assert!(audio.has_mic_mute);
@@ -413,9 +440,17 @@ fn keyboard_descriptors_load_and_resolve_capabilities() {
     assert!(reg.len() >= 6, "expected keyboard descriptors");
 
     for device in reg.devices() {
-        assert!(device.category.is_keyboard(), "{} should be a keyboard", device.id);
+        assert!(
+            device.category.is_keyboard(),
+            "{} should be a keyboard",
+            device.id
+        );
         let caps = device.capabilities().expect("capabilities should resolve");
-        assert!(caps.supports_keyboard(), "{} should report keyboard support", device.id);
+        assert!(
+            caps.supports_keyboard(),
+            "{} should report keyboard support",
+            device.id
+        );
         let keyboard = caps
             .keyboard()
             .expect("keyboard capabilities should be present");
@@ -431,7 +466,13 @@ fn known_keyboard_pids_resolve_to_keyboards() {
     let g915 = reg.lookup(0x046d, 0xc33e);
     assert_eq!(g915.len(), 1);
     assert_eq!(g915[0].device.id, "g915-lightspeed");
-    let kb = g915[0].device.capabilities().unwrap().keyboard().copied().unwrap();
+    let kb = g915[0]
+        .device
+        .capabilities()
+        .unwrap()
+        .keyboard()
+        .copied()
+        .unwrap();
     assert_eq!(kb.g_key_count, 5);
     assert!(kb.supports_game_mode());
     assert!(kb.has_per_key_rgb);
@@ -444,7 +485,13 @@ fn known_keyboard_pids_resolve_to_keyboards() {
     let g213 = reg.lookup(0x046d, 0xc336);
     assert_eq!(g213.len(), 1);
     assert_eq!(g213[0].device.id, "g213");
-    let kb = g213[0].device.capabilities().unwrap().keyboard().copied().unwrap();
+    let kb = g213[0]
+        .device
+        .capabilities()
+        .unwrap()
+        .keyboard()
+        .copied()
+        .unwrap();
     assert!(!kb.supports_game_mode());
     assert!(!kb.has_per_key_rgb);
 }
@@ -453,7 +500,8 @@ fn known_keyboard_pids_resolve_to_keyboards() {
 fn combined_mouse_audio_and_keyboard_registries_have_unique_pids() {
     let mut reg = DeviceRegistry::load_dir(devices_dir()).unwrap();
     reg.extend_from_dir(devices_dir().join("audio")).unwrap();
-    reg.extend_from_dir(devices_dir().join("keyboards")).unwrap();
+    reg.extend_from_dir(devices_dir().join("keyboards"))
+        .unwrap();
 
     let mut seen: std::collections::HashMap<u16, String> = std::collections::HashMap::new();
     for device in reg.devices() {

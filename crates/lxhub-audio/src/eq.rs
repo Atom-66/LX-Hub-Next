@@ -162,11 +162,7 @@ impl EqState {
         let outputs: Vec<String> = (0..self.gains.len())
             .map(|i| format!("\"eq_{i}:Out\""))
             .collect();
-        (
-            node_lines.join(",\n"),
-            inputs.join(" "),
-            outputs.join(" "),
-        )
+        (node_lines.join(",\n"), inputs.join(" "), outputs.join(" "))
     }
 
     /// Writes the filter-chain config to `dir/eq-chain.conf` and returns its path.

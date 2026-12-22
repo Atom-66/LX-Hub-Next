@@ -18,14 +18,13 @@ pub use client::{FeatureTable, HidppClient};
 pub use device::HidppDevice;
 pub use error::{HidppError, Result};
 pub use framing::{DEVICE_INDEX_DIRECT, Report, ReportId, function_byte};
-pub use matcher::{ErrorInfo, Reply, Request, match_reply};
 #[cfg(target_os = "linux")]
 pub use hidraw::{
     HidrawDeviceInfo, HidrawTransport, discover_devices, discover_devices_in,
     discover_logitech_devices,
 };
+pub use matcher::{ErrorInfo, Reply, Request, match_reply};
 pub use transport::{MockTransport, Transport};
 
 /// Logitech USB vendor ID.
 pub const LOGITECH_VID: u16 = 0x046D;
-

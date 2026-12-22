@@ -145,8 +145,14 @@ mod tests {
     fn profile_set_active_selection() {
         let set = OnboardProfileSet {
             profiles: vec![
-                Profile { index: 0, ..Profile::default() },
-                Profile { index: 1, ..Profile::default() },
+                Profile {
+                    index: 0,
+                    ..Profile::default()
+                },
+                Profile {
+                    index: 1,
+                    ..Profile::default()
+                },
             ],
             active: 1,
         };

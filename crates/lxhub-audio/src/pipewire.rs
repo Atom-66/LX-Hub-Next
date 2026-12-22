@@ -7,8 +7,8 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 
-use crate::mixer::run_pactl;
 use crate::AudioError;
+use crate::mixer::run_pactl;
 
 /// Direction of a PipeWire audio node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -271,10 +271,7 @@ fn parse_muted(value: &serde_json::Value) -> Option<bool> {
     }
 }
 
-fn property_string(
-    properties: &HashMap<String, serde_json::Value>,
-    key: &str,
-) -> Option<String> {
+fn property_string(properties: &HashMap<String, serde_json::Value>, key: &str) -> Option<String> {
     properties.get(key).and_then(|value| match value {
         serde_json::Value::String(text) => Some(text.clone()),
         serde_json::Value::Number(number) => Some(number.to_string()),
@@ -303,7 +300,11 @@ fn parse_id_candidates(raw: &str) -> Vec<u16> {
 }
 
 /// Returns nodes matching `identity`, preserving all candidates in discovery order.
-pub fn matching_nodes(nodes: &[AudioNode], identity: &DeviceIdentity, kind: AudioNodeKind) -> Vec<AudioNode> {
+pub fn matching_nodes(
+    nodes: &[AudioNode],
+    identity: &DeviceIdentity,
+    kind: AudioNodeKind,
+) -> Vec<AudioNode> {
     nodes
         .iter()
         .filter(|node| node.kind == kind && identity.matches(node))
@@ -407,10 +408,8 @@ mod tests {
 
     #[test]
     fn discovery_propagates_runner_errors() {
-        let err = discover_audio_nodes_with(|_| {
-            Err(AudioError::Mixer("pactl unavailable".into()))
-        })
-        .unwrap_err();
+        let err = discover_audio_nodes_with(|_| Err(AudioError::Mixer("pactl unavailable".into())))
+            .unwrap_err();
         assert!(err.to_string().contains("pactl unavailable"));
     }
 
@@ -431,7 +430,10 @@ mod tests {
     #[test]
     fn kind_round_trips() {
         assert_eq!(AudioNodeKind::from_str("sink"), Some(AudioNodeKind::Sink));
-        assert_eq!(AudioNodeKind::from_str("source"), Some(AudioNodeKind::Source));
+        assert_eq!(
+            AudioNodeKind::from_str("source"),
+            Some(AudioNodeKind::Source)
+        );
         assert_eq!(AudioNodeKind::from_str("other"), None);
         assert_eq!(AudioNodeKind::Sink.as_str(), "sink");
     }

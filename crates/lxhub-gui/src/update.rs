@@ -1614,7 +1614,10 @@ mod tests {
             asset("update-manifest.json", 900),
         ];
         let mut sums = HashMap::new();
-        sums.insert("LX-Hub-Next_0.1.3_amd64.AppImage".to_string(), "a".repeat(64));
+        sums.insert(
+            "LX-Hub-Next_0.1.3_amd64.AppImage".to_string(),
+            "a".repeat(64),
+        );
         let app = select_asset_by_name(&rel, "linux_appimage", "x86_64", &sums).unwrap();
         assert_eq!(app.name, "LX-Hub-Next_0.1.3_amd64.AppImage");
         assert!(app.sha256.is_some());

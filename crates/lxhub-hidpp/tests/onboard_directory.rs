@@ -32,8 +32,14 @@ fn parses_directory_entries_until_terminator() {
     assert_eq!(
         entries,
         vec![
-            ProfileDirectoryEntry { sector_id: 0x0001, enabled: true },
-            ProfileDirectoryEntry { sector_id: 0x0005, enabled: false },
+            ProfileDirectoryEntry {
+                sector_id: 0x0001,
+                enabled: true
+            },
+            ProfileDirectoryEntry {
+                sector_id: 0x0005,
+                enabled: false
+            },
         ]
     );
 }

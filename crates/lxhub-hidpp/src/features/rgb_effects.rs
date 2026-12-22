@@ -93,11 +93,8 @@ impl RgbEffects {
         client: &mut HidppClient<T>,
         cluster: u8,
     ) -> Result<RgbClusterInfo, HidppError> {
-        let reply = client.request_feature(
-            FEATURE_ID,
-            FN_GET_INFO,
-            &[cluster, INDEX_ALL, TOI_GENERAL],
-        )?;
+        let reply =
+            client.request_feature(FEATURE_ID, FN_GET_INFO, &[cluster, INDEX_ALL, TOI_GENERAL])?;
         let params = reply.params();
         require_params(params, 6, "RgbEffects.getClusterInfo")?;
         Ok(RgbClusterInfo {

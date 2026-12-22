@@ -6,8 +6,8 @@ pub mod color_led;
 pub mod device_name;
 pub mod dpi;
 pub mod fw_version;
-pub mod game_mode;
 pub mod g_keys;
+pub mod game_mode;
 pub mod hi_res_wheel;
 pub mod m_keys;
 pub mod onboard;
@@ -21,8 +21,8 @@ pub use color_led::{ColorLedEffects, LedInfo, ZoneEffectInfo, ZoneInfo};
 pub use device_name::{DeviceName, DeviceType};
 pub use dpi::{AdjustableDpi, SensorDpi};
 pub use fw_version::{DeviceFwVersion, FirmwareInfo, FirmwareKind};
-pub use game_mode::{GameMode, GameModeState};
 pub use g_keys::{GKey, GKeyCapabilities};
+pub use game_mode::{GameMode, GameModeState};
 pub use hi_res_wheel::{HiResWheel, HiResWheelCapabilities, HiResWheelMode};
 pub use m_keys::{MKey, MKeyCapabilities};
 pub use onboard::{CurrentProfile, OnboardMode, OnboardProfiles, ProfilesDesc};
@@ -52,7 +52,9 @@ pub(crate) fn require_params(
 /// Reads a big-endian `u16` at `offset` from a reply.
 pub(crate) fn be_u16(params: &[u8], offset: usize) -> Result<u16, HidppError> {
     let bytes = params.get(offset..offset + 2).ok_or_else(|| {
-        HidppError::InvalidData(format!("reply too short for big-endian u16 at offset {offset}"))
+        HidppError::InvalidData(format!(
+            "reply too short for big-endian u16 at offset {offset}"
+        ))
     })?;
     Ok(u16::from_be_bytes([bytes[0], bytes[1]]))
 }

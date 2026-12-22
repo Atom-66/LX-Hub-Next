@@ -100,8 +100,7 @@ fn usable_entries(data: &[u8]) -> Vec<ProfileDirectoryEntry> {
     parse_profile_directory(data)
         .into_iter()
         .filter(|entry| {
-            entry.sector_id != PROFILE_DIRECTORY_SECTOR
-                && entry.sector_id != PROFILE_DIRECTORY_END
+            entry.sector_id != PROFILE_DIRECTORY_SECTOR && entry.sector_id != PROFILE_DIRECTORY_END
         })
         .collect()
 }
@@ -247,8 +246,14 @@ mod tests {
     fn valid_user_profile(format: u8) -> Vec<u8> {
         let profile = Profile {
             buttons: vec![
-                lxhub_core::ButtonAssignment::new(1, ButtonAction::Mouse(lxhub_core::MouseAction::Left)),
-                lxhub_core::ButtonAssignment::new(2, ButtonAction::Mouse(lxhub_core::MouseAction::Right)),
+                lxhub_core::ButtonAssignment::new(
+                    1,
+                    ButtonAction::Mouse(lxhub_core::MouseAction::Left),
+                ),
+                lxhub_core::ButtonAssignment::new(
+                    2,
+                    ButtonAction::Mouse(lxhub_core::MouseAction::Right),
+                ),
             ],
             dpi_levels: vec![lxhub_core::DpiLevel::uniform(1600)],
             ..Profile::default()
@@ -271,16 +276,17 @@ mod tests {
     fn valid_user_directory_reads_writable_user_profile() {
         let user_dir = directory_sector(&[(1, 1)]);
         let profile = valid_user_profile(4);
-        let resolved = resolve_profiles(
-            4,
-            5,
-            CurrentProfile { bank: 0, number: 1 },
-            |sector| match sector {
-                0x0000 => Some(user_dir.clone()),
-                0x0001 => Some(profile.clone()),
-                _ => None,
-            },
-        );
+        let resolved =
+            resolve_profiles(
+                4,
+                5,
+                CurrentProfile { bank: 0, number: 1 },
+                |sector| match sector {
+                    0x0000 => Some(user_dir.clone()),
+                    0x0001 => Some(profile.clone()),
+                    _ => None,
+                },
+            );
         assert!(!resolved.read_only);
         assert_eq!(resolved.active_slot, 0);
         assert_eq!(resolved.active_sector, Some(1));
@@ -291,17 +297,18 @@ mod tests {
     fn blank_user_directory_falls_back_to_read_only_factory_profile() {
         let factory_dir = directory_sector(&[(0x0101, 1), (0x0102, 1)]);
         let profile = valid_user_profile(5);
-        let resolved = resolve_profiles(
-            5,
-            5,
-            CurrentProfile { bank: 0, number: 1 },
-            |sector| match sector {
-                0x0000 => Some(vec![0xFF; 255]),
-                0x0100 => Some(factory_dir.clone()),
-                0x0101 => Some(profile.clone()),
-                _ => None,
-            },
-        );
+        let resolved =
+            resolve_profiles(
+                5,
+                5,
+                CurrentProfile { bank: 0, number: 1 },
+                |sector| match sector {
+                    0x0000 => Some(vec![0xFF; 255]),
+                    0x0100 => Some(factory_dir.clone()),
+                    0x0101 => Some(profile.clone()),
+                    _ => None,
+                },
+            );
         assert!(resolved.read_only);
         assert_eq!(resolved.active_sector, Some(0x0101));
         let active = resolved.active_profile.expect("factory profile decodes");
@@ -314,17 +321,18 @@ mod tests {
         profile[253] = 0;
         profile[254] = 0;
         let factory_dir = directory_sector(&[(0x0101, 1)]);
-        let resolved = resolve_profiles(
-            4,
-            5,
-            CurrentProfile { bank: 0, number: 1 },
-            |sector| match sector {
-                0x0000 => Some(vec![0xFF; 255]),
-                0x0100 => Some(factory_dir.clone()),
-                0x0101 => Some(profile.clone()),
-                _ => None,
-            },
-        );
+        let resolved =
+            resolve_profiles(
+                4,
+                5,
+                CurrentProfile { bank: 0, number: 1 },
+                |sector| match sector {
+                    0x0000 => Some(vec![0xFF; 255]),
+                    0x0100 => Some(factory_dir.clone()),
+                    0x0101 => Some(profile.clone()),
+                    _ => None,
+                },
+            );
         assert!(resolved.read_only);
         assert!(resolved.active_profile.is_some());
     }
@@ -333,16 +341,17 @@ mod tests {
     fn factory_bank_selects_factory_profile_directly() {
         let factory_dir = directory_sector(&[(0x0101, 1), (0x0102, 1)]);
         let profile = valid_user_profile(4);
-        let resolved = resolve_profiles(
-            4,
-            5,
-            CurrentProfile { bank: 1, number: 2 },
-            |sector| match sector {
-                0x0100 => Some(factory_dir.clone()),
-                0x0102 => Some(profile.clone()),
-                _ => None,
-            },
-        );
+        let resolved =
+            resolve_profiles(
+                4,
+                5,
+                CurrentProfile { bank: 1, number: 2 },
+                |sector| match sector {
+                    0x0100 => Some(factory_dir.clone()),
+                    0x0102 => Some(profile.clone()),
+                    _ => None,
+                },
+            );
         assert!(resolved.read_only);
         assert_eq!(resolved.active_sector, Some(0x0102));
         assert!(resolved.active_profile.is_some());
@@ -352,16 +361,17 @@ mod tests {
     fn unsupported_profile_format_resolves_without_a_profile() {
         let user_dir = directory_sector(&[(1, 1)]);
         let profile = valid_user_profile(4);
-        let resolved = resolve_profiles(
-            99,
-            5,
-            CurrentProfile { bank: 0, number: 1 },
-            |sector| match sector {
-                0x0000 => Some(user_dir.clone()),
-                0x0001 => Some(profile.clone()),
-                _ => None,
-            },
-        );
+        let resolved =
+            resolve_profiles(
+                99,
+                5,
+                CurrentProfile { bank: 0, number: 1 },
+                |sector| match sector {
+                    0x0000 => Some(user_dir.clone()),
+                    0x0001 => Some(profile.clone()),
+                    _ => None,
+                },
+            );
         assert!(resolved.active_profile.is_none());
         assert!(!resolved.read_only);
     }

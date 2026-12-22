@@ -44,9 +44,14 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.6.2" date="2026-12-22">
+      <description>
+        <p>Fix installed packages and AppImages loading no device descriptors (embedded build-time paths pointed at the CI workspace, so physical devices were not identified, visuals stayed pending and button labels stayed generic/raw). All 32 descriptors are now compiled into the binaries via build.rs, with LXHUB_DEVICES_DIR still overriding for development; release verification runs --diagnose-device on packaged binaries to assert 32 descriptors load.</p>
+      </description>
+    </release>
     <release version="0.6.1" date="2026-12-22">
       <description>
-        <p>Same startup, device visuals, button labeling and LX-Hub-Next branding fixes as the 0.6.0 change set, including the AppImage build fix (desktop template Categories metadata for appimagetool) and release bundler diagnostics. The 0.6.0 tag never produced a published release.</p>
+        <p>Startup/device regression fixes from 0.6.0 plus the AppImage appimagetool Categories fix and release bundler diagnostics; the first published 0.6.1 build still resolved descriptors from the build workspace, fixed in 0.6.2.</p>
       </description>
     </release>
     <release version="0.6.0" date="2026-12-22">

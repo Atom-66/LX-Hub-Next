@@ -35,17 +35,26 @@ fn select_auto(
                 .into(),
         );
     }
-    let accessible: Vec<HidrawDeviceInfo> =
-        candidates.iter().filter(|info| info.accessible).cloned().collect();
+    let accessible: Vec<HidrawDeviceInfo> = candidates
+        .iter()
+        .filter(|info| info.accessible)
+        .cloned()
+        .collect();
     if accessible.is_empty() {
-        let paths =
-            candidates.iter().map(|info| info.path.display().to_string()).collect::<Vec<_>>().join(", ");
-        return Err(format!("HID++ device(s) found ({paths}) but not accessible; check permissions"));
+        let paths = candidates
+            .iter()
+            .map(|info| info.path.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(format!(
+            "HID++ device(s) found ({paths}) but not accessible; check permissions"
+        ));
     }
     // Prefer a node whose VID/PID maps to a known model descriptor.
     if let Some(registry) = registry
-        && let Some(matched) =
-            accessible.iter().find(|info| !registry.lookup(info.vendor_id, info.product_id).is_empty())
+        && let Some(matched) = accessible
+            .iter()
+            .find(|info| !registry.lookup(info.vendor_id, info.product_id).is_empty())
     {
         return Ok(matched.clone());
     }
@@ -83,7 +92,11 @@ pub fn open_device(device_arg: Option<&Path>) -> Result<OpenDevice, String> {
     let device = HidppDevice::open(transport, DEVICE_INDEX_DIRECT)
         .map_err(|err| format!("HID++ handshake failed on {}: {err}", path.display()))?;
 
-    Ok(OpenDevice { info, descriptor, device })
+    Ok(OpenDevice {
+        info,
+        descriptor,
+        device,
+    })
 }
 
 /// Resolves onboard profile parameters as `(profile_format, sector_size,
@@ -94,7 +107,11 @@ pub fn profile_params(opened: &mut OpenDevice) -> Result<(u8, u16, u8), String> 
         return Ok((desc.profile_format, desc.sector_size, desc.profile_count));
     }
     if let Some(descriptor) = &opened.descriptor {
-        return Ok((descriptor.profile_format, descriptor.sector_size, descriptor.onboard_profiles));
+        return Ok((
+            descriptor.profile_format,
+            descriptor.sector_size,
+            descriptor.onboard_profiles,
+        ));
     }
     Err("onboard profile descriptor is unavailable on this device".into())
 }

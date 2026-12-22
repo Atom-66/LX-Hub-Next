@@ -1,9 +1,7 @@
 //! Tests for report framing, error-report decoding, and reply matching.
 
 use lxhub_hidpp::framing::{ERROR_FEATURE_INDEX, split_function_byte};
-use lxhub_hidpp::{
-    ErrorInfo, HidppError, Reply, Report, ReportId, function_byte, match_reply,
-};
+use lxhub_hidpp::{ErrorInfo, HidppError, Reply, Report, ReportId, function_byte, match_reply};
 
 #[test]
 fn function_byte_packs_nibbles() {
@@ -44,7 +42,10 @@ fn decode_rejects_bad_frames() {
         Report::decode(&[0x12, 0, 0, 0, 0, 0, 0]),
         Err(HidppError::Frame(_))
     ));
-    assert!(matches!(Report::decode(&[0x11, 0, 0, 0]), Err(HidppError::Frame(_))));
+    assert!(matches!(
+        Report::decode(&[0x11, 0, 0, 0]),
+        Err(HidppError::Frame(_))
+    ));
 }
 
 #[test]
@@ -64,7 +65,11 @@ fn error_reply_uses_marker_and_embedded_routing() {
     assert_eq!(err.params()[1], 0x05);
     assert!(err.is_error());
 
-    let info = ErrorInfo { feature_index: 4, function_byte: request.function_byte, code: 5 };
+    let info = ErrorInfo {
+        feature_index: 4,
+        function_byte: request.function_byte,
+        code: 5,
+    };
     assert_eq!(err.error_info(), Some(info));
     assert_eq!(info.function_id(), 2);
     assert_eq!(info.software_id(), 7);

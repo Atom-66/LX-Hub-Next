@@ -348,12 +348,7 @@ impl Session {
             ));
         }
         for (zone, color) in colors.iter().enumerate() {
-            self.apply_lighting(
-                zone as u8,
-                1,
-                (color.r, color.g, color.b),
-                0,
-            )?;
+            self.apply_lighting(zone as u8, 1, (color.r, color.g, color.b), 0)?;
         }
         Ok(())
     }
@@ -423,13 +418,7 @@ impl Session {
         Ok(())
     }
 
-    pub fn set_per_key_color(
-        &mut self,
-        zone: u8,
-        r: u8,
-        g: u8,
-        b: u8,
-    ) -> Result<(), String> {
+    pub fn set_per_key_color(&mut self, zone: u8, r: u8, g: u8, b: u8) -> Result<(), String> {
         if !self
             .snapshot
             .capabilities

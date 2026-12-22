@@ -10,12 +10,11 @@ use serde::{Deserialize, Serialize};
 use lxhub_core::{
     ButtonAction, Key, KeyModifiers, KeyboardBinding, Macro, MacroEvent, MouseAction,
 };
+use lxhub_daemon::PlannedStep;
 use lxhub_daemon::evdev::{
-    CapturedInput, CapturedInputKind, REL_HWHEEL, REL_WHEEL, key_to_evdev,
-    mouse_action_from_evdev,
+    CapturedInput, CapturedInputKind, REL_HWHEEL, REL_WHEEL, key_to_evdev, mouse_action_from_evdev,
 };
 use lxhub_daemon::macro_engine::MacroPlanner;
-use lxhub_daemon::PlannedStep;
 
 /// How a saved macro is intended to be triggered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -699,7 +698,10 @@ mod tests {
         });
         recorder.feed(CapturedInput {
             timestamp_ms: 300,
-            kind: CapturedInputKind::Key { code: 0x110, state: 1 },
+            kind: CapturedInputKind::Key {
+                code: 0x110,
+                state: 1,
+            },
         });
         let (steps, skipped) = recorder.finish();
         assert_eq!(skipped, 0);
@@ -719,11 +721,17 @@ mod tests {
         let mut recorder = Recorder::new();
         recorder.feed(CapturedInput {
             timestamp_ms: 100,
-            kind: CapturedInputKind::Key { code: 0x110, state: 1 },
+            kind: CapturedInputKind::Key {
+                code: 0x110,
+                state: 1,
+            },
         });
         recorder.feed(CapturedInput {
             timestamp_ms: 120,
-            kind: CapturedInputKind::Key { code: 0x110, state: 0 },
+            kind: CapturedInputKind::Key {
+                code: 0x110,
+                state: 0,
+            },
         });
         recorder.feed(CapturedInput {
             timestamp_ms: 200,
@@ -734,7 +742,10 @@ mod tests {
         });
         let control = recorder.feed(CapturedInput {
             timestamp_ms: 300,
-            kind: CapturedInputKind::Key { code: 119, state: 1 },
+            kind: CapturedInputKind::Key {
+                code: 119,
+                state: 1,
+            },
         });
         assert_eq!(control, RecorderControl::Stop);
         let (steps, _) = recorder.finish();

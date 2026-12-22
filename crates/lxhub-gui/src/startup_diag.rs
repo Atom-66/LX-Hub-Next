@@ -27,6 +27,7 @@ pub fn run() -> i32 {
             return 2;
         }
     };
+    println!("Device descriptors    : {} loaded", registry.len());
     let discovered = discover_devices();
     let logitech_nodes = discovered
         .iter()

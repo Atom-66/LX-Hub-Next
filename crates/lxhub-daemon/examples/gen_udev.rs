@@ -32,8 +32,8 @@ fn main() {
         .extend_from_dir(root.join("keyboards"))
         .expect("load devices/keyboards/ descriptors");
 
-    let path = write_rules(&target, &DeviceAcl::default(), registry.devices())
-        .expect("write udev rules");
+    let path =
+        write_rules(&target, &DeviceAcl::default(), registry.devices()).expect("write udev rules");
     println!(
         "Wrote udev rules for {} device(s) to {}",
         registry.devices().len(),

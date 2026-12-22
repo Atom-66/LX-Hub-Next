@@ -12,8 +12,8 @@ use tauri::State;
 
 use lxhub_core::{Key, KeyModifiers, KeyboardBinding, PollingRate};
 
-use crate::autostart;
 use crate::automation::{LiveLightingMode, RuleDraft};
+use crate::autostart;
 use crate::desktop;
 use crate::macro_service::{MacroCommand, MacroSender};
 use crate::macros::MacroDraft;
@@ -415,9 +415,7 @@ pub async fn reset_eq_profile(id: String, state: State<'_, WorkerChannel>) -> Re
 
 /// Remove all custom equalizer profiles and restore factory presets.
 #[tauri::command]
-pub async fn restore_default_eq_profiles(
-    state: State<'_, WorkerChannel>,
-) -> Result<(), String> {
+pub async fn restore_default_eq_profiles(state: State<'_, WorkerChannel>) -> Result<(), String> {
     state.send(Command::RestoreDefaultEqProfiles)
 }
 
@@ -441,28 +439,19 @@ pub async fn set_mic_mute(muted: bool, state: State<'_, WorkerChannel>) -> Resul
 
 /// Set playback volume as a percentage, 0..=100.
 #[tauri::command]
-pub async fn set_output_volume(
-    percent: u8,
-    state: State<'_, WorkerChannel>,
-) -> Result<(), String> {
+pub async fn set_output_volume(percent: u8, state: State<'_, WorkerChannel>) -> Result<(), String> {
     state.send(Command::SetOutputVolume(percent.min(100)))
 }
 
 /// Mute or unmute playback output.
 #[tauri::command]
-pub async fn set_output_mute(
-    muted: bool,
-    state: State<'_, WorkerChannel>,
-) -> Result<(), String> {
+pub async fn set_output_mute(muted: bool, state: State<'_, WorkerChannel>) -> Result<(), String> {
     state.send(Command::SetOutputMute(muted))
 }
 
 /// Enable or disable virtual surround when supported.
 #[tauri::command]
-pub async fn set_surround(
-    enabled: bool,
-    state: State<'_, WorkerChannel>,
-) -> Result<(), String> {
+pub async fn set_surround(enabled: bool, state: State<'_, WorkerChannel>) -> Result<(), String> {
     state.send(Command::SetSurround(enabled))
 }
 
@@ -573,10 +562,7 @@ pub async fn list_rules(state: State<'_, WorkerChannel>) -> Result<(), String> {
 
 /// Create or update one automation rule.
 #[tauri::command]
-pub async fn save_rule(
-    rule: RuleDraft,
-    state: State<'_, WorkerChannel>,
-) -> Result<(), String> {
+pub async fn save_rule(rule: RuleDraft, state: State<'_, WorkerChannel>) -> Result<(), String> {
     state.send(Command::SaveRule(rule))
 }
 
@@ -597,10 +583,7 @@ pub async fn set_live_lighting_mode(
 
 /// Enable or disable the Valve GSI listener.
 #[tauri::command]
-pub async fn set_gsi_enabled(
-    enabled: bool,
-    state: State<'_, WorkerChannel>,
-) -> Result<(), String> {
+pub async fn set_gsi_enabled(enabled: bool, state: State<'_, WorkerChannel>) -> Result<(), String> {
     state.send(Command::SetGsiEnabled(enabled))
 }
 
@@ -612,10 +595,7 @@ pub async fn list_macros(state: State<'_, MacroChannel>) -> Result<(), String> {
 
 /// Create or update one saved macro. An empty draft id creates a new entry.
 #[tauri::command]
-pub async fn save_macro(
-    draft: MacroDraft,
-    state: State<'_, MacroChannel>,
-) -> Result<(), String> {
+pub async fn save_macro(draft: MacroDraft, state: State<'_, MacroChannel>) -> Result<(), String> {
     state.send(MacroCommand::SaveMacro(draft))
 }
 

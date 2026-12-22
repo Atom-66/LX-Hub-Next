@@ -65,10 +65,7 @@ pub(crate) fn open_audio(
     ));
     let _ = audio.refresh_audio_nodes();
     audio.load_profiles(&model_id);
-    if capabilities
-        .audio()
-        .is_some_and(|caps| caps.supports_eq())
-    {
+    if capabilities.audio().is_some_and(|caps| caps.supports_eq()) {
         let _ = audio.reload_eq_graph();
     }
     if let Some(dev) = device.as_mut() {

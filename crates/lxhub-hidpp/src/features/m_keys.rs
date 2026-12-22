@@ -35,7 +35,10 @@ impl MKey {
         let reply = client.request_feature(FEATURE_ID, FN_GET_CAPABILITIES, &[])?;
         let params = reply.params();
         require_params(params, 2, "MKey.getCapabilities")?;
-        Ok(MKeyCapabilities { key_count: params[0], flags: params[1] })
+        Ok(MKeyCapabilities {
+            key_count: params[0],
+            flags: params[1],
+        })
     }
 
     /// `getKeyState(key)`.

@@ -41,7 +41,10 @@ pub fn backup(device_path: Option<&Path>, path: &Path) -> Result<(), String> {
         let raw = OnboardProfiles::read_sector(opened.device.client_mut(), sector, sector_size)
             .map_err(|err| format!("failed to read sector 0x{sector:04x}: {err}"))?;
         match profiles::decode_profile(format, &raw) {
-            Ok(profile) => entries.push(BackupProfile { sector_id: sector, profile }),
+            Ok(profile) => entries.push(BackupProfile {
+                sector_id: sector,
+                profile,
+            }),
             Err(err) => eprintln!("warning: skipping sector 0x{sector:04x}: {err}"),
         }
     }
@@ -54,13 +57,18 @@ pub fn backup(device_path: Option<&Path>, path: &Path) -> Result<(), String> {
     };
     let json = serde_json::to_string_pretty(&file).map_err(|err| err.to_string())?;
     fs::write(path, json).map_err(|err| format!("failed to write {}: {err}", path.display()))?;
-    println!("Backed up {} profile(s) to {}", file.profiles.len(), path.display());
+    println!(
+        "Backed up {} profile(s) to {}",
+        file.profiles.len(),
+        path.display()
+    );
     Ok(())
 }
 
 /// Writes profiles from a JSON backup back into their original sectors.
 pub fn restore(device_path: Option<&Path>, path: &Path) -> Result<(), String> {
-    let raw = fs::read_to_string(path).map_err(|err| format!("failed to read {}: {err}", path.display()))?;
+    let raw = fs::read_to_string(path)
+        .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
     let file: BackupFile =
         serde_json::from_str(&raw).map_err(|err| format!("invalid backup file: {err}"))?;
     if file.version != BACKUP_VERSION {
@@ -109,8 +117,20 @@ mod tests {
             format: 4,
             sector_size: 255,
             profiles: vec![
-                BackupProfile { sector_id: 1, profile: Profile { index: 0, ..Profile::default() } },
-                BackupProfile { sector_id: 4, profile: Profile { index: 1, ..Profile::default() } },
+                BackupProfile {
+                    sector_id: 1,
+                    profile: Profile {
+                        index: 0,
+                        ..Profile::default()
+                    },
+                },
+                BackupProfile {
+                    sector_id: 4,
+                    profile: Profile {
+                        index: 1,
+                        ..Profile::default()
+                    },
+                },
             ],
         };
         let json = serde_json::to_string(&file).unwrap();

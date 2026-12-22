@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 use lxhub_core::RgbColor;
 use lxhub_daemon::lighting::sampler::Sampler;
 use lxhub_daemon::{
-    AppContext, AppMatcher, CommandSampler, DaemonError, GsiConfig, GsiServer, GsiSummary,
-    LightingEngine, LiveEffect, SampleFrame, SampleKind, DEFAULT_GSI_PORT,
+    AppContext, AppMatcher, CommandSampler, DEFAULT_GSI_PORT, DaemonError, GsiConfig, GsiServer,
+    GsiSummary, LightingEngine, LiveEffect, SampleFrame, SampleKind,
 };
 use serde::{Deserialize, Serialize};
 
@@ -310,9 +310,12 @@ fn preserve_corrupt_config(dir: &Path) -> Result<(), String> {
         backup = dir.join(format!("automation.json.corrupt.{suffix}"));
         suffix = suffix.saturating_add(1);
     }
-    fs::copy(&source, &backup)
-        .map(|_| ())
-        .map_err(|err| format!("Failed to preserve unreadable config at {}: {err}", backup.display()))
+    fs::copy(&source, &backup).map(|_| ()).map_err(|err| {
+        format!(
+            "Failed to preserve unreadable config at {}: {err}",
+            backup.display()
+        )
+    })
 }
 
 fn load_or_default(dir: Option<&Path>) -> (AutomationSettings, Option<String>) {
@@ -362,11 +365,7 @@ pub struct AutomationSnapshot {
 }
 
 impl AutomationSnapshot {
-    fn from_settings(
-        settings: &AutomationSettings,
-        running: bool,
-        error: Option<&str>,
-    ) -> Self {
+    fn from_settings(settings: &AutomationSettings, running: bool, error: Option<&str>) -> Self {
         Self {
             enabled: settings.enabled,
             running,
@@ -520,9 +519,7 @@ impl Sampler for ModeSampler {
             .arg(&self.program)
             .args(&self.args)
             .output()
-            .map_err(|err| {
-                DaemonError::Sampler(format!("spawn {}: {err}", self.program))
-            })?;
+            .map_err(|err| DaemonError::Sampler(format!("spawn {}: {err}", self.program)))?;
         let code = output.status.code();
         if !(output.status.success() || (self.accept_timeout && code == Some(124))) {
             return Err(DaemonError::Sampler(format!(
@@ -913,8 +910,7 @@ impl RuntimeWorker {
             Ok(addr) => addr,
             Err(err) => {
                 self.gsi_status.listening = false;
-                self.gsi_status.error =
-                    Some(format!("Invalid GSI listen address {raw}: {err}"));
+                self.gsi_status.error = Some(format!("Invalid GSI listen address {raw}: {err}"));
                 return;
             }
         };
@@ -944,8 +940,7 @@ impl RuntimeWorker {
             }
             Err(err) => {
                 self.gsi_status.listening = false;
-                self.gsi_status.error =
-                    Some(format!("Failed to start GSI listener thread: {err}"));
+                self.gsi_status.error = Some(format!("Failed to start GSI listener thread: {err}"));
             }
         }
     }
@@ -1024,10 +1019,7 @@ impl AutomationRuntime {
         let handle = thread::Builder::new()
             .name("lxhub-automation".to_string())
             .spawn(move || {
-                RuntimeWorker::new(
-                    settings, tx_cmd, shared, mailbox, self_tx, base_error,
-                )
-                .run(rx);
+                RuntimeWorker::new(settings, tx_cmd, shared, mailbox, self_tx, base_error).run(rx);
             })
             .map_err(|err| format!("Failed to start automation thread: {err}"))?;
         Ok(Self {
@@ -1196,11 +1188,8 @@ impl AutomationManager {
         if let Some(mut runtime) = self.runtime.take() {
             runtime.stop();
         }
-        let next = AutomationSnapshot::from_settings(
-            &self.settings,
-            false,
-            self.load_error.as_deref(),
-        );
+        let next =
+            AutomationSnapshot::from_settings(&self.settings, false, self.load_error.as_deref());
         self.replace_shared(next);
     }
 
@@ -1371,19 +1360,23 @@ mod tests {
             }
         );
 
-        assert!(settings
-            .save_rule(RuleDraft {
-                name: "Empty".into(),
-                ..RuleDraft::default()
-            })
-            .is_err());
-        assert!(settings
-            .save_rule(RuleDraft {
-                id: "missing".into(),
-                process: Some("x".into()),
-                ..RuleDraft::default()
-            })
-            .is_err());
+        assert!(
+            settings
+                .save_rule(RuleDraft {
+                    name: "Empty".into(),
+                    ..RuleDraft::default()
+                })
+                .is_err()
+        );
+        assert!(
+            settings
+                .save_rule(RuleDraft {
+                    id: "missing".into(),
+                    process: Some("x".into()),
+                    ..RuleDraft::default()
+                })
+                .is_err()
+        );
 
         let third = settings
             .save_rule(RuleDraft {
@@ -1545,7 +1538,9 @@ mod tests {
         manager.set_enabled(true).unwrap();
         assert!(manager.snapshot().running);
         assert!(AutomationSettings::load(&dir).unwrap().enabled);
-        manager.set_live_lighting_mode(LiveLightingMode::Wave).unwrap();
+        manager
+            .set_live_lighting_mode(LiveLightingMode::Wave)
+            .unwrap();
         manager.set_gsi_enabled(true).unwrap();
         let saved = AutomationSettings::load(&dir).unwrap();
         assert_eq!(saved.live_lighting, LiveLightingMode::Wave);

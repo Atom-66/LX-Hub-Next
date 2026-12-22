@@ -99,9 +99,7 @@ mod tests {
     #[test]
     fn staging_failure_does_not_commit() {
         let mut client = client(|req| match req.function_id() {
-            FN_SET_INDIVIDUAL_RGB_ZONES => {
-                Err(HidppError::InvalidData("staging rejected".into()))
-            }
+            FN_SET_INDIVIDUAL_RGB_ZONES => Err(HidppError::InvalidData("staging rejected".into())),
             _ => Err(HidppError::InvalidData("unexpected function".into())),
         });
         assert!(PerKeyIllumination::set_color(&mut client, 7, 1, 2, 3).is_err());

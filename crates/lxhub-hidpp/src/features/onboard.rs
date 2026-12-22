@@ -125,7 +125,10 @@ pub fn parse_profile_directory(data: &[u8]) -> Vec<ProfileDirectoryEntry> {
         if sector_id == PROFILE_DIRECTORY_END {
             break;
         }
-        entries.push(ProfileDirectoryEntry { sector_id, enabled: chunk[2] != 0 });
+        entries.push(ProfileDirectoryEntry {
+            sector_id,
+            enabled: chunk[2] != 0,
+        });
     }
     entries
 }
@@ -158,10 +161,9 @@ impl OnboardProfiles {
     /// `getMode()`.
     pub fn get_mode<T: Transport>(client: &mut HidppClient<T>) -> Result<OnboardMode, HidppError> {
         let reply = client.request_feature(FEATURE_ID, FN_GET_MODE, &[])?;
-        let value = *reply
-            .params()
-            .first()
-            .ok_or_else(|| HidppError::InvalidData("OnboardProfiles.getMode reply is empty".into()))?;
+        let value = *reply.params().first().ok_or_else(|| {
+            HidppError::InvalidData("OnboardProfiles.getMode reply is empty".into())
+        })?;
         Ok(OnboardMode::from_byte(value))
     }
 
@@ -181,7 +183,10 @@ impl OnboardProfiles {
         let reply = client.request_feature(FEATURE_ID, FN_GET_CURRENT_PROFILE, &[])?;
         let params = reply.params();
         require_params(params, 2, "OnboardProfiles.getCurrentProfile")?;
-        Ok(CurrentProfile { bank: params[0], number: params[1] })
+        Ok(CurrentProfile {
+            bank: params[0],
+            number: params[1],
+        })
     }
 
     /// `setCurrentProfile(bank, number)` – echoes the two bytes from `getCurrentProfile()`.
@@ -189,7 +194,11 @@ impl OnboardProfiles {
         client: &mut HidppClient<T>,
         profile: CurrentProfile,
     ) -> Result<(), HidppError> {
-        client.request_feature(FEATURE_ID, FN_SET_CURRENT_PROFILE, &[profile.bank, profile.number])?;
+        client.request_feature(
+            FEATURE_ID,
+            FN_SET_CURRENT_PROFILE,
+            &[profile.bank, profile.number],
+        )?;
         Ok(())
     }
 
@@ -209,7 +218,9 @@ impl OnboardProfiles {
         index: u8,
     ) -> Result<(), HidppError> {
         if index > 4 {
-            return Err(HidppError::InvalidData(format!("DPI stage index {index} is out of range")));
+            return Err(HidppError::InvalidData(format!(
+                "DPI stage index {index} is out of range"
+            )));
         }
         client.request_feature(FEATURE_ID, FN_SET_CURRENT_DPI_INDEX, &[index])?;
         Ok(())
@@ -229,7 +240,9 @@ impl OnboardProfiles {
         Ok(parse_profile_directory(&directory)
             .into_iter()
             .map(|entry| entry.sector_id)
-            .filter(|sector| *sector != PROFILE_DIRECTORY_SECTOR && *sector != PROFILE_DIRECTORY_END)
+            .filter(|sector| {
+                *sector != PROFILE_DIRECTORY_SECTOR && *sector != PROFILE_DIRECTORY_END
+            })
             .collect())
     }
 
@@ -279,7 +292,9 @@ impl OnboardProfiles {
         data: &[u8],
     ) -> Result<(), HidppError> {
         if data.is_empty() {
-            return Err(HidppError::InvalidData("cannot write an empty sector".into()));
+            return Err(HidppError::InvalidData(
+                "cannot write an empty sector".into(),
+            ));
         }
         let len = u16::try_from(data.len())
             .map_err(|_| HidppError::InvalidData("sector data exceeds 65535 bytes".into()))?;

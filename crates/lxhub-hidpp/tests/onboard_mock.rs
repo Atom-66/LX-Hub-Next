@@ -63,7 +63,9 @@ fn sector_write_uses_addr_write_then_chunks_then_end() {
 #[test]
 fn onboard_desc_modes_profiles_and_dpi_index() {
     let mut client = onboard_client(|req: &Report| match req.function_id() {
-        0 => req.reply(&[0x01, 0x03, 0x01, 0x05, 0x00, 0x0D, 0x10, 0x00, 0xFF, 0x02, 0x02]),
+        0 => req.reply(&[
+            0x01, 0x03, 0x01, 0x05, 0x00, 0x0D, 0x10, 0x00, 0xFF, 0x02, 0x02,
+        ]),
         1 => req.reply(&[]),
         2 => req.reply(&[1]),
         3 => req.reply(&[]),
@@ -82,7 +84,10 @@ fn onboard_desc_modes_profiles_and_dpi_index() {
     assert!(desc.is_wireless());
     assert!(!desc.is_corded());
 
-    assert_eq!(OnboardProfiles::get_mode(&mut client).unwrap(), OnboardMode::Onboard);
+    assert_eq!(
+        OnboardProfiles::get_mode(&mut client).unwrap(),
+        OnboardMode::Onboard
+    );
     OnboardProfiles::set_mode(&mut client, OnboardMode::Host).unwrap();
     assert_eq!(client.transport().last_written().unwrap().params()[0], 2);
 
@@ -92,9 +97,15 @@ fn onboard_desc_modes_profiles_and_dpi_index() {
     );
     OnboardProfiles::set_current_profile(&mut client, CurrentProfile { bank: 1, number: 4 })
         .unwrap();
-    assert_eq!(&client.transport().last_written().unwrap().params()[..2], &[1, 4]);
+    assert_eq!(
+        &client.transport().last_written().unwrap().params()[..2],
+        &[1, 4]
+    );
 
-    assert_eq!(OnboardProfiles::get_current_dpi_index(&mut client).unwrap(), 3);
+    assert_eq!(
+        OnboardProfiles::get_current_dpi_index(&mut client).unwrap(),
+        3
+    );
     OnboardProfiles::set_current_dpi_index(&mut client, 4).unwrap();
     assert_eq!(client.transport().last_written().unwrap().params()[0], 4);
     assert!(OnboardProfiles::set_current_dpi_index(&mut client, 5).is_err());

@@ -19,7 +19,7 @@ Skrypt (`scripts/install-garuda.sh`):
 
 Aktualizacja to ponowne uruchomienie tej samej komendy (nadpisuje pliki z manifestu). Po aktualizacji ze starszego wydania KDE może chwilę odświeżać wpis w menu; skróty pulpitu należy przypiąć ponownie, jeśli wcześniej wskazywały stary plik `LX-Hub.desktop`.
 
-Opcje: `--ref main` / `--ref v0.6.1`, `--no-deps`, `--no-assets`, `--help`. Po instalacji w menu aplikacji pojawi się **LX-Hub-Next** z zatwierdzonym cyjanowym monogramem LX.
+Opcje: `--ref main` / `--ref v0.6.2`, `--no-deps`, `--no-assets`, `--help`. Po instalacji w menu aplikacji pojawi się **LX-Hub-Next** z zatwierdzonym cyjanowym monogramem LX.
 
 ## Odinstalowanie
 

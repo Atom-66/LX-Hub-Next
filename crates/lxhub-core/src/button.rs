@@ -8,15 +8,93 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Key {
-    A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
-    Num0, Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9,
-    F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
-    F13, F14, F15, F16, F17, F18, F19, F20, F21, F22, F23, F24,
-    Space, Enter, Backspace, Escape, Tab, CapsLock,
-    LeftCtrl, RightCtrl, LeftShift, RightShift, LeftAlt, RightAlt, LeftGui, RightGui,
-    ArrowUp, ArrowDown, ArrowLeft, ArrowRight,
-    Home, End, PageUp, PageDown, Insert, Delete,
-    PrintScreen, ScrollLock, Pause,
+    A,
+    B,
+    C,
+    D,
+    E,
+    F,
+    G,
+    H,
+    I,
+    J,
+    K,
+    L,
+    M,
+    N,
+    O,
+    P,
+    Q,
+    R,
+    S,
+    T,
+    U,
+    V,
+    W,
+    X,
+    Y,
+    Z,
+    Num0,
+    Num1,
+    Num2,
+    Num3,
+    Num4,
+    Num5,
+    Num6,
+    Num7,
+    Num8,
+    Num9,
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
+    F13,
+    F14,
+    F15,
+    F16,
+    F17,
+    F18,
+    F19,
+    F20,
+    F21,
+    F22,
+    F23,
+    F24,
+    Space,
+    Enter,
+    Backspace,
+    Escape,
+    Tab,
+    CapsLock,
+    LeftCtrl,
+    RightCtrl,
+    LeftShift,
+    RightShift,
+    LeftAlt,
+    RightAlt,
+    LeftGui,
+    RightGui,
+    ArrowUp,
+    ArrowDown,
+    ArrowLeft,
+    ArrowRight,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Insert,
+    Delete,
+    PrintScreen,
+    ScrollLock,
+    Pause,
     /// A raw HID keyboard usage code.
     Raw(u16),
 }
@@ -31,10 +109,20 @@ pub struct KeyModifiers {
 }
 
 impl KeyModifiers {
-    pub const NONE: KeyModifiers = KeyModifiers { ctrl: false, shift: false, alt: false, gui: false };
+    pub const NONE: KeyModifiers = KeyModifiers {
+        ctrl: false,
+        shift: false,
+        alt: false,
+        gui: false,
+    };
 
     pub const fn new(ctrl: bool, shift: bool, alt: bool, gui: bool) -> Self {
-        Self { ctrl, shift, alt, gui }
+        Self {
+            ctrl,
+            shift,
+            alt,
+            gui,
+        }
     }
 }
 
@@ -59,7 +147,10 @@ impl KeyboardBinding {
 
 impl Default for KeyboardBinding {
     fn default() -> Self {
-        Self { modifiers: KeyModifiers::NONE, key: Key::Space }
+        Self {
+            modifiers: KeyModifiers::NONE,
+            key: Key::Space,
+        }
     }
 }
 

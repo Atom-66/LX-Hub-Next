@@ -151,11 +151,11 @@ package, an RPM package, a source archive (`lx-hub-next-<version>-src.tar.gz`), 
 
 ```bash
 # Debian / Ubuntu (package name: lx-hub-next; installed desktop entry: lxhub-gui.desktop)
-sudo apt install ./LX-Hub-Next_0.6.1_amd64.deb
+sudo apt install ./LX-Hub-Next_0.6.2_amd64.deb
 # Fedora / openSUSE
-sudo dnf install ./LX-Hub-Next-0.6.1-1.x86_64.rpm
+sudo dnf install ./LX-Hub-Next-0.6.2-1.x86_64.rpm
 # Portable AppImage (supports verified in-app updates)
-chmod +x LX-Hub-Next_0.6.1_amd64.AppImage && ./LX-Hub-Next_0.6.1_amd64.AppImage
+chmod +x LX-Hub-Next_0.6.2_amd64.AppImage && ./LX-Hub-Next_0.6.2_amd64.AppImage
 ```
 
 ### Arch Linux (AUR)

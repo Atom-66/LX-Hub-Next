@@ -99,7 +99,11 @@ impl<T: Transport> HidppClient<T> {
 
     fn next_software_id(&mut self) -> u8 {
         let software_id = self.next_software_id;
-        self.next_software_id = if software_id >= SOFTWARE_ID_MAX { 1 } else { software_id + 1 };
+        self.next_software_id = if software_id >= SOFTWARE_ID_MAX {
+            1
+        } else {
+            software_id + 1
+        };
         software_id
     }
 

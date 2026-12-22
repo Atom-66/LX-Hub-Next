@@ -2,7 +2,7 @@
 //! sector sizes (255 and 256 bytes), including CRC-16 verification.
 
 use lxhub_core::{
-    ButtonAction, ButtonAssignment, DpiLevel, Key, KeyboardBinding, KeyModifiers, LightingConfig,
+    ButtonAction, ButtonAssignment, DpiLevel, Key, KeyModifiers, KeyboardBinding, LightingConfig,
     LightingEffect, MediaKey, MouseAction, PollingRate, Profile, RgbColor,
 };
 use lxhub_hidpp::HidppError;
@@ -62,7 +62,10 @@ fn round_trips_all_formats_and_sector_sizes() {
             let sector = encode_profile(format, &profile, sector_size).unwrap();
             assert_eq!(sector.len(), usize::from(sector_size));
             let decoded = decode_profile(format, &sector).unwrap();
-            assert_eq!(decoded, profile, "format {format} sector_size {sector_size}");
+            assert_eq!(
+                decoded, profile,
+                "format {format} sector_size {sector_size}"
+            );
         }
     }
 }
@@ -110,7 +113,10 @@ fn sector_layout_matches_protocol_offsets() {
     // G-Shift button 10 (Ctrl+Z) at 96 + 9*4
     assert_eq!(&sector[132..136], &[0x80, 0x02, 0x01, 0x1D]);
     // name as UTF-16LE at offset 160
-    let name = "FPS".encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+    let name = "FPS"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect::<Vec<u8>>();
     assert_eq!(&sector[160..166], &name[..]);
     // LED record at 208: static mode + RGB
     assert_eq!(&sector[208..212], &[0x01, 34, 211, 238]);
@@ -134,13 +140,19 @@ fn lighting_effects_round_trip() {
     let effects = [
         LightingEffect::Off,
         LightingEffect::Static(RgbColor::new(1, 2, 3)),
-        LightingEffect::Breathing { color: RgbColor::new(4, 5, 6), period_ms: 4000 },
+        LightingEffect::Breathing {
+            color: RgbColor::new(4, 5, 6),
+            period_ms: 4000,
+        },
         LightingEffect::Cycle { period_ms: 5000 },
         LightingEffect::Wave { period_ms: 3000 },
     ];
     for effect in effects {
         let mut profile = sample_profile();
-        profile.lighting = LightingConfig { brightness: 100, effect: effect.clone() };
+        profile.lighting = LightingConfig {
+            brightness: 100,
+            effect: effect.clone(),
+        };
         let sector = format3::encode(&profile, 255).unwrap();
         let decoded = format3::decode(&sector).unwrap();
         assert_eq!(decoded.lighting.effect, effect);
@@ -161,20 +173,35 @@ fn corrupt_sector_fails_crc() {
 #[test]
 fn rejects_invalid_inputs() {
     let profile = sample_profile();
-    assert!(matches!(format2::encode(&profile, 100), Err(HidppError::InvalidData(_))));
-    assert!(matches!(format2::decode(&[0u8; 10]), Err(HidppError::InvalidData(_))));
+    assert!(matches!(
+        format2::encode(&profile, 100),
+        Err(HidppError::InvalidData(_))
+    ));
+    assert!(matches!(
+        format2::decode(&[0u8; 10]),
+        Err(HidppError::InvalidData(_))
+    ));
 
     let mut too_many = sample_profile();
     too_many.dpi_levels = vec![DpiLevel::uniform(800); layout::MAX_DPI_STAGES + 1];
-    assert!(matches!(format2::encode(&too_many, 255), Err(HidppError::InvalidData(_))));
+    assert!(matches!(
+        format2::encode(&too_many, 255),
+        Err(HidppError::InvalidData(_))
+    ));
 
     let mut bad_rate = sample_profile();
     bad_rate.polling_rate = PollingRate::Hz2000;
-    assert!(matches!(format2::encode(&bad_rate, 255), Err(HidppError::InvalidData(_))));
+    assert!(matches!(
+        format2::encode(&bad_rate, 255),
+        Err(HidppError::InvalidData(_))
+    ));
 
     let mut bad_button = sample_profile();
     bad_button.buttons = vec![ButtonAssignment::new(17, ButtonAction::GShift)];
-    assert!(matches!(format2::encode(&bad_button, 255), Err(HidppError::InvalidData(_))));
+    assert!(matches!(
+        format2::encode(&bad_button, 255),
+        Err(HidppError::InvalidData(_))
+    ));
 }
 
 #[test]

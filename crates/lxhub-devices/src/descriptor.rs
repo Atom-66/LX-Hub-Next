@@ -1,7 +1,8 @@
 //! The declarative TOML device descriptor and its validation logic.
 
 use lxhub_core::{
-    AudioCapabilities, DeviceCapabilities, DeviceCategory, DpiRange, KeyboardCapabilities, PollingRate,
+    AudioCapabilities, DeviceCapabilities, DeviceCategory, DpiRange, KeyboardCapabilities,
+    PollingRate,
 };
 use serde::{Deserialize, Serialize};
 
@@ -504,10 +505,7 @@ impl DeviceDescriptor {
                 zone.zone < self.rgb_zones,
                 "visual zone index must be within rgb_zones",
             )?;
-            self.require(
-                seen_zones.insert(zone.zone),
-                "duplicate visual zone index",
-            )?;
+            self.require(seen_zones.insert(zone.zone), "duplicate visual zone index")?;
             self.require(
                 !zone.name.trim().is_empty(),
                 "visual zone name must not be empty",
@@ -529,19 +527,14 @@ impl DeviceDescriptor {
                 "visual.side_photo_url must be a bundled local /devices/<id>/ image",
             )?;
             self.require(
-                visual.side_width > 0
-                    && visual.side_height > 0
-                    && !visual.side_spots.is_empty(),
+                visual.side_width > 0 && visual.side_height > 0 && !visual.side_spots.is_empty(),
                 "visual side render must declare dimensions and spots",
             )?;
             let mut front_buttons: std::collections::HashSet<u8> =
                 visual.spots.iter().map(|spot| spot.button).collect();
             for spot in &visual.side_spots {
                 self.require(
-                    spot.x >= 0.0
-                        && spot.x <= 100.0
-                        && spot.y >= 0.0
-                        && spot.y <= 100.0,
+                    spot.x >= 0.0 && spot.x <= 100.0 && spot.y >= 0.0 && spot.y <= 100.0,
                     "side spot coordinates must be percentages",
                 )?;
                 front_buttons.insert(spot.button);
@@ -554,9 +547,7 @@ impl DeviceDescriptor {
             }
         } else {
             self.require(
-                visual.side_width == 0
-                    && visual.side_height == 0
-                    && visual.side_spots.is_empty(),
+                visual.side_width == 0 && visual.side_height == 0 && visual.side_spots.is_empty(),
                 "visual side metadata requires side_photo_url",
             )?;
             if self.category == DeviceCategory::Mouse && self.button_count > 0 {
@@ -1043,7 +1034,9 @@ polling_rates = [125, 1000]
         assert_eq!(caps.category, DeviceCategory::Keyboard);
         assert!(caps.supports_keyboard());
         assert!(caps.polling_rates.is_empty());
-        let keyboard = caps.keyboard().expect("keyboard capabilities should resolve");
+        let keyboard = caps
+            .keyboard()
+            .expect("keyboard capabilities should resolve");
         assert!(keyboard.has_per_key_rgb);
         assert!(keyboard.supports_game_mode());
         assert_eq!(keyboard.g_key_count, 5);

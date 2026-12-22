@@ -15,7 +15,11 @@ pub enum HidppError {
     Protocol(u8),
     /// A HID++ error reply tied back to the feature/function that failed.
     #[error("HID++ error 0x{code:02x} for feature index {feature_index} function {function_id}")]
-    FeatureError { feature_index: u8, function_id: u8, code: u8 },
+    FeatureError {
+        feature_index: u8,
+        function_id: u8,
+        code: u8,
+    },
     #[error("No supported device found")]
     NotFound,
     #[error("Permission denied opening {0}")]

@@ -201,7 +201,9 @@ pub fn decode_sector_checked(
 
     let interval = sector[REPORT_RATE_OFFSET];
     let polling_rate = interval_ms_to_rate(interval).ok_or_else(|| {
-        HidppError::InvalidData(format!("unsupported polling interval {interval} ms in profile"))
+        HidppError::InvalidData(format!(
+            "unsupported polling interval {interval} ms in profile"
+        ))
     })?;
 
     let mut dpi_levels = Vec::with_capacity(MAX_DPI_STAGES);
@@ -239,7 +241,10 @@ pub fn decode_sector_checked(
         polling_rate,
         buttons,
         gshift_buttons,
-        lighting: LightingConfig { brightness: 100, effect },
+        lighting: LightingConfig {
+            brightness: 100,
+            effect,
+        },
     })
 }
 

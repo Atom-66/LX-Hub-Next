@@ -178,11 +178,23 @@ jobs:
             fi
           }
 
+          check_diagnostics() {
+            local label="$1"
+            shift
+            local diag
+            diag=$(env -u LXHUB_DEVICES_DIR "$@" --diagnose-device 2>&1 || true)
+            echo "$diag" | head -12
+            grep -q "startup diagnostics v${VERSION}" <<<"$diag"
+            grep -q 'Device descriptors    : 32 loaded' <<<"$diag"
+            ! grep -q 'Device registry error' <<<"$diag"
+          }
+
           echo "== AppImage =="
           APPIMAGE="$OUT/LX-Hub-Next_${VERSION}_amd64.AppImage"
           APPIMAGE_VER=$(APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGE" --version)
           echo "$APPIMAGE_VER"
           [[ "$APPIMAGE_VER" == "$EXPECT" ]]
+          check_diagnostics "appimage" env APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGE"
           APP_DIR=$(mktemp -d)
           (cd "$APP_DIR" && "$APPIMAGE" --appimage-extract >/dev/null)
           test -f "$APP_DIR/squashfs-root/lxhub-gui.desktop"
@@ -202,6 +214,7 @@ jobs:
           DEB_VER=$("$DEB_DIR/usr/bin/lxhub-gui" --version)
           echo "$DEB_VER"
           [[ "$DEB_VER" == "$EXPECT" ]]
+          check_diagnostics "deb" "$DEB_DIR/usr/bin/lxhub-gui"
           test -x "$DEB_DIR/usr/bin/lxhub"
           [[ "$("$DEB_DIR/usr/bin/lxhub" --version)" == "lxhub ${VERSION}" ]]
           test -f "$DEB_DIR/usr/lib/udev/rules.d/70-lx-hub.rules"
@@ -230,6 +243,7 @@ jobs:
           [[ "$RPM_META" == "lx-hub-next ${VERSION} x86_64" ]]
           [[ $RPM_RC -eq 0 ]]
           [[ "$RPM_OUT" == "$EXPECT" ]]
+          check_diagnostics "rpm" "$RPM_DIR/usr/bin/lxhub-gui"
           test -x "$RPM_DIR/usr/bin/lxhub"
           [[ "$("$RPM_DIR/usr/bin/lxhub" --version)" == "lxhub ${VERSION}" ]]
           test -f "$RPM_DIR/usr/lib/udev/rules.d/70-lx-hub.rules"

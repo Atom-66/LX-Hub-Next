@@ -35,7 +35,10 @@ impl GKey {
         let reply = client.request_feature(FEATURE_ID, FN_GET_CAPABILITIES, &[])?;
         let params = reply.params();
         require_params(params, 2, "GKey.getCapabilities")?;
-        Ok(GKeyCapabilities { key_count: params[0], flags: params[1] })
+        Ok(GKeyCapabilities {
+            key_count: params[0],
+            flags: params[1],
+        })
     }
 
     /// `getKeyState(key)`.
@@ -100,7 +103,9 @@ mod tests {
         assert_eq!(request.function_id(), FN_SET_KEY_STATE);
         assert_eq!(&request.params()[..2], &[3, 1]);
         GKey::set_key_state(&mut client, 3, false).unwrap();
-        assert_eq!(&client.transport().last_written().unwrap().params()[..2], &[3, 0]);
+        assert_eq!(
+            &client.transport().last_written().unwrap().params()[..2],
+            &[3, 0]
+        );
     }
-
 }

@@ -32,8 +32,7 @@ fn checked_in_udev_rules_match_renderer_byte_for_byte() {
     .expect("read checked-in udev rules");
 
     assert_eq!(
-        expected,
-        on_disk,
+        expected, on_disk,
         "udev/70-lx-hub.rules is out of date; regenerate with:\n\
          cargo run -p lxhub-daemon --example gen_udev"
     );
@@ -61,7 +60,9 @@ fn rendered_rules_cover_the_six_audio_pids() {
             "rendered hidraw rule is missing audio PID {pid}"
         );
     }
-    assert!(text.contains("KERNEL==\"uinput\", SUBSYSTEM==\"misc\", GROUP=\"input\", MODE=\"0660\""));
+    assert!(
+        text.contains("KERNEL==\"uinput\", SUBSYSTEM==\"misc\", GROUP=\"input\", MODE=\"0660\"")
+    );
 }
 
 #[test]
@@ -70,7 +71,9 @@ fn rendered_rules_cover_the_keyboard_pids() {
     let text = render_rules(&DeviceAcl::default(), registry.devices());
     let pids = rendered_pids(&text);
 
-    for pid in ["c336", "c339", "c33c", "c33e", "c33f", "c342", "c343", "c541", "c545"] {
+    for pid in [
+        "c336", "c339", "c33c", "c33e", "c33f", "c342", "c343", "c541", "c545",
+    ] {
         assert!(
             pids.contains(&pid),
             "rendered hidraw rule is missing keyboard PID {pid}"

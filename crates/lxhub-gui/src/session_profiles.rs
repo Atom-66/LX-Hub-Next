@@ -64,8 +64,8 @@ impl Session {
         self.hidpp()?
             .write_profile(format, sector, size, profile)
             .map_err(|err| err.to_string())?;
-        let active = usize::from(self.snapshot.active_stage)
-            .min(profile.dpi_levels.len().saturating_sub(1));
+        let active =
+            usize::from(self.snapshot.active_stage).min(profile.dpi_levels.len().saturating_sub(1));
         let active = active.min(u8::MAX as usize) as u8;
         OnboardProfiles::set_current_dpi_index(self.hidpp()?.client_mut(), active)
             .map_err(|err| err.to_string())?;
@@ -217,7 +217,8 @@ impl Session {
         if usize::from(self.snapshot.active_profile_slot) == usize::from(target) {
             self.activate_profile(target)?;
         } else {
-            self.profiles.retain(|profile| profile.index != copied.index);
+            self.profiles
+                .retain(|profile| profile.index != copied.index);
         }
         Ok(())
     }
@@ -228,7 +229,11 @@ impl Session {
             return Err("this device exposes no onboard profile memory".into());
         }
         let index = usize::from(slot);
-        if self.directory.get(index).is_some_and(|entry| !entry.enabled) {
+        if self
+            .directory
+            .get(index)
+            .is_some_and(|entry| !entry.enabled)
+        {
             return Err("this profile slot is disabled".into());
         }
         let sector = self
@@ -253,10 +258,7 @@ impl Session {
             return Err("this device exposes no onboard profile memory".into());
         }
         let index = usize::from(slot);
-        let entry = self
-            .directory
-            .get(index)
-            .ok_or("unknown profile slot")?;
+        let entry = self.directory.get(index).ok_or("unknown profile slot")?;
         if !entry.enabled {
             return Err("this profile slot is disabled".into());
         }
@@ -284,7 +286,11 @@ impl Session {
                 ));
             }
         }
-        if !self.snapshot.capabilities.supports_rate(profile.polling_rate) {
+        if !self
+            .snapshot
+            .capabilities
+            .supports_rate(profile.polling_rate)
+        {
             return Err(format!(
                 "{} Hz is not supported by this device",
                 profile.polling_rate.as_hz()
@@ -442,10 +448,7 @@ mod tests {
         session.active_profile = Some(profile_with(&[800], 0));
         let err = session.remove_dpi_level(0).unwrap_err();
         assert!(err.contains("last remaining DPI level"), "{err}");
-        assert_eq!(
-            session.active_profile.as_ref().unwrap().dpi_levels.len(),
-            1
-        );
+        assert_eq!(session.active_profile.as_ref().unwrap().dpi_levels.len(), 1);
     }
 
     #[test]
@@ -466,7 +469,11 @@ mod tests {
     fn cannot_delete_the_last_active_profile() {
         let mut session = test_session();
         session.directory = directory(&[true, false, false, false, false]);
-        session.sectors = session.directory.iter().map(|entry| entry.sector_id).collect();
+        session.sectors = session
+            .directory
+            .iter()
+            .map(|entry| entry.sector_id)
+            .collect();
         let err = session.delete_profile(0).unwrap_err();
         assert!(err.contains("last active profile"), "{err}");
         assert!(session.directory[0].enabled);
@@ -482,7 +489,10 @@ mod tests {
         assert_eq!(next_active_slot(&entries, 1, 1), Some(2));
         // Removing a non-active slot keeps the current slot when it is enabled.
         assert_eq!(next_active_slot(&entries, 3, 2), Some(2));
-        assert_eq!(next_active_slot(&directory(&[true, false, true, false, false]), 1, 0), Some(0));
+        assert_eq!(
+            next_active_slot(&directory(&[true, false, true, false, false]), 1, 0),
+            Some(0)
+        );
         assert_eq!(next_active_slot(&directory(&[false]), 0, 0), None);
     }
 

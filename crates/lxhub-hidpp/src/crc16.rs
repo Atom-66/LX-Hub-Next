@@ -35,7 +35,9 @@ pub fn append_crc16(buf: &mut Vec<u8>) -> u16 {
 /// Verifies a buffer whose final two bytes are a big-endian CRC-16.
 pub fn verify_crc16(buf: &[u8]) -> Result<(), HidppError> {
     if buf.len() < 2 {
-        return Err(HidppError::InvalidData("buffer too short to carry a CRC-16".into()));
+        return Err(HidppError::InvalidData(
+            "buffer too short to carry a CRC-16".into(),
+        ));
     }
     let split = buf.len() - 2;
     let expected = u16::from_be_bytes([buf[split], buf[split + 1]]);
@@ -83,6 +85,9 @@ mod tests {
 
     #[test]
     fn short_buffer_is_rejected() {
-        assert!(matches!(verify_crc16(&[1]), Err(HidppError::InvalidData(_))));
+        assert!(matches!(
+            verify_crc16(&[1]),
+            Err(HidppError::InvalidData(_))
+        ));
     }
 }

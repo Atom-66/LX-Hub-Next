@@ -28,19 +28,22 @@ fn discovery_handler(req: &Report) -> Result<Report, HidppError> {
                 let id = FEATURE_IDS[position - 1];
                 req.reply(&id.to_be_bytes())
             }
-            _ => Err(HidppError::InvalidData("unexpected IFeatureSet function".into())),
+            _ => Err(HidppError::InvalidData(
+                "unexpected IFeatureSet function".into(),
+            )),
         };
     }
     if req.feature_index == 4 {
         return req.reply(&[0]);
     }
-    Err(HidppError::InvalidData(format!("unexpected request {req:?}")))
+    Err(HidppError::InvalidData(format!(
+        "unexpected request {req:?}"
+    )))
 }
 
 #[test]
 fn discovery_walks_root_and_feature_set() {
-    let mut client =
-        HidppClient::new(MockTransport::new(discovery_handler), DEVICE_INDEX_DIRECT);
+    let mut client = HidppClient::new(MockTransport::new(discovery_handler), DEVICE_INDEX_DIRECT);
     let table = client.discover_features().unwrap();
 
     assert_eq!(table.index(0x0000), Some(0));
@@ -61,8 +64,7 @@ fn discovery_walks_root_and_feature_set() {
 
 #[test]
 fn lazy_feature_lookup_and_unsupported_feature() {
-    let mut client =
-        HidppClient::new(MockTransport::new(discovery_handler), DEVICE_INDEX_DIRECT);
+    let mut client = HidppClient::new(MockTransport::new(discovery_handler), DEVICE_INDEX_DIRECT);
     // Not cached: triggers IRoot.getFeature(0x2201) -> index 4.
     let reply = client.request_feature(0x2201, 0, &[]).unwrap();
     assert_eq!(reply.feature_index, 4);
@@ -83,7 +85,11 @@ fn error_reply_is_mapped_to_feature_error() {
     client.features_mut().insert(0x2201, 4);
 
     match client.request_feature(0x2201, 2, &[0]) {
-        Err(HidppError::FeatureError { feature_index, function_id, code }) => {
+        Err(HidppError::FeatureError {
+            feature_index,
+            function_id,
+            code,
+        }) => {
             assert_eq!(feature_index, 4);
             assert_eq!(function_id, 2);
             assert_eq!(code, 0x05);
@@ -120,8 +126,14 @@ struct NotificationTransport {
 
 impl Transport for NotificationTransport {
     fn write(&mut self, report: &Report) -> Result<(), HidppError> {
-        let notification =
-            Report::new(ReportId::Long, report.device_index, report.feature_index, 0, 0, &[0xAA])?;
+        let notification = Report::new(
+            ReportId::Long,
+            report.device_index,
+            report.feature_index,
+            0,
+            0,
+            &[0xAA],
+        )?;
         self.pending.push_back(notification);
         self.pending.push_back(report.reply(&[0x42])?);
         Ok(())
@@ -135,7 +147,9 @@ impl Transport for NotificationTransport {
 #[test]
 fn notifications_are_skipped_while_waiting_for_reply() {
     let mut client = HidppClient::new(
-        NotificationTransport { pending: VecDeque::new() },
+        NotificationTransport {
+            pending: VecDeque::new(),
+        },
         DEVICE_INDEX_DIRECT,
     );
     client.features_mut().insert(0x0005, 3);

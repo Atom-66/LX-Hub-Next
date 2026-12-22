@@ -74,7 +74,11 @@ pub fn add_level(profile: &mut Profile, level: DpiLevel) -> Result<(), HidppErro
     let added = profile.dpi_levels.len();
     let mark_default = level.is_default;
     let mark_sniper = level.is_sniper;
-    profile.dpi_levels.push(DpiLevel { is_default: false, is_sniper: false, ..level });
+    profile.dpi_levels.push(DpiLevel {
+        is_default: false,
+        is_sniper: false,
+        ..level
+    });
     if mark_default {
         for (index, existing) in profile.dpi_levels.iter_mut().enumerate() {
             existing.is_default = index == added;
@@ -159,7 +163,10 @@ mod tests {
 
     fn profile_with(levels: &[u16], active: u8) -> Profile {
         Profile {
-            dpi_levels: levels.iter().map(|value| DpiLevel::uniform(*value)).collect(),
+            dpi_levels: levels
+                .iter()
+                .map(|value| DpiLevel::uniform(*value))
+                .collect(),
             active_dpi: active,
             ..Profile::default()
         }
@@ -203,7 +210,11 @@ mod tests {
         let mut profile = profile_with(&[100], 4);
         reset_levels(&mut profile, DpiRange::new(100, 3200, 50)).unwrap();
         assert_eq!(
-            profile.dpi_levels.iter().map(|level| level.x).collect::<Vec<_>>(),
+            profile
+                .dpi_levels
+                .iter()
+                .map(|level| level.x)
+                .collect::<Vec<_>>(),
             vec![400, 800, 1600, 3200]
         );
         assert_eq!(profile.active_dpi, 3);
@@ -214,7 +225,11 @@ mod tests {
         let mut profile = profile_with(&[800], 0);
         reset_levels(&mut profile, DpiRange::default()).unwrap();
         assert_eq!(
-            profile.dpi_levels.iter().map(|level| level.x).collect::<Vec<_>>(),
+            profile
+                .dpi_levels
+                .iter()
+                .map(|level| level.x)
+                .collect::<Vec<_>>(),
             vec![400, 800, 1600, 3200, 6400]
         );
         assert_eq!(profile.active_dpi, 0);

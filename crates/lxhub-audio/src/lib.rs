@@ -14,7 +14,7 @@ pub use eq::{EqState, MAX_BANDS};
 pub use hidpp::{AudioBattery, AudioHidppProfile, FeatureRef};
 pub use mixer::PactlMixer;
 pub use pipewire::{
-    discover_audio_nodes, matching_nodes, AudioNode, AudioNodeKind, DeviceIdentity,
+    AudioNode, AudioNodeKind, DeviceIdentity, discover_audio_nodes, matching_nodes,
 };
 pub use profiles::{EqProfile, EqProfileStore};
 
