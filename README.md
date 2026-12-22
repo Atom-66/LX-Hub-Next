@@ -14,24 +14,31 @@
 
 LX-Hub-Next controls supported Logitech HID++ 2.0 / 4.2 mice, audio devices (headsets and microphones through PipeWire with a managed filter-chain EQ graph), and G-series keyboards directly on Linux — no proprietary daemon, no cloud account and no background telemetry. It ships a fast CLI (`lxhub`) and a native **Tauri v2** desktop app (`lxhub-gui`) with a 3-pane hardware-studio layout.
 
-## Instalacja jedną komendą (Garuda Linux / Arch)
+## Instalacja jedną komendą (Linux)
 
-Bez klonowania repozytorium i bez ręcznego budowania:
+Bez klonowania repozytorium, bez ręcznego budowania i bez AUR:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Atom-66/LX-Hub-Next/main/scripts/install-garuda.sh | bash
+curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash
 ```
 
-Skrypt instaluje brakujące zależności pacmana, pobiera archiwum źródeł z GitHuba (domyślnie najnowszy opublikowany tag wydania; `--ref main` dla gałęzi), buduje frontend i workspace w katalogu tymczasowym, uruchamia testy jednostkowe, instaluje `lxhub`/`lxhub-gui` do `/usr`, ikony, plik `.desktop`, regułę udev, licencję i zapisuje manifest w `/var/lib/lxhub/files.txt`, a następnie pobiera realne grafiki urządzeń do lokalnego cache. Aktualizacja = ponowne uruchomienie tej samej komendy.
+Instalator pobiera najnowsze stabilne wydanie z GitHub Releases, weryfikuje podpis
+Ed25519 sum kontrolnych i SHA-256 pakietu, wybiera natywny format (Arch/Garuda/CachyOS/
+EndeavourOS/Manjaro: `.pkg.tar.zst` przez `pacman`; Fedora: `.rpm`; Debian/Ubuntu: `.deb`;
+gdzie indziej AppImage), instaluje ikony, skróty i regułę udev, bezpiecznie migruje starsze
+instalacje i zachowuje konfigurację użytkownika. Aktualizacja = ponowne uruchomienie tej
+samej komendy.
 
 ```bash
 # odinstalowanie (zostawia konfigurację i dane):
-/usr/share/lxhub/install-garuda.sh --uninstall --yes
+curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall
 # odinstalowanie z konfiguracją, cache i danymi:
-/usr/share/lxhub/install-garuda.sh --uninstall --purge --yes
+curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall --purge
 ```
 
-Polska instrukcja krok po kroku: [`docs/instalacja.md`](docs/instalacja.md). Pakiet AUR `lxhub-git` (PKGBUILD w `packaging/aur/`) pozostaje alternatywą.
+Skrypt jest publiczny i można go przejrzeć przed uruchomieniem pod adresem
+<https://lxhub.atomicmc.pl/install.sh>. Polska instrukcja krok po kroku:
+[`docs/instalacja.md`](docs/instalacja.md).
 
 ## Features
 
@@ -145,36 +152,34 @@ See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the full breakdown.
 ### Prebuilt packages (GitHub Releases)
 
 Every tagged release publishes `LX-Hub-Next_<version>_amd64.AppImage`, a Debian
-package, an RPM package, a source archive (`lx-hub-next-<version>-src.tar.gz`), `SHA256SUMS.txt` and
-`update-manifest.json` on the
+package, an RPM package, an Arch `.pkg.tar.zst` package, a source archive
+(`lx-hub-next-<version>-src.tar.gz`), signed `SHA256SUMS.txt`/`SHA256SUMS.txt.sig`
+and `update-manifest.json` on the
 [Releases page](https://github.com/Atom-66/LX-Hub-Next/releases):
 
 ```bash
-# Debian / Ubuntu (package name: lx-hub-next; installed desktop entry: lxhub-gui.desktop)
-sudo apt install ./LX-Hub-Next_0.6.2_amd64.deb
-# Fedora / openSUSE
-sudo dnf install ./LX-Hub-Next-0.6.2-1.x86_64.rpm
-# Portable AppImage (supports verified in-app updates)
-chmod +x LX-Hub-Next_0.6.2_amd64.AppImage && ./LX-Hub-Next_0.6.2_amd64.AppImage
+# Recommended: one command on any supported Linux distribution
+curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash
+
+# Uninstall (keeps profiles, configuration and asset cache)
+curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall
+# Uninstall and also delete user data/cache
+curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall --purge
+
+# Manual package links (verified by SHA256SUMS.txt and its Ed25519 signature)
+sudo apt install ./LX-Hub-Next_0.7.0_amd64.deb
+sudo dnf install ./LX-Hub-Next-0.7.0-1.x86_64.rpm
+chmod +x LX-Hub-Next_0.7.0_amd64.AppImage && ./LX-Hub-Next_0.7.0_amd64.AppImage
 ```
 
-### Arch Linux (AUR)
-
-```bash
-yay -S lxhub-git
-```
-
-### One-line installer
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Atom-66/LX-Hub-Next/main/install.sh | bash
-```
-
-The installer builds `lxhub` and `lxhub-gui`, installs the desktop entry and icon, and installs the scoped udev rules. Run it from a checkout to build locally, or pass `--uninstall` to remove everything:
-
-```bash
-./install.sh --uninstall
-```
+The public installer script is readable before running at
+[`https://lxhub.atomicmc.pl/install.sh`](https://lxhub.atomicmc.pl/install.sh) and in
+[`install.sh`](install.sh). It detects the distribution and architecture, installs
+the native package for Arch/Garuda/CachyOS/EndeavourOS/Manjaro (`.pkg.tar.zst` via
+`pacman`), Fedora (`.rpm` via `dnf`) or Debian/Ubuntu (`.deb` via `apt`), falls back
+to the AppImage elsewhere, verifies the signed checksum file before installing,
+restarts installed udev rules and preserves user configuration during upgrades.
+No AUR package or custom Pacman repository is required.
 
 ### Build from source
 
@@ -189,8 +194,8 @@ npm --prefix crates/lxhub-gui/frontend run build
 # 2. Build the Rust workspace
 cargo build --release --workspace
 
-# 3. Install
-./install.sh --no-build
+# 3. Source/developer install (the public installer above uses verified release packages)
+./scripts/install-garuda.sh
 ```
 
 ## Updates

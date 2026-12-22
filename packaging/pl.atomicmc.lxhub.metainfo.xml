@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.7.0" date="2026-12-22">
+      <description>
+        <p>Official one-command installer served at https://lxhub.atomicmc.pl/install.sh: downloads the latest stable GitHub Release, verifies the signed SHA-256 checksums with an Ed25519 key, selects the native package (Arch .pkg.tar.zst via pacman, Fedora .rpm via dnf, Debian/Ubuntu .deb via apt, AppImage fallback), migrates older unmanaged installs, preserves user profiles/settings and supports --uninstall / --purge. Release pipeline now builds and publishes the Arch package plus signed checksums automatically.</p>
+      </description>
+    </release>
     <release version="0.6.2" date="2026-12-22">
       <description>
         <p>Fix installed packages and AppImages loading no device descriptors (embedded build-time paths pointed at the CI workspace, so physical devices were not identified, visuals stayed pending and button labels stayed generic/raw). All 32 descriptors are now compiled into the binaries via build.rs, with LXHUB_DEVICES_DIR still overriding for development; release verification runs --diagnose-device on packaged binaries to assert 32 descriptors load.</p>

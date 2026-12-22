@@ -257,6 +257,34 @@ jobs:
           grep -q "^version = \"${VERSION}\"" "$SRC_DIR/LX-Hub-Next-${VERSION}/Cargo.toml"
           rm -rf "$DEB_DIR" "$RPM_DIR" "$SRC_DIR"
 
+      - name: Build Arch package (.pkg.tar.zst)
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          OUT="$PWD/release-assets"
+          docker run --rm \
+            -e VERSION="$VERSION" \
+            -v "$PWD:/src:ro" -v "$OUT:/out" \
+            archlinux:base-devel bash -euxc '
+              pacman -Syu --noconfirm --needed base-devel binutils tar zstd libarchive
+              useradd -m builder
+              mkdir -p /build /tmp/out
+              cp /src/packaging/arch/PKGBUILD /build/PKGBUILD
+              sed -i "s/^pkgver=.*/pkgver=${VERSION}/" /build/PKGBUILD
+              cp "/src/release-assets/LX-Hub-Next_${VERSION}_amd64.deb" /build/
+              cp /src/LICENSE /src/NOTICE.md /build/
+              chown -R builder /build /tmp/out
+              su builder -c "cd /build && PKGDEST=/tmp/out makepkg --nodeps --noconfirm --skipinteg"
+              pkgfile=$(ls /tmp/out/lx-hub-next-${VERSION}-*.pkg.tar.zst | head -n1)
+              bsdtar -tf "$pkgfile" | grep -qx "usr/bin/lxhub-gui"
+              bsdtar -tf "$pkgfile" | grep -qx "usr/bin/lxhub"
+              bsdtar -tf "$pkgfile" | grep -qx "usr/lib/udev/rules.d/70-lx-hub.rules"
+              cp "$pkgfile" /out/
+              chmod 644 /out/*.pkg.tar.zst
+            '
+          ls -lh "$OUT"/lx-hub-next-*.pkg.tar.zst
+
       - name: Generate update manifest
         shell: bash
         run: |
@@ -276,10 +304,27 @@ jobs:
         run: |
           set -euo pipefail
           cd release-assets
-          rm -f SHA256SUMS.txt
+          rm -f SHA256SUMS.txt SHA256SUMS.txt.sig
           find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\n' | sort \
             | xargs sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
+
+      - name: Sign checksums (Ed25519)
+        shell: bash
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_SIGNING_KEY" || { echo "RELEASE_SIGNING_KEY secret missing" >&2; exit 1; }
+          printf '%s' "$RELEASE_SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/release-signing.pem"
+          cd release-assets
+          openssl pkeyutl -sign -inkey "$RUNNER_TEMP/release-signing.pem" -rawin \
+            -in SHA256SUMS.txt -out SHA256SUMS.txt.sig
+          openssl pkeyutl -verify -pubin -inkey "$PWD/../packaging/release-signing-public.pem" \
+            -rawin -in SHA256SUMS.txt -sigfile SHA256SUMS.txt.sig
+          test -s SHA256SUMS.txt.sig
+          rm -f "$RUNNER_TEMP/release-signing.pem"
+          ls -lh SHA256SUMS.txt SHA256SUMS.txt.sig
 
       - name: Publish GitHub Release
         env:

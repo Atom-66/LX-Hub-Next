@@ -436,8 +436,8 @@ section + section{border-top:1px solid var(--color-border)}
         <a class="btn btn-secondary" href="https://github.com/Atom-66/LX-Hub-Next" target="_blank" rel="noopener">View source</a>
       </div>
       <div class="cmd-box">
-        <code>curl -fsSL https://raw.githubusercontent.com/Atom-66/LX-Hub-Next/main/install.sh | bash</code>
-        <button class="copy-btn" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/Atom-66/LX-Hub-Next/main/install.sh | bash"><span class="copy-label">Copy</span></button>
+        <code>curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash</code>
+        <button class="copy-btn" type="button" data-copy="curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash"><span class="copy-label">Copy</span></button>
       </div>
     </div>
     <aside class="hero-panel" aria-label="LX-Hub-Next technical summary">
@@ -712,26 +712,39 @@ section + section{border-top:1px solid var(--color-border)}
       <div class="section-head">
         <span class="eyebrow">Get started</span>
         <h2>Three ways to install.</h2>
-        <p>Requires Rust 1.94+, Node.js 20+, the Tauri v2 system libraries (webkit2gtk-4.1, gtk3, libappindicator-gtk3, librsvg), and PipeWire/PulseAudio tools such as <code>pactl</code> for audio controls.</p>
+        <p>The one-command installer always fetches the latest stable GitHub Release, verifies the signed SHA-256 checksums, and picks the native package for your distribution: <code>.pkg.tar.zst</code> via pacman on Arch/Garuda/CachyOS/EndeavourOS/Manjaro, <code>.rpm</code> via dnf on Fedora, <code>.deb</code> via apt on Debian/Ubuntu, or the portable AppImage elsewhere.</p>
       </div>
-      <p class="install-note">The installer places <code>udev/70-lx-hub.rules</code> in <code>/etc/udev/rules.d/</code> and reloads udev, granting access only to the VID/PIDs declared in <code>devices/**/*.toml</code> across mice, audio devices and keyboards. Replug the device to apply.</p>
+      <p class="install-note">The installer places the scoped udev rule in <code>/usr/lib/udev/rules.d/70-lx-hub.rules</code> and reloads udev, grants access only to the VID/PIDs declared in <code>devices/**/*.toml</code>, preserves your profiles/settings and supports <code>--uninstall</code> and <code>--purge</code>. The script is public and readable at <a href="install.sh">lxhub.atomicmc.pl/install.sh</a> before running.</p>
     </div>
     <div class="install-methods">
       <div class="tabs" role="tablist" aria-label="Installation methods">
-        <button class="tab-btn active" type="button" role="tab" id="tab-arch" aria-selected="true" aria-controls="panel-arch" tabindex="0" data-tab="arch">Arch Linux (AUR)</button>
-        <button class="tab-btn" type="button" role="tab" id="tab-script" aria-selected="false" aria-controls="panel-script" tabindex="-1" data-tab="script">One-line installer</button>
+        <button class="tab-btn active" type="button" role="tab" id="tab-arch" aria-selected="true" aria-controls="panel-arch" tabindex="0" data-tab="arch">One-command installer</button>
+        <button class="tab-btn" type="button" role="tab" id="tab-script" aria-selected="false" aria-controls="panel-script" tabindex="-1" data-tab="script">Manual packages</button>
         <button class="tab-btn" type="button" role="tab" id="tab-source" aria-selected="false" aria-controls="panel-source" tabindex="-1" data-tab="source">Build from source</button>
       </div>
       <div class="terminal">
         <div class="terminal-bar" aria-hidden="true"><i></i><i></i><i></i><span>terminal</span></div>
         <div class="tab-panel active" id="panel-arch" role="tabpanel" aria-labelledby="tab-arch" tabindex="0" data-panel="arch">
-          <div class="code-block"><span class="c">$</span> yay -S lxhub-git</div>
+          <div class="code-block"><span class="c"># Install or upgrade to the latest stable release</span>
+<span class="c">$</span> curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash
+
+<span class="c"># Uninstall (keeps profiles, settings and cache)</span>
+<span class="c">$</span> curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall
+
+<span class="c"># Uninstall and remove user data</span>
+<span class="c">$</span> curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall --purge
+
+<span class="c"># Read the installer before running it</span>
+<span class="c">$</span> curl -fsSL https://lxhub.atomicmc.pl/install.sh | less</div>
         </div>
         <div class="tab-panel" id="panel-script" role="tabpanel" aria-labelledby="tab-script" tabindex="0" data-panel="script">
-          <div class="code-block"><span class="c">$</span> curl -fsSL https://raw.githubusercontent.com/Atom-66/LX-Hub-Next/main/install.sh | bash
+          <div class="code-block"><span class="c"># Manual downloads remain available on every GitHub Release</span>
+<span class="c">$</span> sudo apt install ./LX-Hub-Next_0.7.0_amd64.deb      # Debian / Ubuntu
+<span class="c">$</span> sudo dnf install ./LX-Hub-Next-0.7.0-1.x86_64.rpm  # Fedora
+<span class="c">$</span> sudo pacman -U lx-hub-next-0.7.0-1-x86_64.pkg.tar.zst  # Arch / Garuda
+<span class="c">$</span> chmod +x LX-Hub-Next_0.7.0_amd64.AppImage && ./LX-Hub-Next_0.7.0_amd64.AppImage
 
-<span class="c"># To remove every installed file afterwards (run from a checkout):</span>
-<span class="c">$</span> ./install.sh --uninstall</div>
+<span class="c"># Every release includes SHA256SUMS.txt and an Ed25519 .sig file</span></div>
         </div>
         <div class="tab-panel" id="panel-source" role="tabpanel" aria-labelledby="tab-source" tabindex="0" data-panel="source">
           <div class="code-block"><span class="c"># Clone the repository</span>
@@ -742,9 +755,9 @@ section + section{border-top:1px solid var(--color-border)}
 <span class="c">$</span> npm --prefix crates/lxhub-gui/frontend ci
 <span class="c">$</span> npm --prefix crates/lxhub-gui/frontend run build
 
-<span class="c"># Build the Rust workspace and install system-wide</span>
+<span class="c"># Build the Rust workspace and install from source (maintainer workflow)</span>
 <span class="c">$</span> cargo build --release --workspace
-<span class="c">$</span> ./install.sh --no-build</div>
+<span class="c">$</span> ./scripts/install-garuda.sh</div>
         </div>
       </div>
     </div>
