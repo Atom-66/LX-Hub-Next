@@ -112,13 +112,50 @@ fn main() {
         }
         return;
     }
+    if let Some(pos) = args.iter().position(|arg| arg == "--update-settings-set") {
+        let Some(raw) = args.get(pos + 1) else {
+            eprintln!("--update-settings-set requires a JSON object argument");
+            std::process::exit(2);
+        };
+        match update::parse_preferences(raw).and_then(|prefs| {
+            update::save_preferences(&prefs)?;
+            Ok(prefs)
+        }) {
+            Ok(prefs) => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&prefs).unwrap_or_default()
+                );
+                return;
+            }
+            Err(err) => {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+        }
+    }
+    if args.iter().any(|arg| arg == "--update-settings-get") {
+        match update::load_preferences() {
+            Ok(prefs) => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&prefs).unwrap_or_default()
+                );
+                return;
+            }
+            Err(err) => {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+        }
+    }
     if args.iter().any(|arg| arg == "--update-check") {
         let view = tauri::async_runtime::block_on(update::check_for_updates());
         println!(
             "{}",
             serde_json::to_string_pretty(&view).unwrap_or_default()
         );
-        if view.status == "failed" {
+        if view.phase == "failed" {
             std::process::exit(1);
         }
         return;
@@ -129,7 +166,18 @@ fn main() {
             "{}",
             serde_json::to_string_pretty(&view).unwrap_or_default()
         );
-        if view.status == "failed" {
+        if view.phase == "failed" {
+            std::process::exit(1);
+        }
+        return;
+    }
+    if args.iter().any(|arg| arg == "--update-rollback") {
+        let view = update::rollback_update_headless();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&view).unwrap_or_default()
+        );
+        if view.phase == "failed" {
             std::process::exit(1);
         }
         return;
@@ -148,14 +196,18 @@ fn main() {
     let flags = Arc::new(ipc::RuntimeFlags::default());
     let close_flags = flags.clone();
     let hidden = start_hidden();
+    let update_manager = Arc::new(update::UpdateManager::new());
+    let update_manager_setup = update_manager.clone();
 
     let asset_root = assets::cache_root();
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .register_uri_scheme_protocol("lxasset", move |_ctx, request| {
             assets::protocol_response(&asset_root, request.uri().path())
         })
         .manage(ipc::WorkerChannel::new(tx_cmd.clone()))
         .manage(flags.clone())
+        .manage(update_manager.clone())
         .invoke_handler(tauri::generate_handler![
             #[cfg(debug_assertions)]
             calibration::list_calibration_models,
@@ -165,8 +217,14 @@ fn main() {
             assets::assets_sync,
             assets::assets_import,
             ipc::get_bootstrap,
+            ipc::get_update_status,
             ipc::check_for_updates,
+            ipc::download_update,
             ipc::install_update,
+            ipc::cancel_update_download,
+            ipc::rollback_update,
+            ipc::get_update_preferences,
+            ipc::set_update_preferences,
             ipc::restart_app,
             ipc::notify_desktop,
             ipc::refresh_devices,
@@ -296,6 +354,8 @@ fn main() {
             {
                 let _ = window.show();
             }
+            // Schedule the delayed, non-blocking background update check.
+            update_manager_setup.start_background(app.handle().clone());
             Ok(())
         })
         .build(tauri::generate_context!())

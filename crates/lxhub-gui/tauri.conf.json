@@ -29,9 +29,18 @@
       "csp": null
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDE0NzA1MzVBNDM4MzBBQjMKUldTekNvTkRXbE53Rk1ETUE2S0w5ekR2d01OWklVUW5pZ0JYTG5TODVlQmdsa2lDd0hkbTJTTTgK",
+      "endpoints": [
+        "https://github.com/Atom-66/LX-Hub-Next/releases/latest/download/latest.json"
+      ]
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": true,
     "linux": {
       "deb": {
         "desktopTemplate": "../../packaging/lxhub-gui-hidden.desktop",

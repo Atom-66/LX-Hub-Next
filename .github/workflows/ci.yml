@@ -48,7 +48,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: crates/lxhub-gui/frontend/package-lock.json
 
@@ -57,6 +57,14 @@ jobs:
 
       - name: Build frontend
         run: npm --prefix crates/lxhub-gui/frontend run build
+
+      - name: Frontend tests
+        run: npm --prefix crates/lxhub-gui/frontend test
+
+      - name: Validate updater configuration
+        run: |
+          python3 -c 'import json; c=json.load(open("crates/lxhub-gui/tauri.conf.json")); u=c["plugins"]["updater"]; assert c["bundle"]["createUpdaterArtifacts"] is True; assert u["pubkey"].strip(); assert u["endpoints"][0].endswith("/latest.json"); print("updater config OK")'
+          python3 -m py_compile packaging/make_update_manifest.py packaging/make_latest_json.py packaging/verify_updater_assets.py
 
       - name: Validate AppStream metadata
         run: xmllint --noout packaging/pl.atomicmc.lxhub.metainfo.xml

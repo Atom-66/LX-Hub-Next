@@ -43,6 +43,14 @@ def detect_variant(name: str) -> str | None:
     return None
 
 
+def read_signature(path: Path) -> str | None:
+    sig_path = path.with_name(path.name + ".sig")
+    if not sig_path.is_file():
+        return None
+    sig = sig_path.read_text(encoding="utf-8").strip()
+    return sig or None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--assets-dir", required=True, type=Path)
@@ -65,16 +73,18 @@ def main() -> int:
             continue
         if variant != "source" and args.version not in path.name:
             raise SystemExit(f"asset {path.name} does not contain version {args.version}")
-        artifacts.append(
-            {
-                "filename": path.name,
-                "os": "linux",
-                "arch": detect_arch(path.name),
-                "variant": variant,
-                "sha256": sha256(path),
-                "size": path.stat().st_size,
-            }
-        )
+        artifact = {
+            "filename": path.name,
+            "os": "linux",
+            "arch": detect_arch(path.name),
+            "variant": variant,
+            "sha256": sha256(path),
+            "size": path.stat().st_size,
+        }
+        signature = read_signature(path)
+        if signature:
+            artifact["signature"] = signature
+        artifacts.append(artifact)
     required = {"linux_appimage", "linux_deb", "linux_rpm", "source"}
     found = {a["variant"] for a in artifacts}
     missing = required - found

@@ -1,20 +1,49 @@
-//! Manual update check, artifact selection and safe AppImage self-update
-//! against the public GitHub Releases API.
+//! Automatic update check, artifact selection, verified AppImage
+//! self-update and rollback against the public GitHub Releases API and the
+//! Tauri updater plugin.
 //!
-//! Network access only happens when the frontend explicitly invokes a
-//! command; failures are reported with a precise, non-secret error code and a
-//! sanitized diagnostic detail, never as a generic connection message.
+//! Network access happens after a short startup delay and periodically in the
+//! background when `autoCheck` is enabled, or on explicit request. Failures
+//! are reported with a precise, non-secret error code and a sanitized
+//! diagnostic detail, never as a generic connection message.
+//!
+//! Two verified AppImage installation paths exist:
+//! - GUI: `tauri-plugin-updater` performs signature verification, download and
+//!   install (`UpdateManager::download_update` / `install_update`), with the
+//!   endpoint pointing at the release's `latest.json` and the hardcoded
+//!   [`UPDATER_PUBKEY`].
+//! - Headless CLI (`--update-install`): the same release metadata, `latest.json`
+//!   minisign signature, SHA-256 checksum and ELF checks are verified by the
+//!   custom fallback in `install_update_with` because no Tauri app handle exists
+//!   to drive the plugin. Package-manager installs never self-install.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use base64::Engine as _;
+use minisign_verify::{PublicKey, Signature};
 use reqwest::header::HeaderMap;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tauri::{AppHandle, Emitter};
+use tauri_plugin_updater::UpdaterExt;
+
+/// Tauri event carrying the current [`UpdateStatus`] to the frontend.
+pub const UPDATE_EVENT: &str = "lxhub://update";
+/// Hardcoded minisign public key configured for `tauri-plugin-updater`.
+pub const UPDATER_PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDE0NzA1MzVBNDM4MzBBQjMKUldTekNvTkRXbE53Rk1ETUE2S0w5ekR2d01OWklVUW5pZ0JYTG5TODVlQmdsa2lDd0hkbTJTTTgK";
+const AUTO_CHECK_DELAY: Duration = Duration::from_secs(5);
+const AUTO_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+const PLUGIN_TARGET: &str = "linux-x86_64";
+const LATEST_JSON_NAME: &str = "latest.json";
+const UPDATES_DIR_NAME: &str = "updates";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
@@ -40,8 +69,12 @@ pub enum UpdateError {
     TlsCertificate(String),
     InvalidResponse(String),
     NoCompatiblePackage(String),
+    NoUpdaterManifest(String),
+    SignatureInvalid(String),
     DownloadFailed(String),
     InstallFailed(String),
+    RollbackUnavailable(String),
+    Cancelled,
 }
 
 impl UpdateError {
@@ -55,8 +88,12 @@ impl UpdateError {
             Self::TlsCertificate(_) => "tls_certificate",
             Self::InvalidResponse(_) => "invalid_response",
             Self::NoCompatiblePackage(_) => "no_compatible_package",
+            Self::NoUpdaterManifest(_) => "no_updater_manifest",
+            Self::SignatureInvalid(_) => "signature_invalid",
             Self::DownloadFailed(_) => "download_failed",
             Self::InstallFailed(_) => "install_failed",
+            Self::RollbackUnavailable(_) => "rollback_unavailable",
+            Self::Cancelled => "cancelled",
         }
     }
 
@@ -70,8 +107,12 @@ impl UpdateError {
             | Self::TlsCertificate(d)
             | Self::InvalidResponse(d)
             | Self::NoCompatiblePackage(d)
+            | Self::NoUpdaterManifest(d)
+            | Self::SignatureInvalid(d)
             | Self::DownloadFailed(d)
-            | Self::InstallFailed(d) => d,
+            | Self::InstallFailed(d)
+            | Self::RollbackUnavailable(d) => d,
+            Self::Cancelled => "update download cancelled",
         }
     }
 
@@ -80,26 +121,124 @@ impl UpdateError {
     }
 }
 
-/// Result shown inline by the About/Settings update checker.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// Release channel selected in the update preferences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReleaseChannel {
+    #[default]
+    Stable,
+    Prerelease,
+}
+
+impl ReleaseChannel {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Prerelease => "prerelease",
+        }
+    }
+}
+
+impl std::fmt::Display for ReleaseChannel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for ReleaseChannel {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "stable" => Ok(Self::Stable),
+            "prerelease" => Ok(Self::Prerelease),
+            other => Err(format!(
+                "invalid update channel '{other}': expected 'stable' or 'prerelease'"
+            )),
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Persistent update preferences stored in `$XDG_CONFIG_HOME/lx-hub/updates.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct UpdateCheckView {
-    /// `available`, `up_to_date`, `failed`, or `installed_restart_required`.
-    pub status: String,
+pub struct UpdatePreferences {
+    #[serde(default = "default_true")]
+    pub auto_check: bool,
+    #[serde(default)]
+    pub auto_download: bool,
+    #[serde(default)]
+    pub auto_install: bool,
+    #[serde(default)]
+    pub channel: ReleaseChannel,
+}
+
+impl Default for UpdatePreferences {
+    fn default() -> Self {
+        Self {
+            auto_check: true,
+            auto_download: false,
+            auto_install: false,
+            channel: ReleaseChannel::Stable,
+        }
+    }
+}
+
+/// Download/install progress published to the UI.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProgress {
+    pub downloaded: u64,
+    pub total: Option<u64>,
+    pub percent: Option<f64>,
+}
+
+impl UpdateProgress {
+    fn new(downloaded: u64, total: Option<u64>) -> Self {
+        let percent = total
+            .filter(|t| *t > 0)
+            .map(|t| ((downloaded as f64 / t as f64) * 100.0).clamp(0.0, 100.0));
+        Self {
+            downloaded,
+            total,
+            percent,
+        }
+    }
+}
+
+/// Full update state shown by the in-app banner and update card.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateStatus {
+    /// `idle`, `checking`, `available`, `downloading`, `verifying`, `installing`,
+    /// `downloaded`, `installed_restart_required`, `up_to_date`, `failed`,
+    /// `cancelled` or `rolling_back`.
+    pub phase: String,
     pub current_version: String,
     pub latest_version: Option<String>,
     pub release_url: Option<String>,
     pub release_name: Option<String>,
     pub release_notes: Option<String>,
     pub published_at: Option<String>,
-    pub error_code: Option<String>,
-    pub error_detail: Option<String>,
     pub install_method: String,
     pub can_install: bool,
     pub update_command: Option<String>,
     pub asset_name: Option<String>,
     pub can_restart: bool,
+    pub error_code: Option<String>,
+    pub error_detail: Option<String>,
+    pub progress: UpdateProgress,
+    pub prefs: UpdatePreferences,
+    pub rollback_available: bool,
+    pub rollback_version: Option<String>,
 }
+
+/// Backwards-compatible name used by older call sites and CLI consumers.
+pub type UpdateCheckView = UpdateStatus;
 
 /// How this copy of LX-Hub was installed; drives artifact selection and the
 /// update instructions shown to the user.
@@ -142,7 +281,7 @@ impl InstallMethod {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct Release {
     #[serde(default)]
     tag_name: String,
@@ -203,6 +342,9 @@ pub struct ManifestArtifact {
     pub variant: String,
     pub sha256: String,
     pub size: u64,
+    /// Optional minisign signature (base64 `.sig` contents) published for this artifact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -219,27 +361,42 @@ struct SelectedRelease {
     release: Release,
 }
 
-fn empty_view(current: &str, method: &InstallMethod) -> UpdateCheckView {
-    UpdateCheckView {
-        status: "failed".into(),
+fn empty_view(
+    phase: &str,
+    current: &str,
+    method: &InstallMethod,
+    prefs: &UpdatePreferences,
+) -> UpdateStatus {
+    let (rollback_available, rollback_version) = rollback_info(method);
+    UpdateStatus {
+        phase: phase.into(),
         current_version: current.into(),
         latest_version: None,
         release_url: None,
         release_name: None,
         release_notes: None,
         published_at: None,
-        error_code: None,
-        error_detail: None,
         install_method: method.label().into(),
         can_install: false,
         update_command: update_command_for(method, None),
         asset_name: None,
         can_restart: false,
+        error_code: None,
+        error_detail: None,
+        progress: UpdateProgress::default(),
+        prefs: prefs.clone(),
+        rollback_available,
+        rollback_version,
     }
 }
 
-fn failed_view(current: &str, method: &InstallMethod, error: &UpdateError) -> UpdateCheckView {
-    let mut view = empty_view(current, method);
+fn failed_view(
+    current: &str,
+    method: &InstallMethod,
+    prefs: &UpdatePreferences,
+    error: &UpdateError,
+) -> UpdateStatus {
+    let mut view = empty_view("failed", current, method, prefs);
     view.error_code = Some(error.code().into());
     view.error_detail = Some(error.detail().into());
     view
@@ -354,11 +511,12 @@ fn is_prerelease(version: &semver::Version) -> bool {
 }
 
 /// Picks the highest eligible published release. Drafts are always ignored;
-/// prereleases are ignored for stable installations and considered when the
-/// installed version itself is a prerelease.
+/// the `stable` channel ignores prereleases, while `prerelease` considers both
+/// stable and prerelease versions and picks the highest SemVer.
 fn select_release(
-    current: &semver::Version,
+    _current: &semver::Version,
     releases: Vec<Release>,
+    channel: ReleaseChannel,
 ) -> Result<SelectedRelease, UpdateError> {
     let published = releases
         .into_iter()
@@ -370,7 +528,7 @@ fn select_release(
         ));
     }
 
-    let allow_prerelease = is_prerelease(current);
+    let allow_prerelease = channel == ReleaseChannel::Prerelease;
     let mut best: Option<SelectedRelease> = None;
     let mut saw_valid_tag = false;
     for release in published {
@@ -420,11 +578,7 @@ fn release_api_payload(payload: &str) -> Result<Vec<Release>, UpdateError> {
 // ---------------------------------------------------------------------------
 
 fn current_arch() -> &'static str {
-    match std::env::consts::ARCH {
-        "x86_64" => "x86_64",
-        "aarch64" => "aarch64",
-        other => other,
-    }
+    std::env::consts::ARCH
 }
 
 fn normalize_arch(value: &str) -> String {
@@ -985,15 +1139,55 @@ async fn resolve_asset(
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LatestJson {
+    pub version: String,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub pub_date: Option<String>,
+    #[serde(default)]
+    pub platforms: HashMap<String, LatestPlatform>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LatestPlatform {
+    pub signature: String,
+    pub url: String,
+}
+
+/// Resolved installation metadata for the selected release.
+#[derive(Debug, Clone)]
+struct SelectedInstall {
+    version: String,
+    latest_json_url: Option<String>,
+    asset_name: Option<String>,
+    asset_sha256: Option<String>,
+    notes: Option<String>,
+    release_url: Option<String>,
+    release_name: Option<String>,
+    published_at: Option<String>,
+}
+
+struct CheckOutcome {
+    status: UpdateStatus,
+    selected: Option<SelectedInstall>,
+}
+
 /// Core check implementation with explicit client, version, repository, API
 /// base and install method so unit and live tests exercise the real path.
-async fn check_with(
+async fn check_detailed(
     client: &reqwest::Client,
     current: &str,
     repo_url: &str,
     api_base: &str,
     method: &InstallMethod,
-) -> UpdateCheckView {
+    prefs: &UpdatePreferences,
+) -> CheckOutcome {
+    let fallback_error = |error: &UpdateError| CheckOutcome {
+        status: failed_view(current, method, prefs, error),
+        selected: None,
+    };
     let current_version = match semver::Version::parse(current) {
         Ok(version) => version,
         Err(err) => {
@@ -1005,12 +1199,12 @@ async fn check_with(
                 error.log_label(),
                 error.detail()
             ));
-            return failed_view(current, method, &error);
+            return fallback_error(&error);
         }
     };
-    let result: Result<UpdateCheckView, UpdateError> = async {
+    let result: Result<CheckOutcome, UpdateError> = async {
         let releases = fetch_releases(client, repo_url, api_base).await?;
-        let selected = select_release(&current_version, releases)?;
+        let selected = select_release(&current_version, releases, prefs.channel)?;
         let latest = selected.version.to_string();
         let newer = selected.version.cmp(&current_version) == Ordering::Greater;
         let release = selected.release;
@@ -1030,8 +1224,7 @@ async fn check_with(
             .map(str::to_string);
 
         if !newer {
-            let mut view = empty_view(current, method);
-            view.status = "up_to_date".into();
+            let mut view = empty_view("up_to_date", current, method, prefs);
             view.latest_version = Some(latest);
             view.release_url = release_url;
             view.release_name = release_name;
@@ -1041,7 +1234,10 @@ async fn check_with(
                 "{repo_url}: up to date (current {current}, latest {})",
                 view.latest_version.as_deref().unwrap_or("-")
             ));
-            return Ok(view);
+            return Ok(CheckOutcome {
+                status: view,
+                selected: None,
+            });
         }
 
         let manifest = if method.asset_variant().is_some() {
@@ -1074,48 +1270,88 @@ async fn check_with(
         };
         let asset_name = asset.as_ref().map(|asset| asset.name.clone());
         let update_command = update_command_for(method, asset_name.as_deref());
+        let latest_json_url = release
+            .assets
+            .iter()
+            .find(|entry| entry.name == LATEST_JSON_NAME && !entry.download_url().trim().is_empty())
+            .map(|entry| entry.download_url().to_string());
+        let has_signature_asset = asset_name.as_ref().is_some_and(|name| {
+            release.assets.iter().any(|entry| {
+                entry.name == format!("{name}.sig") && !entry.download_url().trim().is_empty()
+            })
+        });
         let can_install = method.can_self_install()
             && asset
                 .as_ref()
                 .and_then(|asset| asset.sha256.as_ref())
-                .is_some();
-        let mut view = empty_view(current, method);
-        view.status = "available".into();
+                .is_some()
+            && latest_json_url.is_some()
+            && has_signature_asset;
+        let mut view = empty_view("available", current, method, prefs);
         view.latest_version = Some(latest.clone());
-        view.release_url = release_url;
-        view.release_name = release_name;
-        view.release_notes = notes.or_else(|| manifest.and_then(|m| m.notes));
-        view.published_at = published_at;
+        view.release_url = release_url.clone();
+        view.release_name = release_name.clone();
+        view.release_notes = notes
+            .clone()
+            .or_else(|| manifest.as_ref().and_then(|m| m.notes.clone()));
+        view.published_at = published_at.clone();
         view.can_install = can_install;
         view.update_command = update_command;
         view.asset_name = asset_name.clone();
+        let selected_install = SelectedInstall {
+            version: latest.clone(),
+            latest_json_url,
+            asset_name: asset_name.clone(),
+            asset_sha256: asset.as_ref().and_then(|a| a.sha256.clone()),
+            notes: view.release_notes.clone(),
+            release_url: release_url.clone(),
+            release_name: release_name.clone(),
+            published_at: published_at.clone(),
+        };
         log_update(&format!(
             "{repo_url}: update available {current} -> {latest} ({} / {}, asset {})",
             method.label(),
             current_arch(),
             asset_name.as_deref().unwrap_or("package-manager")
         ));
-        Ok(view)
+        Ok(CheckOutcome {
+            status: view,
+            selected: Some(selected_install),
+        })
     }
     .await;
 
     match result {
-        Ok(view) => view,
+        Ok(outcome) => outcome,
         Err(error) => {
             log_update(&format!(
                 "check failed [{}]: {}",
                 error.log_label(),
                 error.detail()
             ));
-            failed_view(current, method, &error)
+            fallback_error(&error)
         }
     }
 }
 
-/// Fetches the latest published release on demand. Never called at startup.
+async fn check_with(
+    client: &reqwest::Client,
+    current: &str,
+    repo_url: &str,
+    api_base: &str,
+    method: &InstallMethod,
+    prefs: &UpdatePreferences,
+) -> UpdateStatus {
+    check_detailed(client, current, repo_url, api_base, method, prefs)
+        .await
+        .status
+}
+
+/// Fetches the latest published release on demand (headless CLI path).
 pub async fn check_for_updates() -> UpdateCheckView {
     let current = env!("CARGO_PKG_VERSION");
     let method = detect_install_method();
+    let prefs = load_preferences_or_default();
     let client = match build_client(current, CHECK_TIMEOUT) {
         Ok(client) => client,
         Err(error) => {
@@ -1124,17 +1360,26 @@ pub async fn check_for_updates() -> UpdateCheckView {
                 error.log_label(),
                 error.detail()
             ));
-            return failed_view(current, &method, &error);
+            return failed_view(current, &method, &prefs, &error);
         }
     };
-    check_with(&client, current, lxhub_core::REPO_URL, &api_base(), &method).await
+    let mut status = check_with(
+        &client,
+        current,
+        lxhub_core::REPO_URL,
+        &api_base(),
+        &method,
+        &prefs,
+    )
+    .await;
+    refresh_rollback_fields(&mut status, &method);
+    status
 }
 
 // ---------------------------------------------------------------------------
 // Safe AppImage download and replacement
 // ---------------------------------------------------------------------------
 
-#[cfg(test)]
 fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     digest
@@ -1157,6 +1402,7 @@ fn temp_download_path(target: &Path) -> PathBuf {
     parent.join(format!(".{name}.update-{pid}-{nanos}.part"))
 }
 
+#[cfg(test)]
 async fn download_and_replace_appimage(
     client: &reqwest::Client,
     asset: &SelectedAsset,
@@ -1340,40 +1586,813 @@ async fn download_and_replace_appimage(
     result
 }
 
-/// Re-checks the release on the server, verifies the downloaded artifact and
-/// atomically replaces the running AppImage. Configuration, profiles and all
-/// user data live outside the AppImage and are never touched.
+/// Headless entry point: re-checks the release, verifies SHA-256 and the
+/// minisign signature, backs up the running AppImage and replaces it
+/// atomically. Configuration, profiles and all user data live outside the
+/// AppImage and are never touched.
 pub async fn install_update() -> UpdateCheckView {
-    let current = env!("CARGO_PKG_VERSION");
-    let method = detect_install_method();
-    let InstallMethod::AppImage(target) = &method else {
+    let prefs = load_preferences_or_default();
+    install_update_headless_with(&prefs, UPDATER_PUBKEY).await
+}
+
+// ---------------------------------------------------------------------------
+// Preferences persistence
+// ---------------------------------------------------------------------------
+
+/// Path of `updates.json` inside the same config directory as audio settings.
+pub fn preferences_path() -> Option<PathBuf> {
+    crate::audio::config_dir().map(|dir| dir.join("updates.json"))
+}
+
+/// Parses and validates update preferences JSON.
+pub fn parse_preferences(text: &str) -> Result<UpdatePreferences, String> {
+    let prefs: UpdatePreferences = serde_json::from_str(text)
+        .map_err(|err| format!("invalid update settings: {err}"))?;
+    Ok(prefs)
+}
+
+/// Loads preferences from an explicit path; a missing file yields defaults.
+pub fn load_preferences_from(path: &Path) -> Result<UpdatePreferences, String> {
+    match fs::read_to_string(path) {
+        Ok(text) => parse_preferences(&text),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(UpdatePreferences::default()),
+        Err(err) => Err(format!("cannot read {}: {err}", path.display())),
+    }
+}
+
+/// Loads persisted preferences, falling back to defaults when missing/corrupt.
+pub fn load_preferences_or_default() -> UpdatePreferences {
+    let Some(path) = preferences_path() else {
+        return UpdatePreferences::default();
+    };
+    match load_preferences_from(&path) {
+        Ok(prefs) => prefs,
+        Err(err) => {
+            log_update(&format!(
+                "update settings unreadable, using defaults: {}",
+                sanitize_detail(&err)
+            ));
+            UpdatePreferences::default()
+        }
+    }
+}
+
+/// Loads persisted preferences, surfacing read/parse errors to the caller.
+pub fn load_preferences() -> Result<UpdatePreferences, String> {
+    let Some(path) = preferences_path() else {
+        return Ok(UpdatePreferences::default());
+    };
+    load_preferences_from(&path)
+}
+
+/// Saves preferences atomically to an explicit path.
+pub fn save_preferences_to(path: &Path, prefs: &UpdatePreferences) -> Result<(), String> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|err| format!("cannot create {}: {err}", parent.display()))?;
+    }
+    let json = serde_json::to_string_pretty(prefs)
+        .map_err(|err| format!("cannot encode update settings: {err}"))?;
+    let tmp = path.with_extension(format!("json.{}.part", std::process::id()));
+    let write_result = (|| -> Result<(), String> {
+        let mut file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&tmp)
+            .map_err(|err| format!("cannot write {}: {err}", tmp.display()))?;
+        file.write_all(json.as_bytes())
+            .map_err(|err| format!("cannot write {}: {err}", tmp.display()))?;
+        file.write_all(b"\n")
+            .map_err(|err| format!("cannot write {}: {err}", tmp.display()))?;
+        file.sync_all()
+            .map_err(|err| format!("cannot flush {}: {err}", tmp.display()))?;
+        drop(file);
+        fs::rename(&tmp, path)
+            .map_err(|err| format!("cannot replace {}: {err}", path.display()))?;
+        Ok(())
+    })();
+    if write_result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    write_result
+}
+
+/// Saves preferences atomically to `$XDG_CONFIG_HOME/lx-hub/updates.json`.
+pub fn save_preferences(prefs: &UpdatePreferences) -> Result<(), String> {
+    let path = preferences_path()
+        .ok_or_else(|| "cannot locate the LX-Hub config directory (HOME is unset)".to_string())?;
+    save_preferences_to(&path, prefs)
+}
+
+// ---------------------------------------------------------------------------
+// AppImage backup and rollback
+// ---------------------------------------------------------------------------
+
+fn normalized_appimage_path(target: &Path) -> PathBuf {
+    if target.exists() {
+        fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf())
+    } else {
+        target.to_path_buf()
+    }
+}
+
+/// Derives the sibling backup path for the currently running AppImage version.
+pub fn backup_path_for(target: &Path, version: &str) -> PathBuf {
+    let target = normalized_appimage_path(target);
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "LX-Hub-Next.AppImage".into());
+    target
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(format!("{name}.lxhub-backup-{version}"))
+}
+
+fn backup_prefix(target: &Path) -> Option<String> {
+    target
+        .file_name()
+        .map(|n| format!("{}.lxhub-backup-", n.to_string_lossy()))
+}
+
+/// Finds the newest valid backup sibling belonging to `target`.
+pub fn find_rollback_backup(target: &Path) -> Option<(PathBuf, String)> {
+    let target = normalized_appimage_path(target);
+    let prefix = backup_prefix(&target)?;
+    let parent = target.parent()?;
+    let entries = fs::read_dir(parent).ok()?;
+    let mut best: Option<(semver::Version, PathBuf, String)> = None;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Some(suffix) = name.strip_prefix(&prefix) else {
+            continue;
+        };
+        let Some(version) = parse_tag_version(suffix) else {
+            continue;
+        };
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() < 4 {
+            continue;
+        }
+        if let Ok(file) = fs::File::open(&path) {
+            use std::io::Read as _;
+            let mut magic = [0u8; 4];
+            let mut file = file;
+            if file.read_exact(&mut magic).is_err() || &magic != b"\x7fELF" {
+                continue;
+            }
+        } else {
+            continue;
+        }
+        let replace = best
+            .as_ref()
+            .map(|(current, _, _)| version > *current)
+            .unwrap_or(true);
+        if replace {
+            best = Some((version, path, suffix.to_string()));
+        }
+    }
+    best.map(|(_, path, version)| (path, version))
+}
+
+fn rollback_info(method: &InstallMethod) -> (bool, Option<String>) {
+    match method {
+        InstallMethod::AppImage(target) => match find_rollback_backup(target) {
+            Some((_, version)) => (true, Some(version)),
+            None => (false, None),
+        },
+        _ => (false, None),
+    }
+}
+
+fn refresh_rollback_fields(status: &mut UpdateStatus, method: &InstallMethod) {
+    let (available, version) = rollback_info(method);
+    status.rollback_available = available;
+    status.rollback_version = version;
+}
+
+/// Copies the currently running AppImage to its versioned sibling backup.
+pub fn create_appimage_backup(target: &Path, current_version: &str) -> Result<PathBuf, UpdateError> {
+    let target = normalized_appimage_path(target);
+    if !target.is_file() {
+        return Err(UpdateError::InstallFailed(format!(
+            "running AppImage {} is not a file",
+            target.display()
+        )));
+    }
+    let backup = backup_path_for(&target, current_version);
+    let parent = backup.parent().unwrap_or_else(|| Path::new("."));
+    let tmp = parent.join(format!(
+        ".{}.{}.part",
+        backup
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "backup".into()),
+        std::process::id()
+    ));
+    let result = (|| -> Result<(), UpdateError> {
+        fs::copy(&target, &tmp).map_err(|err| {
+            UpdateError::InstallFailed(format!(
+                "cannot back up {} to {}: {err}",
+                target.display(),
+                tmp.display()
+            ))
+        })?;
+        if let Ok(file) = OpenOptions::new().write(true).open(&tmp) {
+            let _ = file.sync_all();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).map_err(|err| {
+                UpdateError::InstallFailed(format!("cannot mark backup executable: {err}"))
+            })?;
+        }
+        fs::rename(&tmp, &backup).map_err(|err| {
+            UpdateError::InstallFailed(format!(
+                "cannot finalize backup {}: {err}",
+                backup.display()
+            ))
+        })?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result.map(|()| {
+        log_update(&format!(
+            "backed up AppImage {} -> {}",
+            target.display(),
+            backup.display()
+        ));
+        backup
+    })
+}
+
+/// Restores the newest sibling backup over the running AppImage atomically.
+pub fn rollback_appimage(target: &Path) -> Result<(PathBuf, String), UpdateError> {
+    let target_norm = normalized_appimage_path(target);
+    let Some((backup, version)) = find_rollback_backup(&target_norm) else {
+        return Err(UpdateError::RollbackUnavailable(format!(
+            "no AppImage backup was found next to {}",
+            target_norm.display()
+        )));
+    };
+    if backup.parent() != target_norm.parent() {
+        return Err(UpdateError::RollbackUnavailable(
+            "backup file is not located beside the running AppImage".into(),
+        ));
+    }
+    let Some(prefix) = backup_prefix(&target_norm) else {
+        return Err(UpdateError::RollbackUnavailable(
+            "running AppImage path has no file name".into(),
+        ));
+    };
+    let backup_name = backup
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    if !backup_name.starts_with(&prefix) {
+        return Err(UpdateError::RollbackUnavailable(
+            "backup file does not belong to this AppImage".into(),
+        ));
+    }
+    let bytes = fs::read(&backup).map_err(|err| {
+        UpdateError::RollbackUnavailable(format!("cannot read backup {}: {err}", backup.display()))
+    })?;
+    if bytes.len() < 4 || &bytes[..4] != b"\x7fELF" {
+        return Err(UpdateError::RollbackUnavailable(
+            "backup file is not a valid AppImage/ELF binary".into(),
+        ));
+    }
+    let parent = target_norm.parent().unwrap_or_else(|| Path::new("."));
+    let tmp = parent.join(format!(
+        ".{}.rollback-{}.part",
+        target_norm
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "lxhub".into()),
+        std::process::id()
+    ));
+    let result = (|| -> Result<(), UpdateError> {
+        {
+            let mut file = OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&tmp)
+                .map_err(|err| {
+                    UpdateError::InstallFailed(format!(
+                        "cannot create rollback file {}: {err}",
+                        tmp.display()
+                    ))
+                })?;
+            file.write_all(&bytes)
+                .map_err(|err| UpdateError::InstallFailed(format!("cannot write rollback: {err}")))?;
+            file.sync_all()
+                .map_err(|err| UpdateError::InstallFailed(format!("cannot flush rollback: {err}")))?;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755));
+        }
+        fs::rename(&tmp, &target_norm).map_err(|err| {
+            UpdateError::InstallFailed(format!(
+                "cannot restore {} from backup: {err}",
+                target_norm.display()
+            ))
+        })?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+        return result.map(|()| (backup, version));
+    }
+    let _ = fs::remove_file(&backup);
+    log_update(&format!(
+        "rolled back AppImage {} from backup {} (version {})",
+        target_norm.display(),
+        backup.display(),
+        version
+    ));
+    Ok((backup, version))
+}
+
+// ---------------------------------------------------------------------------
+// Minisign verification and update cache
+// ---------------------------------------------------------------------------
+
+fn base64_decode_compact(value: &str) -> Result<Vec<u8>, UpdateError> {
+    let compact: String = value.chars().filter(|c| !c.is_whitespace()).collect();
+    base64::engine::general_purpose::STANDARD
+        .decode(compact.as_bytes())
+        .map_err(|err| UpdateError::SignatureInvalid(format!("invalid base64 signature: {err}")))
+}
+
+fn trusted_comment_version(signature: &Signature) -> Option<String> {
+    for line in signature.trusted_comment().lines() {
+        for token in line.split('\t') {
+            if let Some(version) = token.trim().strip_prefix("version:") {
+                return Some(version.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Verifies a Tauri updater minisign signature (base64 `.sig` contents) for
+/// `data` using the base64-encoded public key. When the signature carries a
+/// signed version, it must match `expected_version`.
+pub fn verify_minisign_signature(
+    data: &[u8],
+    signature_b64: &str,
+    pubkey_b64: &str,
+    expected_version: &str,
+) -> Result<(), UpdateError> {
+    let key_text = String::from_utf8(base64_decode_compact(pubkey_b64)?).map_err(|_| {
+        UpdateError::SignatureInvalid("public key is not valid UTF-8".into())
+    })?;
+    let public_key = PublicKey::decode(&key_text)
+        .map_err(|err| UpdateError::SignatureInvalid(format!("invalid updater public key: {err}")))?;
+    let signature_text =
+        String::from_utf8(base64_decode_compact(signature_b64)?).map_err(|_| {
+            UpdateError::SignatureInvalid("signature is not valid UTF-8".into())
+        })?;
+    let signature = Signature::decode(&signature_text).map_err(|err| {
+        UpdateError::SignatureInvalid(format!("invalid minisign signature: {err}"))
+    })?;
+    public_key.verify(data, &signature, true).map_err(|err| {
+        UpdateError::SignatureInvalid(format!("minisign signature verification failed: {err}"))
+    })?;
+    if let Some(signed_version) = trusted_comment_version(&signature) {
+        let matches = match (
+            parse_tag_version(&signed_version),
+            parse_tag_version(expected_version),
+        ) {
+            (Some(signed), Some(expected)) => signed == expected,
+            _ => signed_version.eq_ignore_ascii_case(expected_version),
+        };
+        if !matches {
+            return Err(UpdateError::SignatureInvalid(format!(
+                "update was signed for version {signed_version}, not {expected_version}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn cache_root() -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("LXHUB_UPDATE_CACHE_DIR")
+        && !dir.trim().is_empty()
+    {
+        return Some(PathBuf::from(dir));
+    }
+    if let Ok(xdg) = std::env::var("XDG_CACHE_HOME")
+        && !xdg.trim().is_empty()
+    {
+        return Some(PathBuf::from(xdg).join("lx-hub").join(UPDATES_DIR_NAME));
+    }
+    let home = std::env::var("HOME").ok()?;
+    Some(
+        PathBuf::from(home)
+            .join(".cache")
+            .join("lx-hub")
+            .join(UPDATES_DIR_NAME),
+    )
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CachedUpdateMeta {
+    version: String,
+    #[serde(default)]
+    notes: Option<String>,
+    #[serde(default)]
+    release_url: Option<String>,
+    #[serde(default)]
+    release_name: Option<String>,
+    #[serde(default)]
+    published_at: Option<String>,
+    asset_name: String,
+    #[serde(default)]
+    latest_json_url: Option<String>,
+    #[serde(default)]
+    sha256: Option<String>,
+    #[serde(default)]
+    signature: Option<String>,
+}
+
+fn safe_asset_name(name: &str) -> String {
+    Path::new(name)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|n| !n.is_empty() && n != "." && n != "..")
+        .unwrap_or_else(|| "LX-Hub-Next.AppImage".into())
+}
+
+fn cache_version_dir(root: &Path, version: &str) -> PathBuf {
+    root.join(version)
+}
+
+fn cache_package_path(root: &Path, meta: &CachedUpdateMeta) -> PathBuf {
+    cache_version_dir(root, &meta.version).join(safe_asset_name(&meta.asset_name))
+}
+
+fn write_cache_entry(
+    root: &Path,
+    meta: &CachedUpdateMeta,
+    bytes: &[u8],
+) -> Result<PathBuf, UpdateError> {
+    let dir = cache_version_dir(root, &meta.version);
+    fs::create_dir_all(&dir).map_err(|err| {
+        UpdateError::InstallFailed(format!(
+            "cannot create update cache {}: {err}",
+            dir.display()
+        ))
+    })?;
+    let package = cache_package_path(root, meta);
+    let pkg_tmp = dir.join(format!(
+        ".{}.{}.part",
+        safe_asset_name(&meta.asset_name),
+        std::process::id()
+    ));
+    let meta_path = dir.join("meta.json");
+    let meta_tmp = dir.join(format!("meta.json.{}.part", std::process::id()));
+    let result = (|| -> Result<(), UpdateError> {
+        {
+            let mut file = OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&pkg_tmp)
+                .map_err(|err| UpdateError::InstallFailed(format!("cannot cache update: {err}")))?;
+            file.write_all(bytes)
+                .map_err(|err| UpdateError::InstallFailed(format!("cannot cache update: {err}")))?;
+            file.sync_all()
+                .map_err(|err| UpdateError::InstallFailed(format!("cannot flush cache: {err}")))?;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&pkg_tmp, fs::Permissions::from_mode(0o755));
+        }
+        fs::rename(&pkg_tmp, &package).map_err(|err| {
+            UpdateError::InstallFailed(format!("cannot finalize cached update: {err}"))
+        })?;
+        let meta_json = serde_json::to_vec_pretty(meta)
+            .map_err(|err| UpdateError::InstallFailed(format!("cannot encode cache meta: {err}")))?;
+        {
+            let mut file = OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&meta_tmp)
+                .map_err(|err| UpdateError::InstallFailed(format!("cannot cache meta: {err}")))?;
+            file.write_all(&meta_json)
+                .and_then(|()| file.write_all(b"\n"))
+                .and_then(|()| file.sync_all())
+                .map_err(|err| UpdateError::InstallFailed(format!("cannot cache meta: {err}")))?;
+        }
+        fs::rename(&meta_tmp, &meta_path)
+            .map_err(|err| UpdateError::InstallFailed(format!("cannot finalize cache meta: {err}")))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&pkg_tmp);
+        let _ = fs::remove_file(&meta_tmp);
+    }
+    result.map(|()| package)
+}
+
+fn cached_version_for_root(root: &Path, version: &str) -> Option<(CachedUpdateMeta, PathBuf)> {
+    let dir = cache_version_dir(root, version);
+    let meta_text = fs::read_to_string(dir.join("meta.json")).ok()?;
+    let meta: CachedUpdateMeta = serde_json::from_str(&meta_text).ok()?;
+    if meta.version != version {
+        return None;
+    }
+    let package = cache_package_path(root, &meta);
+    let metadata = fs::metadata(&package).ok()?;
+    if !metadata.is_file() || metadata.len() < 4 {
+        return None;
+    }
+    Some((meta, package))
+}
+
+fn read_cached_update_at(root: &Path, current: &str) -> Option<(CachedUpdateMeta, PathBuf)> {
+    let current_version = semver::Version::parse(current).ok()?;
+    let entries = fs::read_dir(root).ok()?;
+    let mut best: Option<(semver::Version, CachedUpdateMeta, PathBuf)> = None;
+    for entry in entries.flatten() {
+        if !entry.path().is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Some(version) = parse_tag_version(&name) else {
+            continue;
+        };
+        if version <= current_version {
+            continue;
+        }
+        let Some((meta, path)) = cached_version_for_root(root, &name) else {
+            continue;
+        };
+        let replace = best
+            .as_ref()
+            .map(|(current_best, _, _)| version > *current_best)
+            .unwrap_or(true);
+        if replace {
+            best = Some((version, meta, path));
+        }
+    }
+    best.map(|(_, meta, path)| (meta, path))
+}
+
+fn remove_cache_version(root: &Path, version: &str) {
+    let dir = cache_version_dir(root, version);
+    if dir.starts_with(root) {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+fn apply_cached_status(status: &mut UpdateStatus, meta: &CachedUpdateMeta, size: u64) {
+    status.phase = "downloaded".into();
+    status.latest_version = Some(meta.version.clone());
+    status.release_notes = meta.notes.clone().or_else(|| status.release_notes.clone());
+    status.release_url = meta.release_url.clone().or_else(|| status.release_url.clone());
+    status.release_name = meta.release_name.clone().or_else(|| status.release_name.clone());
+    status.published_at = meta.published_at.clone().or_else(|| status.published_at.clone());
+    status.asset_name = Some(meta.asset_name.clone());
+    status.can_install = true;
+    status.error_code = None;
+    status.error_detail = None;
+    status.progress = UpdateProgress::new(size, Some(size));
+}
+
+// ---------------------------------------------------------------------------
+// Headless verified AppImage installer (release metadata + SHA-256 + minisign)
+// ---------------------------------------------------------------------------
+
+async fn download_asset_to_temp(
+    client: &reqwest::Client,
+    asset: &SelectedAsset,
+) -> Result<PathBuf, UpdateError> {
+    let expected_sha = asset.sha256.as_deref().ok_or_else(|| {
+        UpdateError::InstallFailed(format!(
+            "no SHA-256 checksum is published for {}",
+            asset.name
+        ))
+    })?;
+    if !valid_sha256(expected_sha) {
+        return Err(UpdateError::InstallFailed(
+            "published SHA-256 checksum is malformed".into(),
+        ));
+    }
+    if asset.url.trim().is_empty() {
+        return Err(UpdateError::DownloadFailed(
+            "update asset has no download URL".into(),
+        ));
+    }
+    let dir = std::env::temp_dir();
+    let target = dir.join(format!("lxhub-download-{}", safe_asset_name(&asset.name)));
+    let temp = temp_download_path(&target);
+    let result: Result<(), UpdateError> = async {
+        let mut response = client
+            .get(&asset.url)
+            .header(reqwest::header::ACCEPT, "application/octet-stream")
+            .send()
+            .await
+            .map_err(|err| {
+                let err = classify_reqwest(&err);
+                UpdateError::DownloadFailed(err.detail().to_string())
+            })?;
+        let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            let headers = response.headers().clone();
+            let body = response.text().await.unwrap_or_default();
+            let err = classify_http(status, &headers, &body);
+            return Err(UpdateError::DownloadFailed(format!(
+                "asset download failed (HTTP {status}): {}",
+                err.detail()
+            )));
+        }
+        if let Some(len) = response.content_length()
+            && len > MAX_ASSET_BYTES
+        {
+            return Err(UpdateError::DownloadFailed(format!(
+                "update asset is unexpectedly large ({len} bytes)"
+            )));
+        }
+        if let Some(expected_size) = asset.size
+            && let Some(len) = response.content_length()
+            && len != expected_size
+        {
+            return Err(UpdateError::DownloadFailed(format!(
+                "asset size mismatch: expected {expected_size}, server reports {len}"
+            )));
+        }
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&temp)
+            .map_err(|err| {
+                UpdateError::InstallFailed(format!(
+                    "cannot create temporary download file {}: {err}",
+                    temp.display()
+                ))
+            })?;
+        let mut hasher = Sha256::new();
+        let mut written: u64 = 0;
+        let mut first_chunk = true;
+        loop {
+            let chunk = response.chunk().await.map_err(|err| {
+                let mut message = err.to_string();
+                let mut source = std::error::Error::source(&err);
+                while let Some(cause) = source {
+                    message.push_str(": ");
+                    message.push_str(&cause.to_string());
+                    source = cause.source();
+                }
+                let classified =
+                    classify_reqwest_message(&message, err.is_timeout(), err.is_connect());
+                UpdateError::DownloadFailed(classified.detail().to_string())
+            })?;
+            let Some(chunk) = chunk else { break };
+            if chunk.is_empty() {
+                continue;
+            }
+            if first_chunk {
+                first_chunk = false;
+                if chunk.len() < 4 || &chunk[..4] != b"\x7fELF" {
+                    return Err(UpdateError::DownloadFailed(
+                        "downloaded file is not an ELF/AppImage binary".into(),
+                    ));
+                }
+            }
+            written += chunk.len() as u64;
+            if written > MAX_ASSET_BYTES {
+                return Err(UpdateError::DownloadFailed(format!(
+                    "download exceeded {MAX_ASSET_BYTES} bytes"
+                )));
+            }
+            hasher.update(&chunk);
+            file.write_all(&chunk).map_err(|err| {
+                UpdateError::InstallFailed(format!("cannot write update file: {err}"))
+            })?;
+        }
+        file.sync_all().map_err(|err| {
+            UpdateError::InstallFailed(format!("cannot flush update file: {err}"))
+        })?;
+        drop(file);
+        if written == 0 {
+            return Err(UpdateError::DownloadFailed(
+                "downloaded update file is empty".into(),
+            ));
+        }
+        if let Some(expected_size) = asset.size
+            && written != expected_size
+        {
+            return Err(UpdateError::DownloadFailed(format!(
+                "downloaded size mismatch: expected {expected_size}, got {written}"
+            )));
+        }
+        let actual = hasher.finalize();
+        let actual_hex = actual
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        if actual_hex != expected_sha.to_ascii_lowercase() {
+            return Err(UpdateError::DownloadFailed(format!(
+                "SHA-256 mismatch for {} (expected {expected_sha}, got {actual_hex})",
+                asset.name
+            )));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&temp, fs::Permissions::from_mode(0o755)).map_err(|err| {
+                UpdateError::InstallFailed(format!("cannot mark update executable: {err}"))
+            })?;
+        }
+        Ok(())
+    }
+    .await;
+    match result {
+        Ok(()) => Ok(temp),
+        Err(error) => {
+            let _ = fs::remove_file(&temp);
+            Err(error)
+        }
+    }
+}
+
+async fn fetch_latest_json(
+    client: &reqwest::Client,
+    url: &str,
+) -> Result<LatestJson, UpdateError> {
+    let (_, _, body) = fetch_bytes(client, url, 512 * 1024).await.map_err(|err| {
+        if matches!(err, UpdateError::NoCompatiblePackage(_)) {
+            UpdateError::NoUpdaterManifest(err.detail().to_string())
+        } else {
+            err
+        }
+    })?;
+    let text = String::from_utf8(body).map_err(|_| {
+        UpdateError::InvalidResponse("latest.json is not valid UTF-8".into())
+    })?;
+    serde_json::from_str(&text).map_err(|err| {
+        UpdateError::InvalidResponse(format!("invalid latest.json updater manifest: {err}"))
+    })
+}
+
+async fn install_update_with(
+    client: &reqwest::Client,
+    current: &str,
+    prefs: &UpdatePreferences,
+    method: &InstallMethod,
+    api_base: &str,
+    pubkey_b64: &str,
+) -> UpdateStatus {
+    let current_version = match semver::Version::parse(current) {
+        Ok(version) => version,
+        Err(err) => {
+            let error = UpdateError::InvalidResponse(format!(
+                "installed version '{current}' is not valid SemVer: {err}"
+            ));
+            return failed_view(current, method, prefs, &error);
+        }
+    };
+    let InstallMethod::AppImage(target) = method else {
+        let mut view = empty_view("available", current, method, prefs);
+        // Package managers own installation; never self-install deb/rpm/AUR/source.
         let error = UpdateError::InstallFailed(format!(
             "automatic installation is not available for '{}' installations; use the package manager or release page",
             method.label()
         ));
+        view.phase = "failed".into();
+        view.error_code = Some(error.code().into());
+        view.error_detail = Some(error.detail().into());
+        view.can_install = false;
         log_update(&format!(
             "install failed [{}]: {}",
             error.log_label(),
             error.detail()
         ));
-        let mut view = failed_view(current, &method, &error);
-        view.update_command = update_command_for(&method, None);
         return view;
     };
-    let client = match build_client(current, DOWNLOAD_TIMEOUT) {
-        Ok(client) => client,
-        Err(error) => return failed_view(current, &method, &error),
-    };
-    let base = api_base();
-    let result: Result<UpdateCheckView, UpdateError> = async {
-        let releases = fetch_releases(&client, lxhub_core::REPO_URL, &base).await?;
-        let current_version = semver::Version::parse(current).map_err(|err| {
-            UpdateError::InvalidResponse(format!("installed version is not SemVer: {err}"))
-        })?;
-        let selected = select_release(&current_version, releases)?;
+
+    let result: Result<UpdateStatus, UpdateError> = async {
+        let releases = fetch_releases(client, lxhub_core::REPO_URL, api_base).await?;
+        let selected = select_release(&current_version, releases, prefs.channel)?;
         if selected.version.cmp(&current_version) != Ordering::Greater {
-            let mut view = empty_view(current, &method);
-            view.status = "up_to_date".into();
+            let mut view = empty_view("up_to_date", current, method, prefs);
             view.latest_version = Some(selected.version.to_string());
             view.release_url = (!selected.release.html_url.trim().is_empty())
                 .then(|| selected.release.html_url.clone());
@@ -1381,7 +2400,7 @@ pub async fn install_update() -> UpdateCheckView {
         }
         let latest = selected.version.to_string();
         let release = selected.release;
-        let manifest = fetch_manifest(&client, &release).await?;
+        let manifest = fetch_manifest(client, &release).await?;
         if let Some(manifest) = manifest.as_ref()
             && manifest.version != latest
         {
@@ -1390,28 +2409,105 @@ pub async fn install_update() -> UpdateCheckView {
                 manifest.version
             )));
         }
-        let asset = resolve_asset(
-            &client,
-            &method,
-            current_arch(),
-            &release,
-            manifest.as_ref(),
-        )
-        .await?;
-        download_and_replace_appimage(&client, &asset, target).await?;
-        let mut view = empty_view(current, &method);
-        view.status = "installed_restart_required".into();
-        view.latest_version = Some(latest);
-        view.release_url = (!release.html_url.trim().is_empty()).then(|| release.html_url.clone());
+        let asset = resolve_asset(client, method, current_arch(), &release, manifest.as_ref()).await?;
+        let latest_json_url = release
+            .assets
+            .iter()
+            .find(|entry| entry.name == LATEST_JSON_NAME && !entry.download_url().trim().is_empty())
+            .map(|entry| entry.download_url().to_string())
+            .ok_or_else(|| {
+                UpdateError::NoUpdaterManifest(format!(
+                    "release {} does not publish {LATEST_JSON_NAME}",
+                    release.tag_name
+                ))
+            })?;
+        let latest_json = fetch_latest_json(client, &latest_json_url).await?;
+        let announced = parse_tag_version(&latest_json.version).ok_or_else(|| {
+            UpdateError::InvalidResponse(format!(
+                "latest.json has an invalid version '{}'",
+                latest_json.version
+            ))
+        })?;
+        if announced != selected.version {
+            return Err(UpdateError::InvalidResponse(format!(
+                "latest.json version {} does not match release {latest}",
+                latest_json.version
+            )));
+        }
+        let platform = latest_json.platforms.get(PLUGIN_TARGET).ok_or_else(|| {
+            UpdateError::NoUpdaterManifest(format!(
+                "latest.json has no entry for {PLUGIN_TARGET}"
+            ))
+        })?;
+        if platform.signature.trim().is_empty() || platform.url.trim().is_empty() {
+            return Err(UpdateError::NoUpdaterManifest(
+                "latest.json platform entry is missing signature or url".into(),
+            ));
+        }
+        if platform.url.trim() != asset.url.trim() {
+            return Err(UpdateError::InvalidResponse(
+                "latest.json download URL does not match the release asset URL".into(),
+            ));
+        }
+        let temp = download_asset_to_temp(client, &asset).await?;
+        let cleanup_temp = |path: &Path| {
+            let _ = fs::remove_file(path);
+        };
+        let bytes = match fs::read(&temp) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                cleanup_temp(&temp);
+                return Err(UpdateError::DownloadFailed(format!(
+                    "cannot read downloaded update: {err}"
+                )));
+            }
+        };
+        if let Err(error) =
+            verify_minisign_signature(&bytes, &platform.signature, pubkey_b64, &latest)
+        {
+            cleanup_temp(&temp);
+            return Err(error);
+        }
+        if let Err(error) = create_appimage_backup(target, current) {
+            cleanup_temp(&temp);
+            return Err(error);
+        }
+        if let Err(err) = fs::rename(&temp, target) {
+            cleanup_temp(&temp);
+            return Err(UpdateError::InstallFailed(format!(
+                "cannot replace {} atomically: {err}",
+                target.display()
+            )));
+        }
+        let mut view = empty_view("installed_restart_required", current, method, prefs);
+        view.latest_version = Some(latest.clone());
+        view.release_url = (!release.html_url.trim().is_empty())
+            .then(|| release.html_url.clone())
+            .or(latest_json.platforms.get(PLUGIN_TARGET).and(None));
         view.release_name = release
             .name
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
-        view.release_notes = truncate_notes(release.body.as_deref().unwrap_or(""));
-        view.asset_name = Some(asset.name);
+        view.release_notes = truncate_notes(release.body.as_deref().unwrap_or(""))
+            .or(latest_json.notes);
+        view.published_at = latest_json
+            .pub_date
+            .or_else(|| release.published_at.clone());
+        view.asset_name = Some(asset.name.clone());
         view.can_restart = true;
+        view.progress = UpdateProgress::new(
+            bytes.len() as u64,
+            Some(asset.size.unwrap_or(bytes.len() as u64)),
+        );
+        refresh_rollback_fields(&mut view, method);
+        log_update(&format!(
+            "installed AppImage update {} -> {} (sha256 {})",
+            target.display(),
+            latest,
+            asset.sha256.as_deref().unwrap_or("-")
+        ));
         Ok(view)
     }
     .await;
@@ -1424,8 +2520,909 @@ pub async fn install_update() -> UpdateCheckView {
                 error.log_label(),
                 error.detail()
             ));
-            failed_view(current, &method, &error)
+            failed_view(current, method, prefs, &error)
         }
+    }
+}
+
+async fn install_update_headless_with(
+    prefs: &UpdatePreferences,
+    pubkey_b64: &str,
+) -> UpdateStatus {
+    let current = env!("CARGO_PKG_VERSION");
+    let method = detect_install_method();
+    let client = match build_client(current, DOWNLOAD_TIMEOUT) {
+        Ok(client) => client,
+        Err(error) => return failed_view(current, &method, prefs, &error),
+    };
+    install_update_with(&client, current, prefs, &method, &api_base(), pubkey_b64).await
+}
+
+// ---------------------------------------------------------------------------
+// Rollback entry points
+// ---------------------------------------------------------------------------
+
+fn rollback_for_method(
+    current: &str,
+    prefs: &UpdatePreferences,
+    method: &InstallMethod,
+) -> UpdateStatus {
+    let InstallMethod::AppImage(target) = method else {
+        let error = UpdateError::RollbackUnavailable(format!(
+            "rollback for '{}' installations is handled by the package manager (reinstall the previous package version)",
+            method.label()
+        ));
+        log_update(&format!(
+            "rollback unavailable [{}]: {}",
+            error.log_label(),
+            error.detail()
+        ));
+        return failed_view(current, method, prefs, &error);
+    };
+    match rollback_appimage(target) {
+        Ok((_, version)) => {
+            let mut status = empty_view("installed_restart_required", current, method, prefs);
+            status.latest_version = Some(version);
+            status.can_restart = true;
+            status.progress = UpdateProgress::new(0, None);
+            refresh_rollback_fields(&mut status, method);
+            status
+        }
+        Err(error) => {
+            log_update(&format!(
+                "rollback failed [{}]: {}",
+                error.log_label(),
+                error.detail()
+            ));
+            failed_view(current, method, prefs, &error)
+        }
+    }
+}
+
+/// Headless rollback used by `--update-rollback`.
+pub fn rollback_update_headless() -> UpdateStatus {
+    let current = env!("CARGO_PKG_VERSION");
+    let prefs = load_preferences_or_default();
+    let method = detect_install_method();
+    rollback_for_method(current, &prefs, &method)
+}
+
+// ---------------------------------------------------------------------------
+// Tauri updater plugin helpers and manager
+// ---------------------------------------------------------------------------
+
+fn map_plugin_error(err: tauri_plugin_updater::Error) -> UpdateError {
+    use tauri_plugin_updater::Error as P;
+    let message = sanitize_detail(&err.to_string());
+    match err {
+        P::Minisign(_) | P::Base64(_) | P::SignatureUtf8(_) | P::SignedVersionMismatch { .. } => {
+            UpdateError::SignatureInvalid(message)
+        }
+        P::Network(_) | P::Reqwest(_) => UpdateError::DownloadFailed(message),
+        P::InsecureTransportProtocol
+        | P::ReleaseNotFound
+        | P::TargetNotFound(_)
+        | P::TargetsNotFound(_)
+        | P::Serialization(_) => UpdateError::InvalidResponse(message),
+        _ => UpdateError::InstallFailed(message),
+    }
+}
+
+fn plugin_updater(
+    app: &AppHandle,
+    latest_json_url: &str,
+    appimage_target: Option<&Path>,
+) -> Result<tauri_plugin_updater::Updater, UpdateError> {
+    let endpoint = tauri::Url::parse(latest_json_url.trim()).map_err(|err| {
+        UpdateError::InvalidResponse(format!("invalid updater endpoint URL: {err}"))
+    })?;
+    let mut builder = app
+        .updater_builder()
+        .pubkey(UPDATER_PUBKEY)
+        .endpoints(vec![endpoint])
+        .map_err(map_plugin_error)?
+        .timeout(DOWNLOAD_TIMEOUT);
+    if let Some(target) = appimage_target {
+        builder = builder.executable_path(target);
+    }
+    builder.build().map_err(map_plugin_error)
+}
+
+async fn plugin_check_update(
+    app: &AppHandle,
+    latest_json_url: &str,
+    appimage_target: &Path,
+    expected_version: &str,
+) -> Result<tauri_plugin_updater::Update, UpdateError> {
+    let updater = plugin_updater(app, latest_json_url, Some(appimage_target))?;
+    let update = updater.check().await.map_err(map_plugin_error)?;
+    let Some(update) = update else {
+        return Err(UpdateError::NoCompatiblePackage(format!(
+            "updater endpoint did not announce a newer version than {expected_version}"
+        )));
+    };
+    let announced = parse_tag_version(&update.version).ok_or_else(|| {
+        UpdateError::InvalidResponse(format!(
+            "updater announced an invalid version '{}'",
+            update.version
+        ))
+    })?;
+    let expected = parse_tag_version(expected_version).ok_or_else(|| {
+        UpdateError::InvalidResponse("expected update version is not valid SemVer".into())
+    })?;
+    if announced != expected {
+        return Err(UpdateError::InvalidResponse(format!(
+            "updater announced version {}, expected {expected_version}",
+            update.version
+        )));
+    }
+    Ok(update)
+}
+
+fn emit_update_status(app: Option<&AppHandle>, status: &UpdateStatus) {
+    if let Some(app) = app {
+        let _ = app.emit(UPDATE_EVENT, status);
+    }
+}
+
+struct BusyGuard<'a>(&'a AtomicBool);
+
+impl Drop for BusyGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, AtomicOrdering::SeqCst);
+    }
+}
+
+/// Shared in-app update state, background loop and Tauri commands backing store.
+pub struct UpdateManager {
+    status: Mutex<UpdateStatus>,
+    selected: Mutex<Option<SelectedInstall>>,
+    app: Mutex<Option<AppHandle>>,
+    cancel: AtomicBool,
+    busy: AtomicBool,
+    notified_version: Mutex<Option<String>>,
+}
+
+impl Default for UpdateManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl UpdateManager {
+    pub fn new() -> Self {
+        let prefs = load_preferences_or_default();
+        let current = env!("CARGO_PKG_VERSION").to_string();
+        let method = detect_install_method();
+        let mut status = empty_view("idle", &current, &method, &prefs);
+        if method.can_self_install()
+            && let Some(root) = cache_root()
+            && let Some((meta, path)) = read_cached_update_at(&root, &current)
+            && let Ok(meta_info) = fs::metadata(&path)
+        {
+            apply_cached_status(&mut status, &meta, meta_info.len());
+        }
+        refresh_rollback_fields(&mut status, &method);
+        Self {
+            status: Mutex::new(status),
+            selected: Mutex::new(None),
+            app: Mutex::new(None),
+            cancel: AtomicBool::new(false),
+            busy: AtomicBool::new(false),
+            notified_version: Mutex::new(None),
+        }
+    }
+
+    pub fn set_app(&self, app: AppHandle) {
+        if let Ok(mut slot) = self.app.lock() {
+            *slot = Some(app);
+        }
+    }
+
+    fn app_handle(&self) -> Option<AppHandle> {
+        self.app.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    pub fn snapshot(&self) -> UpdateStatus {
+        self.status
+            .lock()
+            .map(|status| status.clone())
+            .unwrap_or_else(|_| empty_view("failed", env!("CARGO_PKG_VERSION"), &InstallMethod::Unknown, &UpdatePreferences::default()))
+    }
+
+    fn preferences(&self) -> UpdatePreferences {
+        self.snapshot().prefs
+    }
+
+    fn emit_status(&self, status: &UpdateStatus) {
+        let app = self.app_handle();
+        emit_update_status(app.as_ref(), status);
+    }
+
+    fn update_status<F: FnOnce(&mut UpdateStatus)>(&self, f: F) -> UpdateStatus {
+        let updated = {
+            let mut guard = match self.status.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            f(&mut guard);
+            guard.clone()
+        };
+        self.emit_status(&updated);
+        updated
+    }
+
+    fn set_status(&self, status: UpdateStatus, selected: Option<SelectedInstall>) {
+        if let Ok(mut slot) = self.selected.lock() {
+            *slot = selected;
+        }
+        if let Ok(mut guard) = self.status.lock() {
+            *guard = status.clone();
+        }
+        self.emit_status(&status);
+    }
+
+    fn try_busy(&self) -> Option<BusyGuard<'_>> {
+        self.busy
+            .compare_exchange(false, true, AtomicOrdering::SeqCst, AtomicOrdering::SeqCst)
+            .ok()
+            .map(|_| BusyGuard(&self.busy))
+    }
+
+    fn report_progress(&self, downloaded: u64, total: Option<u64>) {
+        let updated = {
+            let mut guard = match self.status.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            guard.phase = "downloading".into();
+            guard.progress = UpdateProgress::new(downloaded, total);
+            guard.clone()
+        };
+        self.emit_status(&updated);
+    }
+
+    fn maybe_notify(&self, version: Option<&str>, phase: &str) {
+        if !matches!(phase, "available" | "downloaded") {
+            return;
+        }
+        let Some(version) = version else { return };
+        if self.app_handle().is_none() {
+            return;
+        }
+        let mut slot = match self.notified_version.lock() {
+            Ok(slot) => slot,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if slot.as_deref() == Some(version) {
+            return;
+        }
+        *slot = Some(version.to_string());
+        crate::desktop::spawn_notification(
+            "LX-Hub-Next update".into(),
+            format!("Version {version} is available."),
+        );
+    }
+
+    /// Runs an update check. Automatic checks honour `autoCheck`, `autoDownload`
+    /// and `autoInstall`; manual checks only refresh the status.
+    pub async fn check(self: &Arc<Self>, automatic: bool) -> UpdateStatus {
+        let prefs = self.preferences();
+        if automatic && !prefs.auto_check {
+            return self.snapshot();
+        }
+        let phase = self.snapshot().phase;
+        if matches!(
+            phase.as_str(),
+            "downloading" | "verifying" | "installing" | "rolling_back"
+        ) {
+            return self.snapshot();
+        }
+        self.update_status(|status| {
+            status.phase = "checking".into();
+            status.error_code = None;
+            status.error_detail = None;
+            status.can_restart = false;
+            status.progress = UpdateProgress::default();
+            status.prefs = prefs.clone();
+        });
+        let current = env!("CARGO_PKG_VERSION");
+        let method = detect_install_method();
+        let client = match build_client(current, CHECK_TIMEOUT) {
+            Ok(client) => client,
+            Err(error) => {
+                log_update(&format!(
+                    "check failed [{}]: {}",
+                    error.log_label(),
+                    error.detail()
+                ));
+                let status = failed_view(current, &method, &prefs, &error);
+                self.set_status(status.clone(), None);
+                return status;
+            }
+        };
+        let outcome = check_detailed(
+            &client,
+            current,
+            lxhub_core::REPO_URL,
+            &api_base(),
+            &method,
+            &prefs,
+        )
+        .await;
+        let mut status = outcome.status;
+        if status.phase == "available"
+            && let Some(selected) = outcome.selected.as_ref()
+            && let Some(root) = cache_root()
+            && let Some((meta, path)) = cached_version_for_root(&root, &selected.version)
+            && let Ok(info) = fs::metadata(&path)
+        {
+            apply_cached_status(&mut status, &meta, info.len());
+        }
+        refresh_rollback_fields(&mut status, &method);
+        let phase = status.phase.clone();
+        let latest = status.latest_version.clone();
+        let can_install = status.can_install;
+        self.set_status(status.clone(), outcome.selected);
+        self.maybe_notify(latest.as_deref(), &phase);
+        if automatic && phase == "available" && can_install {
+            if prefs.auto_install {
+                return self.install_update().await;
+            }
+            if prefs.auto_download {
+                return self.download_update().await;
+            }
+        }
+        status
+    }
+
+    pub fn start_background(self: &Arc<Self>, app: AppHandle) {
+        self.set_app(app);
+        let manager = self.clone();
+        let _ = std::thread::Builder::new()
+            .name("lxhub-update-check".into())
+            .spawn(move || {
+                std::thread::sleep(AUTO_CHECK_DELAY);
+                loop {
+                    let prefs = manager.preferences();
+                    if prefs.auto_check {
+                        let check_manager = manager.clone();
+                        let _ = tauri::async_runtime::block_on(check_manager.check(true));
+                    }
+                    std::thread::sleep(AUTO_CHECK_INTERVAL);
+                }
+            });
+    }
+
+    pub fn set_preferences(self: &Arc<Self>, prefs: UpdatePreferences) -> Result<UpdateStatus, String> {
+        save_preferences(&prefs)?;
+        let status = self.update_status(|status| {
+            status.prefs = prefs.clone();
+        });
+        Ok(status)
+    }
+
+    pub fn cancel_download(&self) -> UpdateStatus {
+        self.cancel.store(true, AtomicOrdering::SeqCst);
+        self.snapshot()
+    }
+
+    async fn plugin_download_and_store(
+        self: &Arc<Self>,
+        app: &AppHandle,
+        method: &InstallMethod,
+        selected: &SelectedInstall,
+        latest_json_url: &str,
+    ) -> Result<PathBuf, UpdateError> {
+        let InstallMethod::AppImage(target) = method else {
+            return Err(UpdateError::InstallFailed(
+                "only AppImage installations can self-update".into(),
+            ));
+        };
+        let update = plugin_check_update(app, latest_json_url, target, &selected.version).await?;
+        let signature = update.signature.clone();
+        self.cancel.store(false, AtomicOrdering::SeqCst);
+        let progress_manager = self.clone();
+        let mut downloaded: u64 = 0;
+        let mut last_percent: Option<u64> = None;
+        let mut last_emit = std::time::Instant::now();
+        let cancel_manager = self.clone();
+        let mut cancel_future = Box::pin(async move {
+            loop {
+                if cancel_manager.cancel.load(AtomicOrdering::SeqCst) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        });
+        let mut download_future = Box::pin(update.download(
+            move |chunk_len, total| {
+                downloaded += chunk_len as u64;
+                let percent = total
+                    .filter(|t| *t > 0)
+                    .map(|t| ((downloaded as f64 / t as f64) * 100.0).floor() as u64);
+                let emit = match percent {
+                    Some(percent) => {
+                        last_percent != Some(percent) && (percent > last_percent.unwrap_or(0) || last_emit.elapsed() >= Duration::from_millis(100))
+                    }
+                    None => last_emit.elapsed() >= Duration::from_millis(100),
+                };
+                if emit {
+                    last_percent = percent;
+                    last_emit = std::time::Instant::now();
+                    progress_manager.report_progress(downloaded, total);
+                }
+            },
+            || {},
+        ));
+        let result = tokio::select! {
+            result = &mut download_future => result.map_err(map_plugin_error),
+            _ = &mut cancel_future => Err(UpdateError::Cancelled),
+        };
+        drop(download_future);
+        let bytes = result?;
+        if bytes.len() < 4 || &bytes[..4] != b"\x7fELF" {
+            return Err(UpdateError::DownloadFailed(
+                "downloaded update is not a valid AppImage/ELF binary".into(),
+            ));
+        }
+        let expected_sha = selected.asset_sha256.as_deref().ok_or_else(|| {
+            UpdateError::InstallFailed(format!(
+                "no SHA-256 checksum is published for {}",
+                selected.asset_name.as_deref().unwrap_or("update asset")
+            ))
+        })?;
+        if !valid_sha256(expected_sha) {
+            return Err(UpdateError::InstallFailed(
+                "published SHA-256 checksum is malformed".into(),
+            ));
+        }
+        let actual_sha = sha256_hex(&bytes);
+        if actual_sha != expected_sha.to_ascii_lowercase() {
+            return Err(UpdateError::SignatureInvalid(format!(
+                "SHA-256 mismatch for {} (expected {expected_sha}, got {actual_sha})",
+                selected.asset_name.as_deref().unwrap_or("update asset")
+            )));
+        }
+        let root = cache_root().ok_or_else(|| {
+            UpdateError::InstallFailed("cannot locate the update cache directory".into())
+        })?;
+        let meta = CachedUpdateMeta {
+            version: selected.version.clone(),
+            notes: selected.notes.clone(),
+            release_url: selected.release_url.clone(),
+            release_name: selected.release_name.clone(),
+            published_at: selected.published_at.clone(),
+            asset_name: selected
+                .asset_name
+                .clone()
+                .unwrap_or_else(|| "LX-Hub-Next_amd64.AppImage".into()),
+            latest_json_url: Some(latest_json_url.to_string()),
+            sha256: Some(expected_sha.to_ascii_lowercase()),
+            signature: Some(signature),
+        };
+        write_cache_entry(&root, &meta, &bytes)
+    }
+
+    /// Downloads the AppImage update into the persistent cache with progress.
+    pub async fn download_update(self: &Arc<Self>) -> UpdateStatus {
+        let Some(_guard) = self.try_busy() else {
+            return self.snapshot();
+        };
+        let prefs = self.preferences();
+        let current = env!("CARGO_PKG_VERSION");
+        let method = detect_install_method();
+        self.update_status(|status| {
+            status.phase = "checking".into();
+            status.prefs = prefs.clone();
+            status.error_code = None;
+            status.error_detail = None;
+            status.progress = UpdateProgress::default();
+        });
+        let client = match build_client(current, DOWNLOAD_TIMEOUT) {
+            Ok(client) => client,
+            Err(error) => {
+                let status = failed_view(current, &method, &prefs, &error);
+                self.set_status(status.clone(), None);
+                return status;
+            }
+        };
+        let outcome = check_detailed(
+            &client,
+            current,
+            lxhub_core::REPO_URL,
+            &api_base(),
+            &method,
+            &prefs,
+        )
+        .await;
+        let mut status = outcome.status;
+        refresh_rollback_fields(&mut status, &method);
+        if status.phase != "available" {
+            self.set_status(status.clone(), outcome.selected);
+            return status;
+        }
+        let Some(selected) = outcome.selected.clone() else {
+            self.set_status(status, None);
+            return self.snapshot();
+        };
+        if !status.can_install {
+            // Package-manager installs report the command and never self-install.
+            self.set_status(status.clone(), outcome.selected);
+            return status;
+        }
+        if let Some(root) = cache_root()
+            && let Some((meta, path)) = cached_version_for_root(&root, &selected.version)
+            && let Ok(info) = fs::metadata(&path)
+        {
+            apply_cached_status(&mut status, &meta, info.len());
+            self.set_status(status.clone(), outcome.selected);
+            return status;
+        }
+        let Some(app) = self.app_handle() else {
+            let error = UpdateError::InstallFailed(
+                "the updater plugin requires the running application window".into(),
+            );
+            let failed = failed_view(current, &method, &prefs, &error);
+            self.set_status(failed.clone(), None);
+            return failed;
+        };
+        let Some(latest_json_url) = selected.latest_json_url.clone() else {
+            let error = UpdateError::NoUpdaterManifest(
+                "release does not publish latest.json".into(),
+            );
+            let failed = failed_view(current, &method, &prefs, &error);
+            self.set_status(failed.clone(), None);
+            return failed;
+        };
+        self.update_status(|entry| {
+            entry.phase = "downloading".into();
+            entry.latest_version = Some(selected.version.clone());
+            entry.release_notes = selected.notes.clone();
+            entry.release_url = selected.release_url.clone();
+            entry.release_name = selected.release_name.clone();
+            entry.published_at = selected.published_at.clone();
+            entry.asset_name = selected.asset_name.clone();
+            entry.can_install = true;
+            entry.progress = UpdateProgress::default();
+            entry.error_code = None;
+            entry.error_detail = None;
+        });
+        if let Ok(mut slot) = self.selected.lock() {
+            *slot = Some(selected.clone());
+        }
+        match self
+            .plugin_download_and_store(&app, &method, &selected, &latest_json_url)
+            .await
+        {
+            Ok(path) => {
+                let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                let mut done = self.snapshot();
+                done.phase = "downloaded".into();
+                done.can_install = true;
+                done.error_code = None;
+                done.error_detail = None;
+                done.progress = UpdateProgress::new(size, Some(size));
+                refresh_rollback_fields(&mut done, &method);
+                self.set_status(done.clone(), Some(selected));
+                done
+            }
+            Err(error) => {
+                log_update(&format!(
+                    "download failed [{}]: {}",
+                    error.log_label(),
+                    error.detail()
+                ));
+                let mut failed = failed_view(current, &method, &prefs, &error);
+                if matches!(error, UpdateError::Cancelled) {
+                    failed.phase = "cancelled".into();
+                    failed.error_code = Some("cancelled".into());
+                    failed.error_detail = Some("update download cancelled".into());
+                } else {
+                    // Keep the discovered update visible beside the error.
+                    failed.latest_version = Some(selected.version.clone());
+                    failed.release_notes = selected.notes.clone();
+                    failed.release_url = selected.release_url.clone();
+                    failed.release_name = selected.release_name.clone();
+                    failed.asset_name = selected.asset_name.clone();
+                    failed.can_install = true;
+                }
+                failed.progress = self.snapshot().progress;
+                self.set_status(failed.clone(), None);
+                failed
+            }
+        }
+    }
+
+    /// Installs the selected AppImage update using `tauri-plugin-updater`.
+    pub async fn install_update(self: &Arc<Self>) -> UpdateStatus {
+        let Some(_guard) = self.try_busy() else {
+            return self.snapshot();
+        };
+        let prefs = self.preferences();
+        let current = env!("CARGO_PKG_VERSION");
+        let method = detect_install_method();
+        self.update_status(|status| {
+            status.phase = "checking".into();
+            status.prefs = prefs.clone();
+            status.error_code = None;
+            status.error_detail = None;
+            status.progress = UpdateProgress::default();
+        });
+        let client = match build_client(current, DOWNLOAD_TIMEOUT) {
+            Ok(client) => client,
+            Err(error) => {
+                let status = failed_view(current, &method, &prefs, &error);
+                self.set_status(status.clone(), None);
+                return status;
+            }
+        };
+        let outcome = check_detailed(
+            &client,
+            current,
+            lxhub_core::REPO_URL,
+            &api_base(),
+            &method,
+            &prefs,
+        )
+        .await;
+        let mut status = outcome.status;
+        refresh_rollback_fields(&mut status, &method);
+        if status.phase == "up_to_date" || status.phase == "failed" {
+            self.set_status(status.clone(), outcome.selected);
+            return status;
+        }
+        if !method.can_self_install() {
+            let error = UpdateError::InstallFailed(format!(
+                "automatic installation is not available for '{}' installations; use the package manager or release page",
+                method.label()
+            ));
+            let mut failed = failed_view(current, &method, &prefs, &error);
+            failed.latest_version = status.latest_version.clone();
+            failed.release_url = status.release_url.clone();
+            failed.release_name = status.release_name.clone();
+            failed.release_notes = status.release_notes.clone();
+            failed.published_at = status.published_at.clone();
+            failed.asset_name = status.asset_name.clone();
+            failed.update_command = status.update_command.clone();
+            failed.can_install = false;
+            log_update(&format!(
+                "install failed [{}]: {}",
+                error.log_label(),
+                error.detail()
+            ));
+            self.set_status(failed.clone(), None);
+            return failed;
+        }
+        let Some(selected) = outcome.selected.clone() else {
+            self.set_status(status, outcome.selected);
+            return self.snapshot();
+        };
+        if !status.can_install {
+            let error = UpdateError::NoUpdaterManifest(
+                "release does not publish latest.json and a matching .sig signature".into(),
+            );
+            let failed = failed_view(current, &method, &prefs, &error);
+            self.set_status(failed.clone(), None);
+            return failed;
+        }
+        let Some(app) = self.app_handle() else {
+            let error = UpdateError::InstallFailed(
+                "the updater plugin requires the running application window".into(),
+            );
+            let failed = failed_view(current, &method, &prefs, &error);
+            self.set_status(failed.clone(), None);
+            return failed;
+        };
+        let InstallMethod::AppImage(target) = &method else {
+            unreachable!("can_self_install only allows AppImage");
+        };
+        let target = target.clone();
+        let Some(latest_json_url) = selected.latest_json_url.clone() else {
+            let error = UpdateError::NoUpdaterManifest(
+                "release does not publish latest.json".into(),
+            );
+            let failed = failed_view(current, &method, &prefs, &error);
+            self.set_status(failed.clone(), None);
+            return failed;
+        };
+        let update = match plugin_check_update(&app, &latest_json_url, &target, &selected.version).await {
+            Ok(update) => update,
+            Err(error) => {
+                log_update(&format!(
+                    "install failed [{}]: {}",
+                    error.log_label(),
+                    error.detail()
+                ));
+                let failed = failed_view(current, &method, &prefs, &error);
+                self.set_status(failed.clone(), None);
+                return failed;
+            }
+        };
+        // Use the cached package when present; otherwise download it now.
+        let cache_root = cache_root();
+        let cached = cache_root
+            .as_ref()
+            .and_then(|root| cached_version_for_root(root, &selected.version));
+        let bytes = if let Some((meta, path)) = cached.as_ref() {
+            if meta.version == selected.version {
+                match fs::read(path) {
+                    Ok(bytes) => bytes,
+                    Err(err) => {
+                        let error = UpdateError::InstallFailed(format!(
+                            "cannot read cached update {}: {err}",
+                            path.display()
+                        ));
+                        let failed = failed_view(current, &method, &prefs, &error);
+                        self.set_status(failed.clone(), None);
+                        return failed;
+                    }
+                }
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
+        let bytes = if bytes.is_empty() {
+            self.update_status(|entry| {
+                entry.phase = "downloading".into();
+                entry.latest_version = Some(selected.version.clone());
+                entry.release_notes = selected.notes.clone();
+                entry.release_url = selected.release_url.clone();
+                entry.release_name = selected.release_name.clone();
+                entry.published_at = selected.published_at.clone();
+                entry.asset_name = selected.asset_name.clone();
+                entry.progress = UpdateProgress::default();
+            });
+            match self
+                .plugin_download_and_store(&app, &method, &selected, &latest_json_url)
+                .await
+            {
+                Ok(path) => match fs::read(&path) {
+                    Ok(bytes) => bytes,
+                    Err(err) => {
+                        let error = UpdateError::InstallFailed(format!(
+                            "cannot read downloaded update: {err}"
+                        ));
+                        let failed = failed_view(current, &method, &prefs, &error);
+                        self.set_status(failed.clone(), None);
+                        return failed;
+                    }
+                },
+                Err(error) => {
+                    log_update(&format!(
+                        "install download failed [{}]: {}",
+                        error.log_label(),
+                        error.detail()
+                    ));
+                    let mut failed = failed_view(current, &method, &prefs, &error);
+                    if matches!(error, UpdateError::Cancelled) {
+                        failed.phase = "cancelled".into();
+                        failed.error_code = Some("cancelled".into());
+                        failed.error_detail = Some("update download cancelled".into());
+                    }
+                    self.set_status(failed.clone(), None);
+                    return failed;
+                }
+            }
+        } else {
+            bytes
+        };
+        self.update_status(|entry| {
+            entry.phase = "verifying".into();
+            entry.progress = UpdateProgress::new(bytes.len() as u64, Some(bytes.len() as u64));
+        });
+        if let Err(error) = update.verify(&bytes) {
+            let mapped = map_plugin_error(error);
+            if let Some(root) = cache_root.as_ref() {
+                remove_cache_version(root, &selected.version);
+            }
+            log_update(&format!(
+                "signature verification failed [{}]: {}",
+                mapped.log_label(),
+                mapped.detail()
+            ));
+            let failed = failed_view(current, &method, &prefs, &mapped);
+            self.set_status(failed.clone(), None);
+            return failed;
+        }
+        if let Some(expected_sha) = selected.asset_sha256.as_deref() {
+            let actual = sha256_hex(&bytes);
+            if actual != expected_sha.to_ascii_lowercase() {
+                if let Some(root) = cache_root.as_ref() {
+                    remove_cache_version(root, &selected.version);
+                }
+                let error = UpdateError::SignatureInvalid(format!(
+                    "SHA-256 mismatch for {} (expected {expected_sha}, got {actual})",
+                    selected.asset_name.as_deref().unwrap_or("update asset")
+                ));
+                let failed = failed_view(current, &method, &prefs, &error);
+                self.set_status(failed.clone(), None);
+                return failed;
+            }
+        }
+        if bytes.len() < 4 || &bytes[..4] != b"\x7fELF" {
+            if let Some(root) = cache_root.as_ref() {
+                remove_cache_version(root, &selected.version);
+            }
+            let error = UpdateError::SignatureInvalid(
+                "downloaded update is not a valid AppImage/ELF binary".into(),
+            );
+            let failed = failed_view(current, &method, &prefs, &error);
+            self.set_status(failed.clone(), None);
+            return failed;
+        }
+        // Back up the running AppImage before the plugin replaces it.
+        let backup_target = if let InstallMethod::AppImage(path) = &method {
+            path.clone()
+        } else {
+            target.clone()
+        };
+        if let Err(error) = create_appimage_backup(&backup_target, current) {
+            log_update(&format!(
+                "install failed [{}]: {}",
+                error.log_label(),
+                error.detail()
+            ));
+            let failed = failed_view(current, &method, &prefs, &error);
+            self.set_status(failed.clone(), None);
+            return failed;
+        }
+        self.update_status(|entry| {
+            entry.phase = "installing".into();
+            entry.progress = UpdateProgress::new(bytes.len() as u64, Some(bytes.len() as u64));
+        });
+        if let Err(error) = update.install(&bytes) {
+            let mapped = map_plugin_error(error);
+            log_update(&format!(
+                "install failed [{}]: {}",
+                mapped.log_label(),
+                mapped.detail()
+            ));
+            let failed = failed_view(current, &method, &prefs, &mapped);
+            self.set_status(failed.clone(), None);
+            return failed;
+        }
+        if let Some(root) = cache_root.as_ref() {
+            remove_cache_version(root, &selected.version);
+        }
+        let mut installed = empty_view("installed_restart_required", current, &method, &prefs);
+        installed.latest_version = Some(selected.version.clone());
+        installed.release_url = selected.release_url.clone();
+        installed.release_name = selected.release_name.clone();
+        installed.release_notes = selected.notes.clone();
+        installed.published_at = selected.published_at.clone();
+        installed.asset_name = selected.asset_name.clone();
+        installed.can_restart = true;
+        installed.progress = UpdateProgress::new(bytes.len() as u64, Some(bytes.len() as u64));
+        refresh_rollback_fields(&mut installed, &method);
+        self.set_status(installed.clone(), None);
+        log_update(&format!(
+            "installed AppImage update {} -> {} via tauri-plugin-updater",
+            target.display(),
+            selected.version
+        ));
+        installed
+    }
+
+    /// Restores the previous AppImage version from the sibling backup.
+    pub fn rollback_update(self: &Arc<Self>) -> UpdateStatus {
+        let Some(_guard) = self.try_busy() else {
+            return self.snapshot();
+        };
+        let prefs = self.preferences();
+        let current = env!("CARGO_PKG_VERSION");
+        let method = detect_install_method();
+        self.update_status(|status| {
+            status.phase = "rolling_back".into();
+            status.prefs = prefs.clone();
+            status.error_code = None;
+            status.error_detail = None;
+        });
+        let status = rollback_for_method(current, &prefs, &method);
+        self.set_status(status.clone(), None);
+        status
     }
 }
 
@@ -1464,6 +3461,14 @@ mod tests {
 
     const REPO: &str = "https://github.com/Atom-66/LX-Hub-Next";
 
+    // Test-only minisign key and signature for `sample_elf()` version 0.1.3.
+    const TEST_PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDJGNUU2MkY4RkRFNkVFQUQKUldTdDd1YjkrR0plTCtJQlpPVDlvNktYVERDMTJNeXNZVjdLREJQZ05Ib3FWOHRkMVBGNEtrNSsK";
+    const TEST_SIG: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdDd1YjkrR0plTDV0SkNUV2Q5dDJFd2Z5eTBhMnJYcy9wTTJHb1pxWlYwS0pIQ2hOQ0JXaTJOMndOcTEvODluSElYRmc0TTBaYWxhSnBVTmduYktuZG9HQnRrMDhxU2djPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3OTc1NTc1CWZpbGU6c2FtcGxlLmJpbgl2ZXJzaW9uOjAuMS4zCmhYQ1lCcWVwcTljZFh5K2FiTm5MMkdvMnF5ZGJTZ1VNaEMxK1lQS29nQndzV2tOTTUvTmcveUcxWXZMa0VncjFrVUc0K3I1UTNsVFJpdHEyVUJaV0JRPT0K";
+
+    fn prefs() -> UpdatePreferences {
+        UpdatePreferences::default()
+    }
+
     #[test]
     fn repository_url_is_validated() {
         assert_eq!(
@@ -1494,7 +3499,7 @@ mod tests {
             release("v0.1.2", false, false),
             release("0.1.0", false, false),
         ];
-        let selected = select_release(&current, releases).unwrap();
+        let selected = select_release(&current, releases, ReleaseChannel::Stable).unwrap();
         assert_eq!(selected.version.to_string(), "0.1.3");
     }
 
@@ -1506,8 +3511,22 @@ mod tests {
             release("v2.0.0-rc.1", true, false),
             release("v0.2.0", false, false),
         ];
-        let selected = select_release(&current, releases).unwrap();
+        let selected = select_release(&current, releases, ReleaseChannel::Stable).unwrap();
         assert_eq!(selected.version.to_string(), "0.2.0");
+    }
+
+    #[test]
+    fn prerelease_channel_selects_newest_prerelease() {
+        let current = parse_tag_version("0.1.1").unwrap();
+        let releases = vec![
+            release("v0.2.0", false, false),
+            release("v0.3.0-rc.1", true, false),
+            release("v0.4.0", true, true),
+        ];
+        let stable = select_release(&current, releases.clone(), ReleaseChannel::Stable).unwrap();
+        assert_eq!(stable.version.to_string(), "0.2.0");
+        let pre = select_release(&current, releases, ReleaseChannel::Prerelease).unwrap();
+        assert_eq!(pre.version.to_string(), "0.3.0-rc.1");
     }
 
     #[test]
@@ -1517,16 +3536,21 @@ mod tests {
             release("v0.2.0-rc.2", true, false),
             release("v0.1.9", false, false),
         ];
-        let selected = select_release(&current, releases).unwrap();
+        let selected = select_release(&current, releases, ReleaseChannel::Prerelease).unwrap();
         assert_eq!(selected.version.to_string(), "0.2.0-rc.2");
     }
 
     #[test]
     fn no_published_releases_is_its_own_error() {
         let current = parse_tag_version("0.1.1").unwrap();
-        let err = select_release(&current, vec![]).unwrap_err();
+        let err = select_release(&current, vec![], ReleaseChannel::Stable).unwrap_err();
         assert_eq!(err.code(), "no_releases");
-        let err = select_release(&current, vec![release("v2.0.0-rc.1", true, false)]).unwrap_err();
+        let err = select_release(
+            &current,
+            vec![release("v2.0.0-rc.1", true, false)],
+            ReleaseChannel::Stable,
+        )
+        .unwrap_err();
         assert_eq!(err.code(), "no_releases");
     }
 
@@ -1646,6 +3670,7 @@ mod tests {
                 variant: "linux_appimage".into(),
                 sha256: "b".repeat(64),
                 size: 1000,
+                signature: None,
             }],
         };
         let selected =
@@ -1817,8 +3842,36 @@ mod tests {
         .into_bytes()
     }
 
-    fn mock_release_payload(base: &str, asset_name: &str, asset_size: u64) -> Vec<u8> {
-        let manifest = manifest_json("0.1.3", asset_name, asset_size, &"0".repeat(64));
+    fn latest_json_payload(
+        base: &str,
+        version: &str,
+        asset_name: &str,
+        signature: &str,
+    ) -> Vec<u8> {
+        serde_json::json!({
+            "version": version,
+            "notes": "Updater fixes",
+            "pub_date": "2026-12-22T00:00:00Z",
+            "platforms": {
+                "linux-x86_64": {
+                    "signature": signature,
+                    "url": format!("{base}/asset/{asset_name}")
+                }
+            }
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    fn mock_release_payload(
+        base: &str,
+        asset_name: &str,
+        asset_size: u64,
+        sha: &str,
+        signature: &str,
+    ) -> Vec<u8> {
+        let manifest = manifest_json("0.1.3", asset_name, asset_size, sha);
+        let latest = latest_json_payload(base, "0.1.3", asset_name, signature);
         serde_json::to_vec(&serde_json::json!([{
             "tag_name": "v0.1.3",
             "name": "LX-Hub-Next 0.1.3",
@@ -1833,6 +3886,18 @@ mod tests {
                     "size": asset_size,
                     "url": format!("{base}/asset/{asset_name}"),
                     "browser_download_url": format!("{base}/asset/{asset_name}")
+                },
+                {
+                    "name": format!("{asset_name}.sig"),
+                    "size": signature.len(),
+                    "url": format!("{base}/asset/{asset_name}.sig"),
+                    "browser_download_url": format!("{base}/asset/{asset_name}.sig")
+                },
+                {
+                    "name": "latest.json",
+                    "size": latest.len(),
+                    "url": format!("{base}/latest.json"),
+                    "browser_download_url": format!("{base}/latest.json")
                 },
                 {
                     "name": "update-manifest.json",
@@ -1871,6 +3936,8 @@ mod tests {
                     base,
                     "LX-Hub-Next_0.1.3_amd64.AppImage",
                     elf_for_server.len() as u64,
+                    &sha_for_server,
+                    TEST_SIG,
                 ),
             ),
             "/manifest" => (
@@ -1881,6 +3948,16 @@ mod tests {
                     "LX-Hub-Next_0.1.3_amd64.AppImage",
                     elf_for_server.len() as u64,
                     &sha_for_server,
+                ),
+            ),
+            "/latest.json" => (
+                200,
+                vec![],
+                latest_json_payload(
+                    base,
+                    "0.1.3",
+                    "LX-Hub-Next_0.1.3_amd64.AppImage",
+                    TEST_SIG,
                 ),
             ),
             "/sums" => (
@@ -1901,8 +3978,9 @@ mod tests {
             REPO,
             &server.base,
             &method,
+            &prefs(),
         ));
-        assert_eq!(check.status, "available");
+        assert_eq!(check.phase, "available");
         assert_eq!(check.latest_version.as_deref(), Some("0.1.3"));
         assert_eq!(check.error_code, None);
         assert!(check.can_install);
@@ -1919,10 +3997,11 @@ mod tests {
             REPO,
             &server.base,
             &method,
+            &prefs(),
         ));
-        assert_eq!(up_to_date.status, "up_to_date");
+        assert_eq!(up_to_date.phase, "up_to_date");
 
-        // Deb install gets the deb asset and a package manager command.
+        // Deb install selects the deb asset instead of the AppImage.
         let deb_client = build_client("0.1.1", CHECK_TIMEOUT).unwrap();
         let deb_view = tauri::async_runtime::block_on(check_with(
             &deb_client,
@@ -1930,8 +4009,9 @@ mod tests {
             REPO,
             &server.base,
             &InstallMethod::Deb,
+            &prefs(),
         ));
-        assert_eq!(deb_view.status, "failed");
+        assert_eq!(deb_view.phase, "failed");
         assert_eq!(
             deb_view.error_code.as_deref(),
             Some("no_compatible_package")
@@ -1956,8 +4036,9 @@ mod tests {
                 REPO,
                 &server.base,
                 &method,
+                &prefs(),
             ));
-            assert_eq!(view.status, "available", "{method:?}");
+            assert_eq!(view.phase, "available", "{method:?}");
             assert_eq!(view.error_code, None);
             assert!(!view.can_install);
             assert!(view.release_notes.is_some());
@@ -1980,8 +4061,9 @@ mod tests {
             REPO,
             &server.base,
             &InstallMethod::Unknown,
+            &prefs(),
         ));
-        assert_eq!(unknown.status, "available");
+        assert_eq!(unknown.phase, "available");
         assert_eq!(
             unknown.update_command.as_deref(),
             Some("Download the package from the release page")
@@ -1997,8 +4079,12 @@ mod tests {
         let install_method = InstallMethod::AppImage(target.clone());
         let installed = tauri::async_runtime::block_on(async {
             let releases = fetch_releases(&client, REPO, &server.base).await.unwrap();
-            let selected =
-                select_release(&semver::Version::parse("0.1.1").unwrap(), releases).unwrap();
+            let selected = select_release(
+                &semver::Version::parse("0.1.1").unwrap(),
+                releases,
+                ReleaseChannel::Stable,
+            )
+            .unwrap();
             let release = selected.release;
             let manifest = fetch_manifest(&client, &release).await.unwrap();
             let asset = resolve_asset(
@@ -2062,8 +4148,9 @@ mod tests {
             REPO,
             &empty_server.base,
             &InstallMethod::Deb,
+            &prefs(),
         ));
-        assert_eq!(view.status, "failed");
+        assert_eq!(view.phase, "failed");
         assert_eq!(view.error_code.as_deref(), Some("no_releases"));
 
         let rate_server = start_mock(|_, _| {
@@ -2079,6 +4166,7 @@ mod tests {
             REPO,
             &rate_server.base,
             &InstallMethod::Deb,
+            &prefs(),
         ));
         assert_eq!(view.error_code.as_deref(), Some("rate_limited"));
 
@@ -2089,6 +4177,7 @@ mod tests {
             REPO,
             &not_found.base,
             &InstallMethod::Deb,
+            &prefs(),
         ));
         assert_eq!(view.error_code.as_deref(), Some("invalid_repository"));
 
@@ -2099,6 +4188,7 @@ mod tests {
             REPO,
             &invalid.base,
             &InstallMethod::Deb,
+            &prefs(),
         ));
         assert_eq!(view.error_code.as_deref(), Some("invalid_response"));
     }
@@ -2121,8 +4211,9 @@ mod tests {
             REPO,
             &redirect_server.base,
             &InstallMethod::Deb,
+            &prefs(),
         ));
-        assert_eq!(view.status, "failed");
+        assert_eq!(view.phase, "failed");
         assert_eq!(view.error_code.as_deref(), Some("no_releases"));
     }
 
@@ -2139,11 +4230,340 @@ mod tests {
             lxhub_core::REPO_URL,
             &api_base(),
             &method,
+            &prefs(),
         ));
         println!(
             "live update check: {}",
             serde_json::to_string_pretty(&view).unwrap()
         );
-        assert_ne!(view.status, "failed", "{:?}", view.error_detail);
+        assert_ne!(view.phase, "failed", "{:?}", view.error_detail);
+    }
+
+    fn unique_temp_dir(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!("lxhub-update-{tag}-{}-{nanos}", std::process::id()))
+    }
+
+    #[test]
+    fn settings_roundtrip_and_validation() {
+        let dir = unique_temp_dir("settings");
+        let path = dir.join("updates.json");
+        assert_eq!(load_preferences_from(&path).unwrap(), prefs());
+        let custom = UpdatePreferences {
+            auto_check: false,
+            auto_download: true,
+            auto_install: false,
+            channel: ReleaseChannel::Prerelease,
+        };
+        save_preferences_to(&path, &custom).unwrap();
+        assert_eq!(load_preferences_from(&path).unwrap(), custom);
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"autoCheck\": false"));
+        assert!(text.contains("\"channel\": \"prerelease\""));
+        assert!(
+            fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .all(|entry| !entry.file_name().to_string_lossy().ends_with(".part"))
+        );
+        let err = parse_preferences(r#"{"channel":"nightly"}"#).unwrap_err();
+        assert!(err.contains("invalid update settings"));
+        fs::write(&path, r#"{"channel":"invalid"}"#).unwrap();
+        assert!(load_preferences_from(&path).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn minisign_signature_validation_rejects_tampering_and_wrong_version() {
+        let elf = sample_elf();
+        verify_minisign_signature(&elf, TEST_SIG, TEST_PUBKEY, "0.1.3").unwrap();
+        let mut tampered = elf.clone();
+        tampered[100] = 0x42;
+        assert_eq!(
+            verify_minisign_signature(&tampered, TEST_SIG, TEST_PUBKEY, "0.1.3")
+                .unwrap_err()
+                .code(),
+            "signature_invalid"
+        );
+        assert_eq!(
+            verify_minisign_signature(&elf, TEST_SIG, TEST_PUBKEY, "0.1.4")
+                .unwrap_err()
+                .code(),
+            "signature_invalid"
+        );
+        assert_eq!(
+            verify_minisign_signature(&elf, TEST_SIG, UPDATER_PUBKEY, "0.1.3")
+                .unwrap_err()
+                .code(),
+            "signature_invalid"
+        );
+        assert_eq!(
+            verify_minisign_signature(&elf, "not-base64!!!", TEST_PUBKEY, "0.1.3")
+                .unwrap_err()
+                .code(),
+            "signature_invalid"
+        );
+    }
+
+    #[test]
+    fn rollback_restores_backup_appimage_atomically() {
+        let dir = unique_temp_dir("rollback");
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("LX-Hub-Next.AppImage");
+        let old: Vec<u8> = {
+            let mut b = sample_elf();
+            b[200] = 1;
+            b
+        };
+        let new: Vec<u8> = {
+            let mut b = sample_elf();
+            b[200] = 2;
+            b
+        };
+        fs::write(&target, &old).unwrap();
+        let backup = create_appimage_backup(&target, "0.1.1").unwrap();
+        assert!(backup.exists());
+        assert_eq!(fs::read(&backup).unwrap(), old);
+        fs::write(&target, &new).unwrap();
+        let (found, version) = find_rollback_backup(&target).unwrap();
+        assert_eq!(found, backup);
+        assert_eq!(version, "0.1.1");
+        let (_, restored_version) = rollback_appimage(&target).unwrap();
+        assert_eq!(restored_version, "0.1.1");
+        assert_eq!(fs::read(&target).unwrap(), old);
+        assert!(!backup.exists());
+        assert!(find_rollback_backup(&target).is_none());
+        let deb_status = rollback_for_method("0.1.1", &prefs(), &InstallMethod::Deb);
+        assert_eq!(deb_status.phase, "failed");
+        assert_eq!(
+            deb_status.error_code.as_deref(),
+            Some("rollback_unavailable")
+        );
+        assert!(!deb_status.rollback_available);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cache_entry_roundtrip_reports_downloaded_status() {
+        let dir = unique_temp_dir("cache");
+        let elf = sample_elf();
+        let meta = CachedUpdateMeta {
+            version: "0.1.3".into(),
+            notes: Some("notes".into()),
+            release_url: Some("https://example.test/release".into()),
+            release_name: Some("LX-Hub-Next 0.1.3".into()),
+            published_at: None,
+            asset_name: "LX-Hub-Next_0.1.3_amd64.AppImage".into(),
+            latest_json_url: Some("https://example.test/latest.json".into()),
+            sha256: Some(sha256_hex(&elf)),
+            signature: Some(TEST_SIG.into()),
+        };
+        let package = write_cache_entry(&dir, &meta, &elf).unwrap();
+        assert!(package.exists());
+        assert!(package.starts_with(&dir));
+        let (loaded_meta, loaded_path) = read_cached_update_at(&dir, "0.1.1").unwrap();
+        assert_eq!(loaded_path, package);
+        assert_eq!(loaded_meta.version, "0.1.3");
+        assert!(read_cached_update_at(&dir, "0.1.3").is_none());
+        let mut status = empty_view(
+            "available",
+            "0.1.1",
+            &InstallMethod::AppImage(PathBuf::from("/tmp/LX-Hub.AppImage")),
+            &prefs(),
+        );
+        apply_cached_status(&mut status, &loaded_meta, elf.len() as u64);
+        assert_eq!(status.phase, "downloaded");
+        assert_eq!(status.progress.percent, Some(100.0));
+        remove_cache_version(&dir, "0.1.3");
+        assert!(read_cached_update_at(&dir, "0.1.1").is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn mock_install_server(
+        elf: Vec<u8>,
+        sha: String,
+        signature: String,
+        advertised_asset_size: u64,
+    ) -> MockServer {
+        let asset_name = "LX-Hub-Next_0.1.3_amd64.AppImage";
+        start_mock(move |path, base| match path {
+            p if p.starts_with("/repos/Atom-66/LX-Hub-Next/releases") => (
+                200,
+                vec![("Content-Type".into(), "application/json".into())],
+                mock_release_payload(base, asset_name, advertised_asset_size, &sha, &signature),
+            ),
+            "/manifest" => (
+                200,
+                vec![],
+                manifest_json("0.1.3", asset_name, advertised_asset_size, &sha),
+            ),
+            "/latest.json" => (
+                200,
+                vec![],
+                latest_json_payload(base, "0.1.3", asset_name, &signature),
+            ),
+            "/sums" => (
+                200,
+                vec![],
+                format!("{sha}  {asset_name}\n").into_bytes(),
+            ),
+            p if p.starts_with("/asset/") && p.ends_with(".sig") => {
+                (200, vec![], signature.clone().into_bytes())
+            }
+            p if p.starts_with("/asset/") => (200, vec![], elf.clone()),
+            _ => (404, vec![], b"{\"message\":\"Not Found\"}".to_vec()),
+        })
+    }
+
+    #[test]
+    fn headless_install_verifies_signature_and_creates_backup() {
+        let dir = unique_temp_dir("install");
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("LX-Hub-Next.AppImage");
+        let old = {
+            let mut b = sample_elf();
+            b[300] = 9;
+            b
+        };
+        let new = sample_elf();
+        fs::write(&target, &old).unwrap();
+        let sha = sha256_hex(&new);
+        let server = mock_install_server(new.clone(), sha, TEST_SIG.into(), new.len() as u64);
+        let client = build_client("0.1.1", DOWNLOAD_TIMEOUT).unwrap();
+        let status = tauri::async_runtime::block_on(install_update_with(
+            &client,
+            "0.1.1",
+            &prefs(),
+            &InstallMethod::AppImage(target.clone()),
+            &server.base,
+            TEST_PUBKEY,
+        ));
+        assert_eq!(status.phase, "installed_restart_required", "{:?}", status.error_detail);
+        assert!(status.can_restart);
+        assert!(status.rollback_available);
+        assert_eq!(status.rollback_version.as_deref(), Some("0.1.1"));
+        assert_eq!(fs::read(&target).unwrap(), new);
+        let backup = backup_path_for(&target, "0.1.1");
+        assert_eq!(fs::read(&backup).unwrap(), old);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_signature_is_rejected_and_leaves_old_appimage_intact() {
+        let dir = unique_temp_dir("badsig");
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("LX-Hub-Next.AppImage");
+        let old = sample_elf();
+        let new = {
+            let mut b = sample_elf();
+            b[400] = 1;
+            b
+        };
+        fs::write(&target, &old).unwrap();
+        let sha = sha256_hex(&new);
+        let mut bad_sig = TEST_SIG.to_string();
+        bad_sig.pop();
+        bad_sig.push('A');
+        let server = mock_install_server(new.clone(), sha, bad_sig, new.len() as u64);
+        let client = build_client("0.1.1", DOWNLOAD_TIMEOUT).unwrap();
+        let status = tauri::async_runtime::block_on(install_update_with(
+            &client,
+            "0.1.1",
+            &prefs(),
+            &InstallMethod::AppImage(target.clone()),
+            &server.base,
+            TEST_PUBKEY,
+        ));
+        assert_eq!(status.phase, "failed");
+        assert_eq!(status.error_code.as_deref(), Some("signature_invalid"));
+        assert_eq!(fs::read(&target).unwrap(), old);
+        assert!(!backup_path_for(&target, "0.1.1").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bad_checksum_and_interrupted_download_leave_old_appimage_intact() {
+        let dir = unique_temp_dir("badsha");
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("LX-Hub-Next.AppImage");
+        let old = sample_elf();
+        let new = {
+            let mut b = sample_elf();
+            b[400] = 2;
+            b
+        };
+        fs::write(&target, &old).unwrap();
+        let bad_sha = "0".repeat(64);
+        let server = mock_install_server(new.clone(), bad_sha, TEST_SIG.into(), new.len() as u64);
+        let client = build_client("0.1.1", DOWNLOAD_TIMEOUT).unwrap();
+        let status = tauri::async_runtime::block_on(install_update_with(
+            &client,
+            "0.1.1",
+            &prefs(),
+            &InstallMethod::AppImage(target.clone()),
+            &server.base,
+            TEST_PUBKEY,
+        ));
+        assert_eq!(status.phase, "failed");
+        assert_eq!(status.error_code.as_deref(), Some("download_failed"));
+        assert_eq!(fs::read(&target).unwrap(), old);
+
+        // Server advertises a larger asset than it serves: interrupted/tampered download.
+        let sha = sha256_hex(&new);
+        let truncated = mock_install_server(
+            new.clone(),
+            sha,
+            TEST_SIG.into(),
+            (new.len() + 1024) as u64,
+        );
+        let status = tauri::async_runtime::block_on(install_update_with(
+            &client,
+            "0.1.1",
+            &prefs(),
+            &InstallMethod::AppImage(target.clone()),
+            &truncated.base,
+            TEST_PUBKEY,
+        ));
+        assert_eq!(status.phase, "failed");
+        assert_eq!(status.error_code.as_deref(), Some("download_failed"));
+        assert_eq!(fs::read(&target).unwrap(), old);
+        assert!(!backup_path_for(&target, "0.1.1").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn package_manager_methods_cannot_self_install() {
+        let client = build_client("0.1.1", DOWNLOAD_TIMEOUT).unwrap();
+        for (method, needle) in [
+            (InstallMethod::Deb, "apt install"),
+            (InstallMethod::Rpm, "dnf install"),
+            (InstallMethod::Aur, "yay -S"),
+            (InstallMethod::SourceInstaller, "install.sh"),
+            (InstallMethod::DevBuild, "cargo build"),
+        ] {
+            let status = tauri::async_runtime::block_on(install_update_with(
+                &client,
+                "0.1.1",
+                &prefs(),
+                &method,
+                "http://127.0.0.1:9",
+                TEST_PUBKEY,
+            ));
+            assert_eq!(status.phase, "failed", "{method:?}");
+            assert_eq!(status.error_code.as_deref(), Some("install_failed"));
+            assert!(!status.can_install);
+            assert!(
+                status
+                    .update_command
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains(needle),
+                "{method:?}: {:?}",
+                status.update_command
+            );
+        }
     }
 }

@@ -4,6 +4,7 @@ import { api } from "./api";
 import { Rail } from "./components/Rail";
 import { Toast } from "./components/Toast";
 import { TopBar } from "./components/TopBar";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { AboutPage } from "./pages/AboutPage";
 import { AssignmentsPage } from "./pages/AssignmentsPage";
 import { AutomationPage } from "./pages/AutomationPage";
@@ -108,6 +109,7 @@ export function App() {
       />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar />
+        <UpdateBanner />
         <main className="min-h-0 flex-1 overflow-hidden">
           <CurrentPage />
         </main>
