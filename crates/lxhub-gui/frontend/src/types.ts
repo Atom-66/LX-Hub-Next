@@ -1,5 +1,41 @@
 /** Wire types mirroring `crates/lxhub-gui/src/view.rs` (camelCase JSON). */
 
+export type VisualStatus = "verified" | "partial" | "needs_asset";
+
+export interface VisualZoneView {
+  /** Zero-based HID++ RGB zone index this mask belongs to. */
+  zone: number;
+  /** Physical light description, e.g. "Rear light strip · segment 1". */
+  name: string;
+  /** Bundled alpha mask URL aligned with the device photo. */
+  mask: string;
+  /** "rgb" for controllable lighting, "indicator" for monochrome LEDs. */
+  kind: "rgb" | "indicator";
+}
+
+export interface VisualCreditView {
+  source: string;
+  author: string;
+  license: string;
+  licenseUrl: string;
+  sourceUrl: string;
+  retrieved: string;
+  modifications: string;
+}
+
+/** Device visual asset pack projected from the descriptor's `[visual]` block. */
+export interface DeviceVisual {
+  status: VisualStatus;
+  photoUrl: string | null;
+  photoWidth: number;
+  photoHeight: number;
+  view: string;
+  credit: VisualCreditView | null;
+  zonesSource: string | null;
+  zones: VisualZoneView[];
+  reason: string | null;
+}
+
 export interface DeviceView {
   label: string;
   short: string;
@@ -202,6 +238,8 @@ export interface SnapshotView {
   gshiftButtons: ButtonView[];
   spots: SpotView[];
   photoUrl: string | null;
+  /** Visual asset pack: licensed photo, RGB zone masks and provenance. */
+  visual: DeviceVisual;
   actions: ActionOptionView[];
   audio: AudioView;
   keyboard: KeyboardView;

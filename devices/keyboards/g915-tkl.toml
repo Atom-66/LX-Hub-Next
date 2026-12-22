@@ -13,3 +13,7 @@ has_per_key_rgb = true
 has_game_mode = true
 g_key_count = 0
 layout = "tkl"
+
+[visual]
+status = "needs_asset"
+reason = "No redistribution-licensed real photograph and verified RGB zone masks are available for this model yet."

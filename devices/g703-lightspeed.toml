@@ -16,59 +16,36 @@ profile_format = 2
 sector_size = 255
 max_macros = 0
 
-[visual]
-photo_url = "/mice/g703-lightspeed.svg"
-
-[[visual.spots]]
+[[buttons]]
 button = 1
 label = "Left Click"
-x = 43.3
-y = 21.7
 side = "left"
-polygon = [[36.0, 10.0], [50.7, 10.0], [50.7, 33.3], [36.0, 33.3]]
-badge = [43.3, 21.7]
 
-[[visual.spots]]
+[[buttons]]
 button = 2
 label = "Right Click"
-x = 61.0
-y = 21.7
 side = "right"
-polygon = [[52.0, 10.0], [70.0, 10.0], [70.0, 33.3], [52.0, 33.3]]
-badge = [61.0, 21.7]
 
-[[visual.spots]]
+[[buttons]]
 button = 3
 label = "Wheel Click"
-x = 50.0
-y = 24.0
 side = "left"
-polygon = [[46.0, 18.6], [54.0, 18.6], [54.0, 29.5], [46.0, 29.5]]
-badge = [50, 25]
 
-[[visual.spots]]
+[[buttons]]
 button = 4
 label = "Back"
-x = 24.0
-y = 43.0
 side = "left"
-polygon = [[18.0, 40.5], [30.0, 40.5], [30.0, 45.5], [18.0, 45.5]]
-badge = [-11, 43]
 
-[[visual.spots]]
+[[buttons]]
 button = 5
 label = "Forward"
-x = 25.3
-y = 50.1
 side = "left"
-polygon = [[19.3, 47.6], [31.3, 47.6], [31.3, 52.6], [19.3, 52.6]]
-badge = [-11, 52]
 
-[[visual.spots]]
+[[buttons]]
 button = 6
 label = "DPI Button"
-x = 50.0
-y = 36.5
 side = "right"
-polygon = [[46.3, 34.8], [53.7, 34.8], [53.7, 38.3], [46.3, 38.3]]
-badge = [50, 37]
+
+[visual]
+status = "needs_asset"
+reason = "No redistribution-licensed real photograph and verified RGB zone masks are available for this model yet."

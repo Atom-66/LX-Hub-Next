@@ -13,104 +13,61 @@ profile_format = 4
 sector_size = 255
 max_macros = 0
 
-[visual]
-photo_url = "/mice/g502x.svg"
-
-[[visual.spots]]
+[[buttons]]
 button = 1
 label = "Left Click"
-x = 40.0
-y = 20.5
 side = "left"
-polygon = [[30.7, 8.1], [49.3, 8.1], [49.3, 32.9], [30.7, 32.9]]
-badge = [40.0, 20.5]
 
-[[visual.spots]]
+[[buttons]]
 button = 2
 label = "Right Click"
-x = 62.0
-y = 20.5
 side = "right"
-polygon = [[52.7, 8.1], [71.3, 8.1], [71.3, 32.9], [52.7, 32.9]]
-badge = [62.0, 20.5]
 
-[[visual.spots]]
+[[buttons]]
 button = 3
 label = "Wheel Click"
-x = 52.3
-y = 24.8
 side = "left"
-polygon = [[48.3, 19.0], [56.3, 19.0], [56.3, 30.5], [48.3, 30.5]]
-badge = [52.3, 25.0]
 
-[[visual.spots]]
+[[buttons]]
 button = 4
 label = "Back"
-x = 25.0
-y = 66.4
 side = "left"
-polygon = [[18.0, 63.8], [32.0, 63.8], [32.0, 69.0], [18.0, 69.0]]
-badge = [-11, 70]
 
-[[visual.spots]]
+[[buttons]]
 button = 5
 label = "DPI Shift"
-x = 20.3
-y = 51.5
 side = "left"
-polygon = [[14.7, 48.6], [26.0, 48.6], [26.0, 54.5], [14.7, 54.5]]
-badge = [-11, 52]
 
-[[visual.spots]]
+[[buttons]]
 button = 6
 label = "Forward"
-x = 23.0
-y = 59.8
 side = "left"
-polygon = [[16.0, 57.1], [30.0, 57.1], [30.0, 62.4], [16.0, 62.4]]
-badge = [-11, 61]
 
-[[visual.spots]]
+[[buttons]]
 button = 7
 label = "Tilt Left"
-x = 49.7
-y = 24.8
 side = "left"
-polygon = [[47.7, 20.0], [51.7, 20.0], [51.7, 29.5], [47.7, 29.5]]
-badge = [42, 31]
 
-[[visual.spots]]
+[[buttons]]
 button = 8
 label = "Tilt Right"
-x = 55.0
-y = 24.8
 side = "right"
-polygon = [[53.0, 20.0], [57.0, 20.0], [57.0, 29.5], [53.0, 29.5]]
-badge = [63, 31]
 
-[[visual.spots]]
+[[buttons]]
 button = 9
 label = "Profile Cycle"
-x = 52.3
-y = 37.6
 side = "right"
-polygon = [[48.7, 35.7], [56.0, 35.7], [56.0, 39.5], [48.7, 39.5]]
-badge = [54.7, 40.5]
 
-[[visual.spots]]
+[[buttons]]
 button = 10
 label = "DPI Up"
-x = 32.2
-y = 18.9
 side = "left"
-polygon = [[29.3, 17.6], [35.0, 17.6], [35.0, 20.2], [29.3, 20.2]]
-badge = [27, 13]
 
-[[visual.spots]]
+[[buttons]]
 button = 11
 label = "DPI Down"
-x = 30.5
-y = 25.6
 side = "left"
-polygon = [[27.7, 24.3], [33.3, 24.3], [33.3, 26.9], [27.7, 26.9]]
-badge = [24, 25]
+
+[visual]
+status = "needs_asset"
+reason = "No redistribution-licensed real photograph and verified RGB zone masks are available for this model yet."

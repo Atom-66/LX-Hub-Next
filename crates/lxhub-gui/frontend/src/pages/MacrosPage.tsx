@@ -772,7 +772,8 @@ export function MacrosPage() {
               selected={activeBindButton}
               onSelect={(button) => setBindButton(button)}
               modelId={import.meta.env.DEV ? device.modelId : undefined}
-              photoUrl={device.photoUrl}
+              photoUrl={device.visual.photoUrl}
+            visual={device.visual}
               spyButtons={spyEnabled ? spyButtons : []}
               className="h-[clamp(220px,45vh,360px)] w-auto max-w-full"
             />

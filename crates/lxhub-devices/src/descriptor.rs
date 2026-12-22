@@ -63,14 +63,163 @@ pub struct ButtonSpotDef {
     pub badge: Option<[f32; 2]>,
 }
 
-/// Optional visual presentation metadata for a mouse model.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// A physical, user-assignable button declared by the hardware descriptor.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ButtonDef {
+    /// 1-based physical button id matching HID++ button reports.
+    pub button: u8,
+    /// Human-readable physical label (e.g. `"Left Click"`).
+    pub label: String,
+    /// Which flank of the device the control sits on.
+    pub side: SpotSide,
+}
+
+/// Verification level of a device's visual asset pack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisualStatus {
+    /// No licensed, verifiable photo is bundled yet. No stand-in artwork is
+    /// shown; the UI renders an explicit placeholder instead.
+    #[default]
+    NeedsAsset,
+    /// A licensed real photo is bundled and aligned, but some zone masks or
+    /// button hotspots still need verification against hardware.
+    Partial,
+    /// Photo, RGB zone masks and hotspots were all checked against real
+    /// hardware references and the running application.
+    Verified,
+}
+
+/// What kind of light a zone describes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VisualZoneKind {
+    /// Addressable, colour-controllable RGB zone.
+    #[default]
+    Rgb,
+    /// Monochrome status/indicator LED that HID++ does not expose as RGB.
+    Indicator,
+}
+
+/// One physical light zone mapped onto the device photo by a mask file.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VisualZoneDef {
+    /// Zero-based HID++ RGB zone index (matches `0..rgb_zones` for verified packs).
+    pub zone: u8,
+    /// Human-readable physical location, e.g. `"Rear light strip · segment 1"`.
+    pub name: String,
+    /// Bundled mask URL (alpha = lit area) under `/devices/<id>/`.
+    pub mask: String,
+    /// Light kind; RGB zones match the descriptor's `rgb_zones` order.
+    #[serde(default)]
+    pub kind: VisualZoneKind,
+}
+
+/// Authorship and license provenance of a bundled device photograph.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VisualCredit {
+    /// Where the photo came from, e.g. `"Wikimedia Commons"`.
+    pub source: String,
+    /// Original photographer/author.
+    pub author: String,
+    /// SPDX-style license identifier (validated against an allowlist).
+    pub license: String,
+    /// Canonical license deed URL.
+    #[serde(default)]
+    pub license_url: String,
+    /// Page URL of the original file.
+    pub source_url: String,
+    /// Retrieval date (`YYYY-MM-DD`).
+    #[serde(default)]
+    pub retrieved: String,
+    /// Edits performed on the original (crop, background removal, ...).
+    #[serde(default)]
+    pub modifications: String,
+}
+
+fn default_visual_view() -> String {
+    "top".to_string()
+}
+
+/// Visual asset pack and physical geometry of a device.
+///
+/// Every supported device declares this section so the UI and validation tests
+/// can tell the difference between a verified real-photo asset pack and a
+/// device that still needs licensed reference material.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Visual {
-    /// Public product photo URL rendered on the mouse stage.
+    /// Verification level of the asset pack.
+    #[serde(default)]
+    pub status: VisualStatus,
+    /// Bundled real-photo URL (`/devices/<id>/photo.webp`). Never remote.
+    #[serde(default)]
     pub photo_url: Option<String>,
-    /// Per-model hotspot coordinates; empty falls back to the generic layout.
+    /// Pixel width of the bundled photo.
+    #[serde(default)]
+    pub photo_width: u32,
+    /// Pixel height of the bundled photo.
+    #[serde(default)]
+    pub photo_height: u32,
+    /// Camera viewpoint of the photo (`top`, `three_quarter`, `front`, ...).
+    #[serde(default = "default_visual_view")]
+    pub view: String,
+    /// Authorship and license provenance of the photo.
+    #[serde(default)]
+    pub credit: Option<VisualCredit>,
+    /// Source used to verify the physical lighting zones.
+    #[serde(default)]
+    pub zones_source: Option<String>,
+    /// RGB zone masks in HID++ `rgb_zones` order.
+    #[serde(default)]
+    pub zones: Vec<VisualZoneDef>,
+    /// Per-model hotspot coordinates as percentages of the bundled photo.
     #[serde(default)]
     pub spots: Vec<ButtonSpotDef>,
+    /// Source used to verify button locations and IDs.
+    #[serde(default)]
+    pub buttons_source: Option<String>,
+    /// What is missing while `status = "needs_asset"`.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// Licenses accepted for bundled device photographs (redistribution allowed).
+pub const ALLOWED_VISUAL_LICENSES: &[&str] = &[
+    "CC0-1.0",
+    "PUBLIC-DOMAIN",
+    "CC-BY-2.0",
+    "CC-BY-2.5",
+    "CC-BY-3.0",
+    "CC-BY-4.0",
+    "CC-BY-SA-2.0",
+    "CC-BY-SA-2.5",
+    "CC-BY-SA-3.0",
+    "CC-BY-SA-4.0",
+];
+
+impl Default for Visual {
+    fn default() -> Self {
+        Self {
+            status: VisualStatus::NeedsAsset,
+            photo_url: None,
+            photo_width: 0,
+            photo_height: 0,
+            view: default_visual_view(),
+            credit: None,
+            zones_source: None,
+            zones: Vec::new(),
+            spots: Vec::new(),
+            buttons_source: None,
+            reason: None,
+        }
+    }
+}
+
+impl Visual {
+    /// Returns true when a bundled photo should be rendered.
+    pub fn has_photo(&self) -> bool {
+        self.status != VisualStatus::NeedsAsset && self.photo_url.is_some()
+    }
 }
 
 const DEFAULT_PROFILE_FORMAT: u8 = 4;
@@ -122,6 +271,9 @@ pub struct DeviceDescriptor {
     pub max_macros: u16,
     #[serde(default)]
     pub visual: Option<Visual>,
+    /// Physical button inventory (independent of whether a photo is bundled).
+    #[serde(default)]
+    pub buttons: Vec<ButtonDef>,
     /// Audio-only controls for headsets and microphones.
     #[serde(default)]
     pub audio: Option<AudioCapabilities>,
@@ -204,13 +356,32 @@ impl DeviceDescriptor {
             )?;
         }
 
-        if let Some(visual) = &self.visual {
-            if let Some(url) = &visual.photo_url {
+        if self.category == DeviceCategory::Mouse && self.button_count > 0 {
+            let mut seen = std::collections::HashSet::new();
+            for button in &self.buttons {
                 self.require(
-                    !url.trim().is_empty(),
-                    "visual.photo_url must not be empty when set",
+                    button.button >= 1 && button.button <= self.button_count,
+                    "button id must be within 1..=button_count",
+                )?;
+                self.require(
+                    seen.insert(button.button),
+                    "duplicate button id in physical button inventory",
+                )?;
+                self.require(
+                    !button.label.trim().is_empty(),
+                    "button label must not be empty",
                 )?;
             }
+            if !self.buttons.is_empty() {
+                self.require(
+                    self.buttons.len() == usize::from(self.button_count),
+                    "buttons inventory must cover every physical button",
+                )?;
+            }
+        }
+
+        if let Some(visual) = &self.visual {
+            self.validate_visual(visual)?;
             for spot in &visual.spots {
                 self.require(spot.button > 0, "visual spot button must be greater than 0")?;
                 self.require(
@@ -241,6 +412,116 @@ impl DeviceDescriptor {
             }
         }
 
+        Ok(())
+    }
+
+    /// Validates the visual asset pack declared by a descriptor.
+    pub fn validate_visual(&self, visual: &Visual) -> Result<(), DeviceError> {
+        match visual.status {
+            VisualStatus::NeedsAsset => {
+                self.require(
+                    visual.photo_url.is_none() && visual.credit.is_none(),
+                    "needs_asset visual must not declare a photo or credit",
+                )?;
+                self.require(
+                    visual.zones.is_empty() && visual.spots.is_empty(),
+                    "needs_asset visual must not declare zone masks or spots",
+                )?;
+                self.require(
+                    visual
+                        .reason
+                        .as_deref()
+                        .map(|reason| !reason.trim().is_empty())
+                        .unwrap_or(false),
+                    "needs_asset visual must explain the missing material in `reason`",
+                )?;
+                return Ok(());
+            }
+            VisualStatus::Partial | VisualStatus::Verified => {}
+        }
+        let photo = visual
+            .photo_url
+            .as_deref()
+            .ok_or_else(|| DeviceError::Invalid {
+                id: self.id.clone(),
+                message: "visual with a photo must declare photo_url".into(),
+            })?;
+        let prefix = format!("/devices/{}/", self.id);
+        self.require(
+            photo.starts_with(&prefix)
+                && !photo.contains("://")
+                && (photo.ends_with(".webp") || photo.ends_with(".png")),
+            "visual.photo_url must be a bundled local /devices/<id>/ photo",
+        )?;
+        self.require(
+            visual.photo_width > 0 && visual.photo_height > 0,
+            "visual photo dimensions must be declared",
+        )?;
+        self.require(
+            !visual.view.trim().is_empty(),
+            "visual view must describe the camera angle",
+        )?;
+        let credit = visual.credit.as_ref().ok_or_else(|| DeviceError::Invalid {
+            id: self.id.clone(),
+            message: "visual with a photo must declare [visual.credit]".into(),
+        })?;
+        self.require(
+            ALLOWED_VISUAL_LICENSES.contains(&credit.license.as_str()),
+            "visual.credit.license must be a redistribution-compatible license",
+        )?;
+        self.require(
+            !credit.author.trim().is_empty()
+                && !credit.source.trim().is_empty()
+                && credit.source_url.starts_with("https://"),
+            "visual credit must name source, author and an https source_url",
+        )?;
+        self.require(
+            visual.zones.len() <= usize::from(self.rgb_zones),
+            "visual zones cannot exceed rgb_zones",
+        )?;
+        let mut seen_zones = std::collections::HashSet::new();
+        for zone in &visual.zones {
+            self.require(
+                zone.zone < self.rgb_zones,
+                "visual zone index must be within rgb_zones",
+            )?;
+            self.require(
+                seen_zones.insert(zone.zone),
+                "duplicate visual zone index",
+            )?;
+            self.require(
+                !zone.name.trim().is_empty(),
+                "visual zone name must not be empty",
+            )?;
+            self.require(
+                zone.mask.starts_with(&prefix)
+                    && !zone.mask.contains("://")
+                    && (zone.mask.ends_with(".png") || zone.mask.ends_with(".svg")),
+                "visual zone mask must be a bundled local /devices/<id>/ file",
+            )?;
+        }
+        if self.category == DeviceCategory::Mouse && self.button_count > 0 {
+            self.require(
+                visual.spots.len() == usize::from(self.button_count),
+                "visual spots must cover every physical button",
+            )?;
+        }
+        if visual.status == VisualStatus::Verified {
+            self.require(
+                visual.zones.len() == usize::from(self.rgb_zones),
+                "verified visual must map every RGB zone",
+            )?;
+            self.require(
+                visual.zones_source.is_some(),
+                "verified visual must cite its zone source",
+            )?;
+            if self.category == DeviceCategory::Mouse && self.button_count > 0 {
+                self.require(
+                    visual.buttons_source.is_some(),
+                    "verified visual must cite its button source",
+                )?;
+            }
+        }
         Ok(())
     }
 
@@ -343,6 +624,7 @@ mod tests {
             sector_size: 255,
             max_macros: 0,
             visual: None,
+            buttons: Vec::new(),
             audio: None,
             keyboard: None,
         }
@@ -369,6 +651,7 @@ mod tests {
             sector_size: 255,
             max_macros: 0,
             visual: None,
+            buttons: Vec::new(),
             audio: Some(AudioCapabilities {
                 has_eq: true,
                 eq_bands: 10,
@@ -403,6 +686,7 @@ mod tests {
             sector_size: 255,
             max_macros: 0,
             visual: None,
+            buttons: Vec::new(),
             audio: None,
             keyboard: Some(KeyboardCapabilities {
                 has_per_key_rgb: true,
@@ -457,93 +741,152 @@ mod tests {
         assert!(d.validate().is_err());
     }
 
-    #[test]
-    fn visual_spots_validate_when_in_range() {
-        let mut d = valid();
-        d.visual = Some(Visual {
-            photo_url: Some("https://example.test/mouse.png".into()),
-            spots: vec![ButtonSpotDef {
-                button: 1,
-                label: "G1".into(),
-                x: 30.0,
-                y: 15.0,
-                side: SpotSide::Right,
-                polygon: Vec::new(),
-                badge: None,
-            }],
-        });
-        assert!(d.validate().is_ok());
+    fn sample_credit() -> VisualCredit {
+        VisualCredit {
+            source: "Wikimedia Commons".into(),
+            author: "Example Author".into(),
+            license: "CC-BY-SA-4.0".into(),
+            license_url: "https://creativecommons.org/licenses/by-sa/4.0/".into(),
+            source_url: "https://commons.wikimedia.org/wiki/File:Example.jpg".into(),
+            retrieved: "2026-12-22".into(),
+            modifications: "cropped, background removed".into(),
+        }
     }
 
-    #[test]
-    fn visual_spot_out_of_range_fails() {
-        let mut d = valid();
-        d.visual = Some(Visual {
-            photo_url: None,
-            spots: vec![ButtonSpotDef {
-                button: 1,
-                label: "G1".into(),
-                x: 140.0,
-                y: 50.0,
+    fn sample_spots() -> Vec<ButtonSpotDef> {
+        (1..=11)
+            .map(|button| ButtonSpotDef {
+                button,
+                label: format!("Button {button}"),
+                x: 20.0 + f32::from(button) * 5.0,
+                y: 30.0,
                 side: SpotSide::Left,
-                polygon: Vec::new(),
+                polygon: vec![[10.0, 20.0], [30.0, 20.0], [30.0, 40.0], [10.0, 40.0]],
                 badge: None,
+            })
+            .collect()
+    }
+
+    fn sample_partial_visual() -> Visual {
+        Visual {
+            status: VisualStatus::Partial,
+            photo_url: Some("/devices/test-mouse/photo.webp".into()),
+            photo_width: 900,
+            photo_height: 1200,
+            view: "top".into(),
+            credit: Some(sample_credit()),
+            zones: vec![VisualZoneDef {
+                zone: 0,
+                name: "Logo".into(),
+                mask: "/devices/test-mouse/zone-0.svg".into(),
+                kind: VisualZoneKind::Rgb,
             }],
-        });
-        assert!(d.validate().is_err());
+            spots: sample_spots(),
+            ..Default::default()
+        }
     }
 
     #[test]
-    fn visual_spot_polygon_and_badge_validate() {
+    fn needs_asset_visual_requires_reason_and_no_invented_geometry() {
         let mut d = valid();
         d.visual = Some(Visual {
-            photo_url: None,
-            spots: vec![ButtonSpotDef {
-                button: 5,
-                label: "G6".into(),
-                x: 18.0,
-                y: 53.0,
-                side: SpotSide::Left,
-                polygon: vec![[14.0, 47.0], [19.0, 49.0], [22.0, 58.0], [17.0, 57.0]],
-                badge: Some([-12.0, 46.0]),
-            }],
+            status: VisualStatus::NeedsAsset,
+            ..Default::default()
         });
+        assert!(d.validate().is_err(), "reason is mandatory");
+        d.visual.as_mut().unwrap().reason = Some("no licensed photo yet".into());
         assert!(d.validate().is_ok());
+
+        let mut with_photo = d.clone();
+        with_photo.visual.as_mut().unwrap().photo_url =
+            Some("/devices/test-mouse/photo.webp".into());
+        assert!(with_photo.validate().is_err());
+
+        let mut with_spots = d.clone();
+        with_spots.visual.as_mut().unwrap().spots = sample_spots();
+        assert!(with_spots.validate().is_err());
     }
 
     #[test]
-    fn visual_spot_polygon_too_few_points_fails() {
+    fn photo_visual_requires_license_and_matching_geometry() {
         let mut d = valid();
-        d.visual = Some(Visual {
-            photo_url: None,
-            spots: vec![ButtonSpotDef {
-                button: 1,
-                label: "G1".into(),
-                x: 30.0,
-                y: 15.0,
-                side: SpotSide::Right,
-                polygon: vec![[10.0, 10.0], [20.0, 20.0]],
-                badge: None,
-            }],
+        d.visual = Some(sample_partial_visual());
+        assert!(d.validate().is_ok());
+
+        // Remote or foreign photos are rejected.
+        let mut remote = d.clone();
+        remote.visual.as_mut().unwrap().photo_url = Some("https://example.test/mouse.png".into());
+        assert!(remote.validate().is_err());
+
+        let mut wrong_id = d.clone();
+        wrong_id.visual.as_mut().unwrap().photo_url = Some("/devices/other/photo.webp".into());
+        assert!(wrong_id.validate().is_err());
+
+        // Non-redistributable licenses are rejected.
+        let mut nc = d.clone();
+        nc.visual.as_mut().unwrap().credit.as_mut().unwrap().license = "CC-BY-NC-4.0".into();
+        assert!(nc.validate().is_err());
+
+        let mut nd = d.clone();
+        nd.visual.as_mut().unwrap().credit.as_mut().unwrap().license = "CC-BY-ND-4.0".into();
+        assert!(nd.validate().is_err());
+
+        // Zone masks must be local SVG/PNG files matching rgb_zones.
+        let mut wrong_mask = d.clone();
+        wrong_mask.visual.as_mut().unwrap().zones[0].mask =
+            Some("https://example.test/mask.svg".into()).unwrap();
+        assert!(wrong_mask.validate().is_err());
+
+        let mut wrong_count = d.clone();
+        wrong_count.visual.as_mut().unwrap().zones[0].zone = 5;
+        assert!(wrong_count.validate().is_err());
+
+        // Verified packs must map every RGB zone; partial packs may ship a subset.
+        let mut subset = d.clone();
+        subset.rgb_zones = 2;
+        assert!(subset.validate().is_ok());
+        subset.visual.as_mut().unwrap().status = VisualStatus::Verified;
+        subset.visual.as_mut().unwrap().zones_source = Some("manual".into());
+        subset.visual.as_mut().unwrap().buttons_source = Some("teardown".into());
+        assert!(subset.validate().is_err());
+        subset.visual.as_mut().unwrap().zones.push(VisualZoneDef {
+            zone: 1,
+            name: "Strip".into(),
+            mask: "/devices/test-mouse/zone-1.svg".into(),
+            kind: VisualZoneKind::Rgb,
         });
+        assert!(subset.validate().is_ok());
+
+        // Spots must cover every physical button.
+        let mut missing_spot = d.clone();
+        missing_spot.visual.as_mut().unwrap().spots.pop();
+        assert!(missing_spot.validate().is_err());
+
+        // Verified visual needs documented sources for zones and buttons.
+        let mut verified = d.clone();
+        verified.visual.as_mut().unwrap().status = VisualStatus::Verified;
+        assert!(verified.validate().is_err());
+        verified.visual.as_mut().unwrap().zones_source = Some("product manual".into());
+        verified.visual.as_mut().unwrap().buttons_source = Some("teardown photos".into());
+        assert!(verified.validate().is_ok());
+    }
+
+    #[test]
+    fn spot_coordinates_and_polygons_are_bounded() {
+        let mut d = valid();
+        d.visual = Some(sample_partial_visual());
+        d.visual.as_mut().unwrap().spots[0].x = 120.0;
         assert!(d.validate().is_err());
-    }
 
-    #[test]
-    fn visual_spot_polygon_vertex_out_of_range_fails() {
         let mut d = valid();
-        d.visual = Some(Visual {
-            photo_url: None,
-            spots: vec![ButtonSpotDef {
-                button: 1,
-                label: "G1".into(),
-                x: 30.0,
-                y: 15.0,
-                side: SpotSide::Right,
-                polygon: vec![[10.0, 10.0], [20.0, 20.0], [130.0, 30.0]],
-                badge: None,
-            }],
-        });
+        d.visual = Some(sample_partial_visual());
+        d.visual.as_mut().unwrap().spots[0].polygon = vec![[10.0, 10.0], [20.0, 20.0]];
+        assert!(d.validate().is_err());
+
+        let mut d = valid();
+        d.visual = Some(sample_partial_visual());
+        d.visual.as_mut().unwrap().spots[0].polygon =
+            vec![[10.0, 10.0], [200.0, 10.0], [10.0, 20.0]];
         assert!(d.validate().is_err());
     }
 

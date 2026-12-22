@@ -12,3 +12,7 @@ has_per_key_rgb = false
 has_game_mode = false
 g_key_count = 0
 layout = "full"
+
+[visual]
+status = "needs_asset"
+reason = "No redistribution-licensed real photograph and verified RGB zone masks are available for this model yet."

@@ -10,7 +10,7 @@ interface Model {
   id: string;
   name: string;
   file_path: string;
-  visual: { photo_url: string | null; spots: SpotView[] };
+  visual: { photo_url?: string | null; spots: SpotView[] };
 }
 
 export default function CalibrationOverlay({ stage, onClose }: { stage: MouseSvgProps; onClose: () => void }) {
@@ -29,7 +29,7 @@ export default function CalibrationOverlay({ stage, onClose }: { stage: MouseSvg
   }, [stage.modelId]);
   const model = models.find(m => m.id === id);
   const spots = model?.visual.spots ?? stage.spots;
-  return <MouseStage key={id} {...stage} spots={spots} photoUrl={model ? model.visual.photo_url : stage.photoUrl}
+  return <MouseStage key={id} {...stage} spots={spots} photoUrl={model ? model.visual.photo_url ?? null : stage.photoUrl}
     renderCalibration={geometry => <Editor {...geometry} spots={spots}
       model={model} models={models} choose={setId} error={error} selected={stage.selected} onClose={onClose}
       onSaved={rows => setModels(list => list.map(m => m.id === id ? { ...m, visual: { ...m.visual, spots: rows } } : m))} />} />;

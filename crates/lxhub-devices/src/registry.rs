@@ -244,6 +244,7 @@ mod tests {
             sector_size: 255,
             max_macros: 0,
             visual: None,
+            buttons: Vec::new(),
             audio: None,
             keyboard: None,
         }

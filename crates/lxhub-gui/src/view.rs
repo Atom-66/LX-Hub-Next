@@ -149,6 +149,96 @@ pub struct AudioView {
     pub auto_sleep_minutes: u8,
 }
 
+/// A single RGB zone mask overlay mapped onto the device photo.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VisualZoneView {
+    pub zone: u8,
+    pub name: String,
+    pub mask: String,
+    pub kind: String,
+}
+
+/// Attribution and license of a bundled device photograph.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VisualCreditView {
+    pub source: String,
+    pub author: String,
+    pub license: String,
+    pub license_url: String,
+    pub source_url: String,
+    pub retrieved: String,
+    pub modifications: String,
+}
+
+/// Visual asset pack metadata rendered by the GUI for every device category.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VisualView {
+    /// `verified`, `partial` or `needs_asset`.
+    pub status: String,
+    pub photo_url: Option<String>,
+    pub photo_width: u32,
+    pub photo_height: u32,
+    pub view: String,
+    pub credit: Option<VisualCreditView>,
+    pub zones_source: Option<String>,
+    pub zones: Vec<VisualZoneView>,
+    pub reason: Option<String>,
+}
+
+fn visual_view(visual: Option<&lxhub_devices::Visual>) -> VisualView {
+    match visual {
+        Some(visual) => VisualView {
+            status: match visual.status {
+                lxhub_devices::VisualStatus::Verified => "verified".into(),
+                lxhub_devices::VisualStatus::Partial => "partial".into(),
+                lxhub_devices::VisualStatus::NeedsAsset => "needs_asset".into(),
+            },
+            photo_url: visual.photo_url.clone(),
+            photo_width: visual.photo_width,
+            photo_height: visual.photo_height,
+            view: visual.view.clone(),
+            credit: visual.credit.as_ref().map(|credit| VisualCreditView {
+                source: credit.source.clone(),
+                author: credit.author.clone(),
+                license: credit.license.clone(),
+                license_url: credit.license_url.clone(),
+                source_url: credit.source_url.clone(),
+                retrieved: credit.retrieved.clone(),
+                modifications: credit.modifications.clone(),
+            }),
+            zones_source: visual.zones_source.clone(),
+            zones: visual
+                .zones
+                .iter()
+                .map(|zone| VisualZoneView {
+                    zone: zone.zone,
+                    name: zone.name.clone(),
+                    mask: zone.mask.clone(),
+                    kind: match zone.kind {
+                        lxhub_devices::VisualZoneKind::Rgb => "rgb".into(),
+                        lxhub_devices::VisualZoneKind::Indicator => "indicator".into(),
+                    },
+                })
+                .collect(),
+            reason: visual.reason.clone(),
+        },
+        None => VisualView {
+            status: "needs_asset".into(),
+            photo_url: None,
+            photo_width: 0,
+            photo_height: 0,
+            view: "top".into(),
+            credit: None,
+            zones_source: None,
+            zones: Vec::new(),
+            reason: None,
+        },
+    }
+}
+
 /// Keyboard controls projected from descriptor capabilities and live keyboard state.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -230,6 +320,8 @@ pub struct SnapshotView {
     pub gshift_buttons: Vec<ButtonView>,
     pub spots: Vec<SpotView>,
     pub photo_url: Option<String>,
+    /// Complete visual asset pack metadata (photo, RGB masks, credit).
+    pub visual: VisualView,
     pub actions: Vec<ActionOptionView>,
     pub audio: AudioView,
     pub keyboard: KeyboardView,
@@ -546,7 +638,12 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
         })
         .collect();
 
-    let spots = visual_spots(&snapshot.spots, caps.button_count, caps.has_gshift);
+    let spots = visual_spots(
+        &snapshot.spots,
+        &snapshot.button_defs,
+        caps.button_count,
+        caps.has_gshift,
+    );
 
     let buttons = button_views(&snapshot.buttons, &spots, caps.button_count);
     let gshift_buttons = button_views(&snapshot.gshift_buttons, &spots, caps.button_count);
@@ -607,6 +704,7 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
         gshift_buttons,
         spots,
         photo_url: snapshot.photo_url.clone(),
+        visual: visual_view(snapshot.visual.as_ref()),
         actions,
         audio,
         keyboard,
@@ -735,9 +833,21 @@ fn eq_labels(bands: u8) -> Vec<String> {
 
 /// Projects declared `[visual]` spots, falling back to the generic layout when
 /// a model has none.
-fn visual_spots(spots: &[ButtonSpotDef], button_count: u8, has_gshift: bool) -> Vec<SpotView> {
+fn visual_spots(
+    spots: &[ButtonSpotDef],
+    button_defs: &[lxhub_devices::ButtonDef],
+    button_count: u8,
+    has_gshift: bool,
+) -> Vec<SpotView> {
     if spots.is_empty() {
-        return generic_spots(button_count, has_gshift);
+        let mut generic = generic_spots(button_count, has_gshift);
+        for spot in &mut generic {
+            if let Some(def) = button_defs.iter().find(|def| def.button == spot.button) {
+                spot.label = def.label.clone();
+                spot.side = def.side.as_str().to_string();
+            }
+        }
+        return generic;
     }
     spots
         .iter()
@@ -1409,8 +1519,8 @@ mod tests {
     }
 
     #[test]
-    fn every_supported_mouse_has_unique_bundled_graphic_and_readable_spots() {
-        use std::collections::HashMap;
+    fn every_supported_mouse_declares_visual_pack_and_readable_spots() {
+        use std::collections::{HashMap, HashSet};
         use std::fs;
         use std::hash::{DefaultHasher, Hash, Hasher};
         use std::path::Path;
@@ -1429,107 +1539,120 @@ mod tests {
                 .visual
                 .as_ref()
                 .unwrap_or_else(|| panic!("{} has no visual metadata", descriptor.id));
-            let photo = visual
-                .photo_url
-                .as_deref()
-                .unwrap_or_else(|| panic!("{} has no graphic", descriptor.id));
-            assert_eq!(
-                photo,
-                format!("/mice/{}.svg", descriptor.id),
-                "{} must use its own bundled schematic",
-                descriptor.id
-            );
-            assert!(
-                graphics.insert(photo, &descriptor.id).is_none(),
-                "graphic {photo} is shared by two models"
-            );
-            let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("frontend/public")
-                .join(photo.trim_start_matches('/'));
-            let svg = fs::read_to_string(&file)
-                .unwrap_or_else(|err| panic!("{} missing {}: {err}", descriptor.id, file.display()));
-            let mut content_hash = DefaultHasher::new();
-            svg.hash(&mut content_hash);
-            assert!(
-                graphic_content
-                    .insert(content_hash.finish(), descriptor.id.as_str())
-                    .is_none(),
-                "{} duplicates another model's schematic content",
-                descriptor.id
-            );
-            assert!(svg.contains("viewBox=\"0 0 300 420\""), "{} aspect box", descriptor.id);
-            assert!(!svg.contains("href=\"http") && !svg.contains("url(http") && !svg.contains("https://"), "{} offline", descriptor.id);
-
-            // Every physically present RGB zone must be a declared layer in the
-            // schematic, and models without RGB must not declare any light layer.
-            let mut zones: Vec<u8> = svg
-                .split("data-zone=\"")
-                .skip(1)
-                .filter_map(|rest| rest.split('"').next())
-                .filter_map(|value| value.parse::<u8>().ok())
-                .collect();
-            zones.sort_unstable();
-            zones.dedup();
-            let expected_zones: Vec<u8> = (0..descriptor.rgb_zones).collect();
-            assert_eq!(
-                zones, expected_zones,
-                "{} RGB zone layers must match descriptor rgb_zones = {}",
-                descriptor.id, descriptor.rgb_zones
-            );
-            assert_eq!(
-                svg.matches("class=\"rgb-zone\"").count(),
-                usize::from(descriptor.rgb_zones),
-                "{} must declare exactly one layer per RGB zone",
-                descriptor.id
-            );
-
             let count = usize::from(descriptor.button_count);
-            assert_eq!(visual.spots.len(), count, "{} spot count", descriptor.id);
-            let mut labels = std::collections::HashSet::new();
-            let mut buttons = std::collections::HashSet::new();
-            for spot in &visual.spots {
-                assert!(spot.button >= 1 && usize::from(spot.button) <= count);
-                assert!(buttons.insert(spot.button), "{} duplicate button {}", descriptor.id, spot.button);
-                assert!((0.0..=100.0).contains(&spot.x) && (0.0..=100.0).contains(&spot.y));
-                assert!(
-                    !is_generic_placeholder(&spot.label),
-                    "{} button {} keeps placeholder label {}",
-                    descriptor.id,
-                    spot.button,
-                    spot.label
+            if visual.has_photo() {
+                let photo = visual
+                    .photo_url
+                    .as_deref()
+                    .expect("has_photo implies photo_url");
+                assert_eq!(
+                    photo,
+                    format!("/devices/{}/photo.webp", descriptor.id),
+                    "{} must use its own bundled photo",
+                    descriptor.id
                 );
                 assert!(
-                    labels.insert(spot.label.clone()),
-                    "{} button labels must be distinct ({})",
-                    descriptor.id,
-                    spot.label
+                    graphics.insert(photo, &descriptor.id).is_none(),
+                    "photo {photo} is shared by two models"
                 );
-            }
-            assert_eq!(buttons.len(), count, "{} buttons 1..={count}", descriptor.id);
+                let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("frontend/public")
+                    .join(photo.trim_start_matches('/'));
+                let bytes = fs::read(&file)
+                    .unwrap_or_else(|err| panic!("{} missing {}: {err}", descriptor.id, file.display()));
+                let mut content_hash = DefaultHasher::new();
+                bytes.hash(&mut content_hash);
+                assert!(
+                    graphic_content
+                        .insert(content_hash.finish(), descriptor.id.as_str())
+                        .is_none(),
+                    "{} duplicates another model's photo",
+                    descriptor.id
+                );
 
-            let snapshot = DeviceSnapshot {
+                // One RGB mask per declared HID++ zone.
+                assert_eq!(
+                    visual.zones.len(),
+                    usize::from(descriptor.rgb_zones),
+                    "{} RGB masks must match rgb_zones",
+                    descriptor.id
+                );
+                for zone in &visual.zones {
+                    let mask = Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("frontend/public")
+                        .join(zone.mask.trim_start_matches('/'));
+                    assert!(mask.is_file(), "{} mask missing {}", descriptor.id, mask.display());
+                }
+
+                assert_eq!(visual.spots.len(), count, "{} spot count", descriptor.id);
+                let mut labels = HashSet::new();
+                let mut buttons = HashSet::new();
+                for spot in &visual.spots {
+                    assert!(spot.button >= 1 && usize::from(spot.button) <= count);
+                    assert!(buttons.insert(spot.button), "{} duplicate button {}", descriptor.id, spot.button);
+                    assert!((0.0..=100.0).contains(&spot.x) && (0.0..=100.0).contains(&spot.y));
+                    assert!(
+                        !is_generic_placeholder(&spot.label),
+                        "{} button {} keeps placeholder label {}",
+                        descriptor.id,
+                        spot.button,
+                        spot.label
+                    );
+                    assert!(
+                        labels.insert(spot.label.clone()),
+                        "{} button labels must be distinct ({})",
+                        descriptor.id,
+                        spot.label
+                    );
+                }
+                assert_eq!(buttons.len(), count, "{} buttons 1..={count}", descriptor.id);
+            } else {
+                assert_eq!(visual.status, lxhub_devices::VisualStatus::NeedsAsset);
+                assert!(visual.zones.is_empty() && visual.spots.is_empty());
+                assert!(visual.reason.as_deref().is_some_and(|r| !r.is_empty()));
+            }
+
+            let mut snapshot = DeviceSnapshot {
                 capabilities: descriptor.capabilities().expect("capabilities"),
                 model_id: descriptor.id.clone(),
                 model_name: descriptor.name.clone(),
-                photo_url: visual.photo_url.clone(),
-                spots: visual.spots.clone(),
+                visual: descriptor.visual.clone(),
                 ..DeviceSnapshot::default()
             };
+            snapshot.photo_url = snapshot
+                .visual
+                .as_ref()
+                .filter(|visual| visual.has_photo())
+                .and_then(|visual| visual.photo_url.clone());
+            snapshot.spots = snapshot
+                .visual
+                .as_ref()
+                .filter(|visual| visual.has_photo())
+                .map(|visual| visual.spots.clone())
+                .unwrap_or_default();
             let view = snapshot_view(&snapshot);
             assert_eq!(view.buttons.len(), count);
-            assert_eq!(view.spots.len(), count);
-            assert_eq!(view.photo_url.as_deref(), Some(photo));
+            if visual.has_photo() {
+                assert!(matches!(view.visual.status.as_str(), "partial" | "verified"));
+            } else {
+                assert_eq!(view.visual.status, "needs_asset");
+            }
+            if !visual.has_photo() {
+                assert!(view.photo_url.is_none());
+            }
+            if view.visual.status != "needs_asset" {
+                assert_eq!(view.spots.len(), count);
+                assert!(view.visual.zones.len() <= usize::from(descriptor.rgb_zones));
+            }
             for (index, button) in view.buttons.iter().enumerate() {
                 assert_eq!(button.button as usize, index + 1);
-                assert_eq!(button.label, visual.spots[index].label);
             }
-            assert!(view.gshift_buttons.len() == count);
         }
-        assert_eq!(graphics.len(), 19);
+        assert!(graphics.len() <= 19);
     }
 
     #[test]
-    fn g502x_plus_is_the_demo_default_with_eight_light_layers() {
+    fn g502x_plus_is_the_demo_default_with_declared_zones() {
         let registry = lxhub_devices::DeviceRegistry::load_default().expect("registry loads");
         let device = registry
             .get(crate::demo::DEFAULT_MODEL)
@@ -1538,7 +1661,15 @@ mod tests {
         assert_eq!(device.name, "Logitech G502 X PLUS");
         assert_eq!(device.rgb_zones, 8);
         let visual = device.visual.as_ref().expect("visual metadata");
-        assert_eq!(visual.photo_url.as_deref(), Some("/mice/g502x-plus.svg"));
-        assert_eq!(visual.spots.len(), usize::from(device.button_count));
+        assert!(
+            visual.reason.as_deref().is_some_and(|r| !r.is_empty())
+                || visual.zones.len() == usize::from(device.rgb_zones),
+            "visual must either explain the missing asset or map all zones"
+        );
+        if let Some(photo) = visual.photo_url.as_deref() {
+            assert_eq!(photo, "/devices/g502x-plus/photo.webp");
+            assert_eq!(visual.zones.len(), usize::from(device.rgb_zones));
+            assert_eq!(visual.spots.len(), usize::from(device.button_count));
+        }
     }
 }

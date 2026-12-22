@@ -98,191 +98,265 @@ fn g502x_wired_has_no_rgb() {
     assert!(!caps.has_battery);
 }
 
-#[test]
-fn every_model_exposes_visual_photo_and_spots() {
-    let reg = DeviceRegistry::load_dir(devices_dir()).unwrap();
-    for device in reg.devices() {
-        let visual = device
-            .visual
-            .as_ref()
-            .unwrap_or_else(|| panic!("{} should define [visual]", device.id));
-        let url = visual
-            .photo_url
-            .as_deref()
-            .unwrap_or_else(|| panic!("{} should define photo_url", device.id));
-        assert!(
-            url.starts_with("https://") || url.starts_with("/mice/"),
-            "{} photo_url must be https or a local /mice/ asset",
-            device.id
-        );
-        if url.starts_with("/mice/") {
-            assert!(url.ends_with(".svg"), "{} local photo_url must be svg", device.id);
-            let asset = frontend_public_dir().join(url.trim_start_matches('/'));
-            assert!(asset.is_file(), "{} missing local preview asset {}", device.id, asset.display());
-        }
-        assert!(!visual.spots.is_empty(), "{} should define spots", device.id);
-        assert_eq!(
-            visual.spots.len(),
-            usize::from(device.button_count),
-            "{} should define one visual spot per physical button",
-            device.id
-        );
-
-        let defined: Vec<u8> = visual.spots.iter().map(|s| s.button).collect();
-        for expected in 1..=device.button_count {
-            assert!(
-                defined.contains(&expected),
-                "{} missing spot for button {expected}",
-                device.id
-            );
-        }
-
-        for spot in &visual.spots {
-            assert!(
-                (0.0..=100.0).contains(&spot.x),
-                "{} spot {} x out of range",
-                device.id,
-                spot.button
-            );
-            assert!(
-                (0.0..=100.0).contains(&spot.y),
-                "{} spot {} y out of range",
-                device.id,
-                spot.button
-            );
-            assert!(matches!(spot.side.as_str(), "left" | "right"));
-        }
-    }
+fn all_registries() -> Vec<DeviceRegistry> {
+    let dir = devices_dir();
+    vec![
+        DeviceRegistry::load_dir(&dir).expect("devices dir should load"),
+        DeviceRegistry::load_dir(dir.join("keyboards")).expect("keyboards dir should load"),
+        DeviceRegistry::load_dir(dir.join("audio")).expect("audio dir should load"),
+    ]
 }
 
-#[test]
-fn local_mouse_previews_are_self_contained_svgs() {
-    let reg = DeviceRegistry::load_dir(devices_dir()).unwrap();
-    let mut referenced = std::collections::HashSet::new();
+fn read_u24_le(bytes: &[u8]) -> u32 {
+    u32::from(bytes[0]) | (u32::from(bytes[1]) << 8) | (u32::from(bytes[2]) << 16)
+}
 
-    for device in reg.devices() {
-        let Some(url) = device
-            .visual
-            .as_ref()
-            .and_then(|visual| visual.photo_url.as_deref())
-        else {
-            continue;
-        };
-        if !url.starts_with("/mice/") {
-            continue;
-        }
-
-        assert!(referenced.insert(url.to_string()), "duplicate preview asset {url}");
-        let asset = frontend_public_dir().join(url.trim_start_matches('/'));
-        let svg = std::fs::read_to_string(&asset)
-            .unwrap_or_else(|err| panic!("{} should be readable: {err}", asset.display()));
-        assert!(svg.len() <= 16 * 1024, "{url} should stay lightweight");
-        for expected in [
-            "<svg",
-            "width=\"300\"",
-            "height=\"420\"",
-            "viewBox=\"0 0 300 420\"",
-        ] {
-            assert!(svg.contains(expected), "{url} missing {expected}");
-        }
-        for forbidden in [
-            "<image",
-            "<script",
-            "<foreignObject",
-            "@import",
-            "xlink:href",
-            "href=\"http",
-            "href='http",
-            "url(http",
-            "url(\"http",
-            "url('http",
-        ] {
-            assert!(!svg.contains(forbidden), "{url} must be self-contained, found {forbidden}");
-        }
+/// Minimal header parser for the two bundled photo formats (PNG / WebP).
+fn image_dimensions(path: &std::path::Path) -> (u32, u32) {
+    let bytes = std::fs::read(path)
+        .unwrap_or_else(|err| panic!("{} should be readable: {err}", path.display()));
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        return (width, height);
     }
-
-    assert!(!referenced.is_empty(), "expected local mouse preview assets");
-    let assets_dir = frontend_public_dir().join("mice");
-    let mut disk_count = 0;
-    for entry in std::fs::read_dir(&assets_dir).expect("public/mice should exist") {
-        let path = entry.unwrap().path();
-        if path.extension().and_then(|ext| ext.to_str()) == Some("svg") {
-            disk_count += 1;
-            let name = path.file_name().unwrap().to_str().unwrap();
-            let url = format!("/mice/{name}");
-            assert!(referenced.contains(&url), "unreferenced mouse preview asset {name}");
-        }
-    }
-    assert_eq!(
-        disk_count,
-        referenced.len(),
-        "every local mouse preview asset should be referenced exactly once"
+    assert!(
+        bytes.len() > 30 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP",
+        "{} is not a PNG or WebP image",
+        path.display()
     );
+    match &bytes[12..16] {
+        b"VP8X" => (
+            read_u24_le(&bytes[24..27]) + 1,
+            read_u24_le(&bytes[27..30]) + 1,
+        ),
+        b"VP8 " => (
+            u32::from(u16::from_le_bytes([bytes[26], bytes[27]]) & 0x3fff),
+            u32::from(u16::from_le_bytes([bytes[28], bytes[29]]) & 0x3fff),
+        ),
+        b"VP8L" => {
+            let bits = u32::from_le_bytes([bytes[21], bytes[22], bytes[23], bytes[24]]);
+            ((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1)
+        }
+        other => panic!(
+            "{} has unsupported WebP chunk {:?}",
+            path.display(),
+            other
+        ),
+    }
+}
+
+fn mask_is_valid(path: &std::path::Path) -> Result<(), String> {
+    let raw = std::fs::read_to_string(path).map_err(|err| format!("{}: {err}", path.display()))?;
+    if !raw.trim_start().starts_with("<svg") {
+        return Err(format!("{} is not an SVG mask", path.display()));
+    }
+    if !raw.contains("viewBox=\"0 0 100 100\"") {
+        return Err(format!("{} must use a 0 0 100 100 viewBox", path.display()));
+    }
+    if !raw.contains("fill=\"#fff\"") && !raw.contains("fill=\"white\"") {
+        return Err(format!("{} must paint opaque white mask shapes", path.display()));
+    }
+    for forbidden in [
+        "<script",
+        "<image",
+        "<foreignObject",
+        "href",
+        "http://",
+        "https://",
+        "url(",
+        "onload",
+    ] {
+        if raw.contains(forbidden) {
+            return Err(format!("{} must stay self-contained, found {forbidden}", path.display()));
+        }
+    }
+    Ok(())
 }
 
 #[test]
-fn local_mouse_visual_spots_are_anchored_and_separated() {
-    let reg = DeviceRegistry::load_dir(devices_dir()).unwrap();
-    let mut local_models = 0;
+fn every_device_declares_a_valid_visual_asset_pack() {
+    let mut total = 0;
+    let mut with_photo = 0;
+    let mut missing = 0;
+    let public = frontend_public_dir();
+    let mut referenced_files: std::collections::HashSet<String> =
+        std::collections::HashSet::new();
 
-    for device in reg.devices() {
-        let Some(visual) = &device.visual else { continue };
-        let Some(url) = visual.photo_url.as_deref() else { continue };
-        if !url.starts_with("/mice/") {
-            continue;
-        }
-        local_models += 1;
-        assert_eq!(url, format!("/mice/{}.svg", device.id));
-
-        for spot in &visual.spots {
-            assert!(
-                spot.polygon.len() >= 3,
-                "{} spot {} should trace the physical button polygon",
-                device.id,
-                spot.button
-            );
-            assert!(
-                point_in_polygon(spot.x, spot.y, &spot.polygon),
-                "{} spot {} anchor ({}, {}) must lie inside its polygon",
-                device.id,
-                spot.button,
-                spot.x,
-                spot.y
-            );
-            let badge = spot.badge.unwrap_or_else(|| {
-                panic!("{} spot {} should define an explicit badge", device.id, spot.button)
+    for reg in all_registries() {
+        for device in reg.devices() {
+            total += 1;
+            device.validate().unwrap_or_else(|err| {
+                panic!("{} should validate: {err}", device.id)
             });
-            assert!(
-                (-21.3..=103.3).contains(&badge[0]) && (2.7..=97.3).contains(&badge[1]),
-                "{} spot {} badge {:?} should stay inside the stage bounds",
-                device.id,
-                spot.button,
-                badge
-            );
-        }
+            let visual = device.visual.as_ref().unwrap_or_else(|| {
+                panic!("{} must declare a [visual] section", device.id)
+            });
+            match visual.status {
+                lxhub_devices::VisualStatus::NeedsAsset => {
+                    missing += 1;
+                    assert!(
+                        visual
+                            .reason
+                            .as_deref()
+                            .is_some_and(|reason| !reason.trim().is_empty()),
+                        "{} needs_asset must explain what is missing",
+                        device.id
+                    );
+                    assert!(visual.photo_url.is_none(), "{} has no photo yet", device.id);
+                    assert!(visual.zones.is_empty() && visual.spots.is_empty());
+                }
+                lxhub_devices::VisualStatus::Partial | lxhub_devices::VisualStatus::Verified => {
+                    with_photo += 1;
+                    let photo_url = visual.photo_url.as_deref().unwrap();
+                    assert!(
+                        !photo_url.contains("://"),
+                        "{} photo must be bundled, not remote",
+                        device.id
+                    );
+                    let photo = public.join(photo_url.trim_start_matches('/'));
+                    assert!(
+                        photo.is_file(),
+                        "{} bundled photo missing: {}",
+                        device.id,
+                        photo.display()
+                    );
+                    let (width, height) = image_dimensions(&photo);
+                    assert_eq!(
+                        (width, height),
+                        (visual.photo_width, visual.photo_height),
+                        "{} photo dimensions must match the descriptor",
+                        device.id
+                    );
+                    assert!(
+                        width >= 320 && height >= 320,
+                        "{} photo must be high resolution",
+                        device.id
+                    );
+                    referenced_files.insert(photo_url.to_string());
+                    let prefix = format!("/devices/{}/", device.id);
+                    assert!(photo_url.starts_with(&prefix));
 
-        for (index, spot) in visual.spots.iter().enumerate() {
-            let badge = spot.badge.unwrap();
-            for other in visual.spots.iter().skip(index + 1) {
-                let other_badge = other.badge.unwrap();
-                let dx = badge[0] - other_badge[0];
-                let dy = (badge[1] - other_badge[1]) * 1.4;
-                let distance = (dx * dx + dy * dy).sqrt();
-                assert!(
-                    distance >= 5.6,
-                    "{} spots {} and {} badges overlap (distance {distance:.2})",
-                    device.id,
-                    spot.button,
-                    other.button
-                );
+                    let credit = visual
+                        .credit
+                        .as_ref()
+                        .unwrap_or_else(|| panic!("{} must credit the photo", device.id));
+                    assert!(
+                        lxhub_devices::ALLOWED_VISUAL_LICENSES.contains(&credit.license.as_str()),
+                        "{} license {} is not redistributable",
+                        device.id,
+                        credit.license
+                    );
+                    assert!(credit.source_url.starts_with("https://"));
+                    assert!(visual.zones.len() <= usize::from(device.rgb_zones));
+                    if visual.status == lxhub_devices::VisualStatus::Verified {
+                        let mut indices: Vec<u8> =
+                            visual.zones.iter().map(|zone| zone.zone).collect();
+                        indices.sort_unstable();
+                        assert_eq!(indices, (0..device.rgb_zones).collect::<Vec<_>>());
+                    }
+                    for (index, zone) in visual.zones.iter().enumerate() {
+                        assert!(zone.mask.starts_with(&prefix));
+                        assert!(
+                            zone.mask.ends_with(".svg"),
+                            "{} zone {index} mask must be an SVG alpha mask",
+                            device.id
+                        );
+                        let mask = public.join(zone.mask.trim_start_matches('/'));
+                        assert!(
+                            mask.is_file(),
+                            "{} zone {index} mask missing: {}",
+                            device.id,
+                            mask.display()
+                        );
+                        mask_is_valid(&mask).unwrap_or_else(|err| panic!("{}", err));
+                        referenced_files.insert(zone.mask.clone());
+                    }
+                    if device.category == lxhub_core::DeviceCategory::Mouse {
+                        assert_eq!(
+                            visual.spots.len(),
+                            usize::from(device.button_count),
+                            "{} must map every physical button",
+                            device.id
+                        );
+                        let defined: Vec<u8> = visual.spots.iter().map(|s| s.button).collect();
+                        for expected in 1..=device.button_count {
+                            assert!(
+                                defined.contains(&expected),
+                                "{} missing spot for button {expected}",
+                                device.id
+                            );
+                        }
+                        for spot in &visual.spots {
+                            assert!((0.0..=100.0).contains(&spot.x));
+                            assert!((0.0..=100.0).contains(&spot.y));
+                            assert!(matches!(spot.side.as_str(), "left" | "right"));
+                            if !spot.polygon.is_empty() {
+                                assert!(spot.polygon.len() >= 3);
+                                assert!(
+                                    point_in_polygon(spot.x, spot.y, &spot.polygon),
+                                    "{} spot {} anchor must lie inside its polygon",
+                                    device.id,
+                                    spot.button
+                                );
+                            }
+                        }
+                        if visual.status == lxhub_devices::VisualStatus::Verified {
+                            assert!(visual.buttons_source.is_some());
+                            assert!(visual.zones_source.is_some());
+                        }
+                    }
+                }
             }
         }
     }
 
+    // No orphan asset folders or stale fabricated schematics may ship.
+    let devices_assets = public.join("devices");
+    if devices_assets.is_dir() {
+        for entry in walk_files(&devices_assets) {
+            let rel = format!("/{}", entry.strip_prefix(&public).unwrap().display());
+            assert!(
+                referenced_files.contains(&rel),
+                "unreferenced visual asset on disk: {rel}"
+            );
+        }
+    }
+    let legacy = public.join("mice");
+    if legacy.is_dir() {
+        let stale: Vec<_> = std::fs::read_dir(&legacy)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert!(
+            stale.is_empty(),
+            "fabricated schematic assets must not ship: {stale:?}"
+        );
+    }
+
+    assert!(total >= 32, "expected every supported device, got {total}");
+    assert_eq!(total, with_photo + missing);
     assert!(
-        local_models >= 13,
-        "expected local preview metadata for placeholder mice"
+        with_photo > 0,
+        "at least one device should carry a licensed real photo"
     );
+}
+
+fn walk_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(walk_files(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
 }
 
 #[test]

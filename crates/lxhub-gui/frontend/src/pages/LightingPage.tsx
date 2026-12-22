@@ -1,13 +1,12 @@
 import { useLanguage } from "../i18n";
 import { Activity, Check, Lightbulb, Power, RefreshCw, Sparkles, Zap } from "lucide-react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { api } from "../api";
 import { ColorWheel } from "../components/ColorWheel";
 import { rgbToCss, rgbToHex, scaleBrightness } from "../components/color";
-import { LightingPreview } from "../components/LightingPreview";
+import { DeviceVisual, VisualPlaceholder } from "../components/DeviceVisual";
 import { defaultZoneSettings } from "../components/lighting";
-import { MouseSvg } from "../components/MouseSvg";
 import {
   Button,
   Card,
@@ -38,8 +37,6 @@ function effectIcon(kind: number): ReactNode {
   }
 }
 
-const PREVIEW_SOURCE = /^\/mice\/[a-z0-9-]+\.svg$/;
-
 export function LightingPage() {
   const { t, language, deviceText } = useLanguage();
   const EFFECTS: Array<{ kind: number; label: string }> = [
@@ -61,14 +58,6 @@ export function LightingPage() {
   ];
   const { state, dispatch, call } = useApp();
   const { device, ledZone, effect, color, brightness, breathingPeriod, zoneSettings } = state;
-  const [zoneLabels, setZoneLabels] = useState<string[]>([]);
-
-  const photoUrl = device?.photoUrl ?? "";
-  useEffect(() => {
-    setZoneLabels([]);
-  }, [photoUrl]);
-
-  const handleLabels = useCallback((labels: string[]) => setZoneLabels(labels), []);
 
   if (isKeyboardCategory(device)) {
     return <KeyboardLighting />;
@@ -96,10 +85,16 @@ export function LightingPage() {
   const scaledHex = rgbToHex(scaled);
   const scaledCss = rgbToCss(scaled);
   const periodsUsed = effect >= 2;
-  const canPreview = PREVIEW_SOURCE.test(photoUrl);
+  const visual = device.visual;
+  const hasVisual = visual.status !== "needs_asset" && !!visual.photoUrl;
+  const hasMasks = hasVisual && visual.zones.length > 0;
+  const missingTitle = t("Lighting preview unavailable");
+  const missingHint = visual.reason
+    ? deviceText(visual.reason)
+    : t("No licensed photo and RGB zone masks are bundled for this model yet.");
 
   const zoneName = (index: number) => {
-    const label = zoneLabels[index];
+    const label = visual.zones.find((zone) => zone.zone === index)?.name;
     return label ? deviceText(label) : t("Zone {number}", { number: index + 1 });
   };
 
@@ -115,39 +110,21 @@ export function LightingPage() {
   const apply = () => applyZone(selected, settings);
   const applyAll = () => settings.forEach((_, index) => applyZone(index, settings));
 
-  const preview = canPreview ? (
-    <LightingPreview
-      photoUrl={photoUrl}
-      zones={settings}
-      selectedZone={selected}
-      onSelectZone={(zone) => dispatch({ type: "ledZone", payload: zone })}
-      onLabels={handleLabels}
-      label={t("Lighting preview")}
-      className="h-[clamp(300px,56vh,480px)] w-auto max-w-full aspect-[300/420]"
-      fallback={
-        <MouseSvg
-          spots={device.spots}
-          buttons={device.buttons}
-          selected={0}
-          onSelect={() => {}}
-          showHotspots={false}
-          photoUrl={device.photoUrl}
-          tint={effect === 0 ? "#2a3446" : scaledCss}
-          className="h-[clamp(300px,56vh,480px)] w-auto max-w-full"
-        />
-      }
-    />
+  const stage = hasVisual ? (
+    <div className="flex h-[clamp(300px,56vh,480px)] w-full max-w-full items-center justify-center">
+      <DeviceVisual
+        visual={visual}
+        zones={settings}
+        selectedZone={selected}
+        onSelectZone={(zone) => dispatch({ type: "ledZone", payload: zone })}
+        alt={t("Lighting preview")}
+        missingTitle={missingTitle}
+        missingHint={missingHint}
+        className="h-full"
+      />
+    </div>
   ) : (
-    <MouseSvg
-      spots={device.spots}
-      buttons={device.buttons}
-      selected={0}
-      onSelect={() => {}}
-      showHotspots={false}
-      photoUrl={device.photoUrl}
-      tint={effect === 0 ? "#2a3446" : scaledCss}
-      className="h-[clamp(300px,56vh,480px)] w-auto max-w-full"
-    />
+    <VisualPlaceholder title={missingTitle} hint={missingHint} />
   );
 
   return (
@@ -325,7 +302,7 @@ export function LightingPage() {
 
       <Stage>
         <div className="flex flex-1 flex-col items-center justify-center gap-5 px-8 py-6">
-          {preview}
+          {stage}
           <div className="flex items-center gap-3 rounded-2xl border border-line bg-card/80 px-5 py-3">
             <span
               className={cn(
@@ -341,9 +318,14 @@ export function LightingPage() {
             </span>
             <span className="font-mono text-xs text-inkFaint">{scaledHex}</span>
           </div>
-          {canPreview ? (
+          {hasVisual && hasMasks ? (
             <p className="text-[11px] text-inkFaint">
-              {t("Click a zone on the mouse to select it.")}
+              {t("Click a highlighted light zone on the device to select it.")}
+            </p>
+          ) : null}
+          {hasVisual && !hasMasks ? (
+            <p className="max-w-sm text-center text-[11px] leading-relaxed text-inkFaint">
+              {t("A licensed photo is bundled for this model, but its RGB masks still need verification; lighting controls apply to the device without an overlay.")}
             </p>
           ) : null}
         </div>

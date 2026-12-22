@@ -14,9 +14,11 @@ Every line of Rust, TypeScript and CSS in this repository was written from scrat
 
 For wire-format interoperability, we consult public HID++ 2.0 / 4.2 protocol documentation, USB VID/PID tables, button-slot mappings and onboard-memory byte-layout notes (for example Logitech's public `cpg-docs`, `libratbag`, `Solaar`, `cvuchener/hidpp`, `OpenRGB`, and direct hardware probes). These are used solely to speak the public protocol correctly.
 
-## Mouse visuals
+## Device visuals
 
-All 19 mouse descriptors in `devices/*.toml` reference bundled local SVG schematics under `crates/lxhub-gui/frontend/public/mice/`, which are original LX-Hub illustrations created for this project and require no network access. Each schematic declares model-specific button hotspots and one RGB zone layer per `rgb_zones` entry in the descriptor (models without lighting declare none). The app does **not** load product photos or any other remote images at runtime; if an image cannot be loaded, it automatically falls back to a bundled generic vector illustration. The static landing website does **not** load any remote images.
+Device photographs and RGB zone masks are bundled locally under `crates/lxhub-gui/frontend/public/devices/<id>/` and loaded offline; no remote images are fetched at runtime. Only real photographs with a redistribution-compatible license are accepted (public domain/CC0, CC BY, CC BY-SA); each descriptor records the source, author, license, license URL and what was changed in its `[visual.credit]` table, and the license text/attribution travels with the asset (see `docs/device-assets.md`). RGB zone masks are original vector mask files drawn to match the physical light guides shown in the licensed reference photo and the device's HID++ zone order.
+
+Models for which no suitable licensed photograph is available are marked `status = "needs_asset"` and the GUI shows an explicit placeholder; LX-Hub does not ship AI-generated or hand-invented device artwork, simplified outline stand-ins, or guessed lighting positions. The bundled coverage audit lives in `docs/device-assets.md`. The static landing website loads no remote images either.
 
 ## Privacy
 

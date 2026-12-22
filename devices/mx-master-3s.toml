@@ -15,68 +15,116 @@ profile_format = 4
 sector_size = 255
 max_macros = 0
 
+[[buttons]]
+button = 1
+label = "Left Click"
+side = "left"
+
+[[buttons]]
+button = 2
+label = "Right Click"
+side = "right"
+
+[[buttons]]
+button = 3
+label = "Wheel Click"
+side = "left"
+
+[[buttons]]
+button = 4
+label = "Mode Shift"
+side = "right"
+
+[[buttons]]
+button = 5
+label = "Back"
+side = "left"
+
+[[buttons]]
+button = 6
+label = "Forward"
+side = "left"
+
+[[buttons]]
+button = 7
+label = "Gesture"
+side = "left"
+
 [visual]
-photo_url = "/mice/mx-master-3s.svg"
+status = "partial"
+photo_url = "/devices/mx-master-3s/photo.webp"
+photo_width = 844
+photo_height = 1100
+view = "near_top"
+zones_source = "MX Master 3S has no RGB lighting (MX Master 3S setup guide: controls only, no lighting feature in HID++)"
+buttons_source = "Logitech MX Master 3S product overview (top controls) + Wikimedia Commons top-view photo; occluded side thumb buttons inferred from flank position"
+reason = "Photo is a near top view (slight perspective) and side thumb controls are partly hidden by the thumb wing; verify hotspots on hardware."
+
+[visual.credit]
+source = "Wikimedia Commons"
+author = "Hayden Schiff"
+license = "CC-BY-4.0"
+license_url = "https://creativecommons.org/licenses/by/4.0/"
+source_url = "https://commons.wikimedia.org/wiki/File:Logitech_MX_Master_3S_HS03.jpg"
+retrieved = "2026-12-22"
+modifications = "Rotated 180 degrees, cropped, background removed, resized to fit 1100 px"
 
 [[visual.spots]]
 button = 1
 label = "Left Click"
-x = 43.0
-y = 20.7
 side = "left"
-polygon = [[34.7, 10.5], [51.3, 10.5], [51.3, 31.0], [34.7, 31.0]]
-badge = [43.0, 20.7]
+x = 29.0
+y = 38.0
+polygon = [[15.0, 12.0], [47.0, 9.0], [47.0, 62.0], [40.0, 64.0], [20.0, 60.0], [14.0, 45.0]]
+badge = [29.0, 38.0]
 
 [[visual.spots]]
 button = 2
 label = "Right Click"
-x = 62.3
-y = 20.7
 side = "right"
-polygon = [[54.0, 10.5], [70.7, 10.5], [70.7, 31.0], [54.0, 31.0]]
-badge = [62.3, 20.7]
+x = 73.0
+y = 36.0
+polygon = [[47.0, 8.0], [88.0, 10.0], [92.0, 35.0], [86.0, 56.0], [70.0, 61.0], [48.0, 63.0]]
+badge = [73.0, 36.0]
 
 [[visual.spots]]
 button = 3
 label = "Wheel Click"
-x = 52.7
-y = 24.5
 side = "left"
-polygon = [[48.7, 19.0], [56.7, 19.0], [56.7, 30.0], [48.7, 30.0]]
-badge = [52.7, 24.5]
+x = 51.0
+y = 40.0
+polygon = [[48.0, 33.0], [54.5, 33.0], [54.5, 47.0], [48.0, 47.0]]
+badge = [51.0, 40.0]
 
 [[visual.spots]]
 button = 4
 label = "Mode Shift"
-x = 52.7
-y = 36.9
 side = "right"
-polygon = [[48.7, 35.0], [56.7, 35.0], [56.7, 38.8], [48.7, 38.8]]
-badge = [52.7, 37]
+x = 56.0
+y = 67.0
+polygon = [[52.0, 64.0], [60.0, 64.0], [60.0, 70.0], [52.0, 70.0]]
+badge = [56.0, 67.0]
 
 [[visual.spots]]
 button = 5
 label = "Back"
-x = 21.7
-y = 37.9
 side = "left"
-polygon = [[16.7, 35.7], [26.7, 35.7], [26.7, 40.0], [16.7, 40.0]]
-badge = [-11, 41]
+x = 12.0
+y = 51.0
+badge = [-14.5, 51.0]
 
 [[visual.spots]]
 button = 6
 label = "Forward"
-x = 23.0
-y = 44.5
 side = "left"
-polygon = [[18.0, 42.4], [28.0, 42.4], [28.0, 46.7], [18.0, 46.7]]
-badge = [-11, 49]
+x = 13.0
+y = 43.0
+badge = [-14.5, 43.0]
 
 [[visual.spots]]
 button = 7
 label = "Gesture"
-x = 24.3
-y = 67.1
 side = "left"
-polygon = [[19.7, 63.6], [29.0, 63.6], [29.0, 70.7], [19.7, 70.7]]
-badge = [-11, 65]
+x = 10.0
+y = 62.0
+badge = [-14.5, 62.0]

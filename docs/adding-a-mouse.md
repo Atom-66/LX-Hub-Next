@@ -60,42 +60,70 @@ max_macros = 0                      # onboard macro slots (0 = none)
 | `profile_format` | integer | optional | Onboard profile format (default `4`). |
 | `sector_size` | integer | optional | Onboard sector size (default `255`). |
 | `max_macros` | integer | optional | Onboard macro slots (default `0`). |
-| `[visual]` | table | optional | Photo URL + button hotspots (see below). |
+| `[[buttons]]` | array of tables | mice | Physical button inventory: `button`, `label`, `side`. |
+| `[visual]` | table | required | Visual asset pack: licensed photo, RGB masks, hotspots and verification status (see below). |
 
 At least one of `usb_pids`, `wireless_pids` or `receiver_pids` must be non-empty, and no PID may be `0`.
 
-## 4. Optional visual metadata
+## 4. Visual asset packs (real photos + RGB masks)
 
-`[visual]` drives the mouse stage in the GUI. Use a bundled offline schematic at `/mice/<id>.svg` under `crates/lxhub-gui/frontend/public/mice/` (all 19 mouse models ship this way); Vite copies `public/` into `dist/mice/` at build time. A remote product photo is still accepted via `visual.photo_url` (https) for local experiments, but bundled schematics are preferred because the app stays fully offline. If `visual` is omitted or an image fails to load, LX-Hub falls back to a bundled generic vector illustration and generic hotspot layout.
+LX-Hub never invents device artwork or guesses where lights sit. Each device declares a visual asset pack in `[visual]`, and the GUI renders it through one generic engine (no per-model code). See [`device-assets.md`](device-assets.md) for the full format, license rules, mask authoring workflow and the current coverage audit.
 
-Each schematic should declare one SVG layer per lighting zone, matching `rgb_zones` in the descriptor:
+**Status values**
 
-```xml
-<g class="rgb-zone" data-zone="0" data-zone-label="Logo">
-  <g class="rgb-glow" fill="currentColor" opacity="0">…glow shapes…</g>
-  <g class="rgb-core" fill="currentColor">…light shapes…</g>
-</g>
-```
-
-Models with `rgb_zones = 0` (no physical lighting) must not declare any `.rgb-zone` layer. The GUI recolours the selected layer with `currentColor` in the Lighting page, so the layer count is always visible and testable.
+- `needs_asset` — no redistribution-licensed photograph and/or verified zone masks are available yet. Must carry a `reason`; the UI shows an explicit placeholder. Do not keep fake outlines, generated art or guessed hotspots for such devices.
+- `partial` — a licensed real photo is bundled and aligned, but some hotspots/masks still need hardware verification (explain what in `reason`).
+- `verified` — photo, RGB masks, hotspots and cited sources (`zones_source`, `buttons_source`) have been checked against the real device and in the running app. Only `verified` counts as complete in the audit.
 
 ```toml
-[visual]
-photo_url = "/mice/my-mouse.svg"    # local bundle preferred; CDN URL also allowed
-
-[[visual.spots]]
+[[buttons]]
 button = 1
-label = "G1"
-x = 37.9          # 0..100 % from the left edge of the photo
-y = 29.7          # 0..100 % from the top edge of the photo
-side = "left"     # callout badge side: "left" or "right"
-polygon = [[28.1, 8.8], [47.4, 5.2], [49.9, 5.4], [49.9, 50.3]]
-badge = [37.9, 29.7]
+label = "Left Click"
+side = "left"
+
+[visual]
+status = "partial"
+photo_url = "/devices/mx-master-3s/photo.webp"   # local, bundled, never remote
+photo_width = 844
+photo_height = 1100
+view = "top"                                    # top | near_top | three_quarter | ...
+zones_source = "…how the lighting layout was verified…"
+buttons_source = "…how the button positions were verified…"
+reason = "…what still needs verification…"     # optional for partial/verified
+
+[visual.credit]
+source = "Wikimedia Commons"
+author = "Photographer Name"
+license = "CC-BY-SA-4.0"                        # allowlisted license only
+license_url = "https://creativecommons.org/licenses/by-sa/4.0/"
+source_url = "https://commons.wikimedia.org/wiki/File:…"
+retrieved = "2026-12-22"
+modifications = "Cropped, background removed, resized"
+
+[[visual.spots]]                               # one per physical button (mice)
+button = 1
+label = "Left Click"
+side = "left"
+x = 29.0            # 0..100 % from the left edge of the photo
+y = 38.0            # 0..100 % from the top edge of the photo
+polygon = [[15, 12], [47, 9], [47, 62], [40, 64], [20, 60], [14, 45]]
+badge = [29.0, 38.0]
 ```
 
-Each spot needs a unique `button`, non-empty `label`, `x`/`y` within `0..100` and `side` of `left` or `right`. If you provide `polygon`, it must contain at least 3 `[x, y]` vertices within `0..100`.
+**Photos** live in `crates/lxhub-gui/frontend/public/devices/<id>/photo.webp` (or `.png`) with a transparent background and exact declared `photo_width`/`photo_height`. They must be the exact model, straight top view for mice/keyboards (no perspective or rotation), with a redistributable license from the allowlist (`CC0-1.0`, `PUBLIC-DOMAIN`, `CC-BY-*`, `CC-BY-SA-*`; no ND/NC). Record the source page, author, license and every edit in `[visual.credit]`.
 
-To adjust spots interactively, use the development-only calibration overlay: run the frontend dev server (for example `npm --prefix crates/lxhub-gui/frontend run dev` with a debug Tauri build), open the mouse stage with `?calibrate=1` or press `Ctrl+Shift+E`, and save the resulting coordinates. The overlay is gated by `import.meta.env.DEV` and its commands by `#[cfg(debug_assertions)]`, so it is not available in production builds.
+**RGB masks** (`rgb_zones` files, HID++ zone order): `/devices/<id>/zone-<n>.svg`, a self-contained `viewBox="0 0 100 100"` SVG whose opaque white shapes trace exactly the lit diffuser area on the photo. No gradients/scripts/external references. Masks are positioned 100 % × 100 % over the photo, so they scale with the window and stay aligned at any size. Keyboard per-key lighting uses one mask per declared zone (or per-key masks where supported). A `verified` device with RGB must have `zones.len() == rgb_zones` and cite `zones_source`.
+
+**Hotspots** are percentages of the photo box; `polygon` optionally traces the physical button face and must contain the `(x, y)` anchor. Keyboard/audio devices currently declare no spots.
+
+**Tests** (run automatically in CI):
+
+```bash
+cargo test -p lxhub-devices        # descriptor + asset pack validation (files, dimensions, masks, credits, spots)
+cargo test -p lxhub-gui            # view projection + no-orphan assets + demo defaults
+```
+
+Old generated outline schematics under `public/mice/` are intentionally gone; the validation test fails if fabricated assets or unreferenced files reappear.
 
 ## 5. Find the product IDs
 

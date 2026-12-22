@@ -13,3 +13,7 @@ has_mic_gain = true
 has_mic_mute = true
 has_auto_sleep = true
 has_surround = false
+
+[visual]
+status = "needs_asset"
+reason = "No redistribution-licensed real photograph and verified RGB zone masks are available for this model yet."

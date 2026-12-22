@@ -81,11 +81,20 @@ impl DemoWorker {
             .unwrap_or_default();
         let model_id = descriptor.as_ref().map(|d| d.id.clone()).unwrap_or_else(|| "demo-mouse".into());
         let model_name = descriptor.as_ref().map(|d| d.name.clone()).unwrap_or_else(|| "Demo Mouse".into());
-        let (photo_url, spots) = descriptor
+        let visual = descriptor.as_ref().and_then(|d| d.visual.clone());
+        let button_defs = descriptor
             .as_ref()
-            .and_then(|d| d.visual.as_ref())
-            .map(|visual| (visual.photo_url.clone(), visual.spots.clone()))
-            .unwrap_or((None, Vec::new()));
+            .map(|d| d.buttons.clone())
+            .unwrap_or_default();
+        let photo_url = visual
+            .as_ref()
+            .filter(|visual| visual.has_photo())
+            .and_then(|visual| visual.photo_url.clone());
+        let spots = visual
+            .as_ref()
+            .filter(|visual| visual.has_photo())
+            .map(|visual| visual.spots.clone())
+            .unwrap_or_default();
 
         if !has_descriptor {
             // Without a descriptor the generic demo mouse advertises base mouse
@@ -109,7 +118,8 @@ impl DemoWorker {
         }
         .to_string();
 
-        let profiles = default_profiles(&model_id, &spots, capabilities.has_gshift, max_profiles);
+        let profile_spots = profile_spots(&spots, &button_defs);
+        let profiles = default_profiles(&model_id, &profile_spots, capabilities.has_gshift, max_profiles);
         let active = 0u8;
 
         let snapshot = DeviceSnapshot {
@@ -124,6 +134,8 @@ impl DemoWorker {
             battery_text: "78% · discharging".into(),
             photo_url,
             spots,
+            visual,
+            button_defs,
             smartshift_mode: 0,
             smartshift_threshold: 0,
             has_hi_res_wheel: false,
@@ -481,13 +493,36 @@ fn clamp_dpi(range: lxhub_core::DpiRange, dpi: u16) -> u16 {
 
 impl DemoWorker {
     fn default_profiles(&self) -> Vec<Profile> {
+        let spots = profile_spots(&self.snapshot.spots, &self.snapshot.button_defs);
         default_profiles(
             &self.model_id,
-            &self.snapshot.spots,
+            &spots,
             self.snapshot.capabilities.has_gshift,
             self.max_profiles,
         )
     }
+}
+
+/// Physical button labels used to build demo profiles: photo hotspots when a
+/// verified asset exists, otherwise the descriptor's button inventory.
+fn profile_spots(
+    spots: &[lxhub_devices::ButtonSpotDef],
+    defs: &[lxhub_devices::ButtonDef],
+) -> Vec<lxhub_devices::ButtonSpotDef> {
+    if !spots.is_empty() {
+        return spots.to_vec();
+    }
+    defs.iter()
+        .map(|def| lxhub_devices::ButtonSpotDef {
+            button: def.button,
+            label: def.label.clone(),
+            x: 0.0,
+            y: 0.0,
+            side: def.side,
+            polygon: Vec::new(),
+            badge: None,
+        })
+        .collect()
 }
 
 /// Factory-style profiles for the demo device, derived from the model's
@@ -698,7 +733,16 @@ mod tests {
         assert_eq!(worker.snapshot.capabilities.onboard_profiles, 5);
         assert_eq!(worker.profiles.len(), 3);
         assert_eq!(worker.snapshot.buttons.len(), 11);
-        assert_eq!(worker.snapshot.photo_url.as_deref(), Some("/mice/g502x-plus.svg"));
+        let visual = worker.snapshot.visual.as_ref().expect("descriptor visual metadata");
+        assert_eq!(worker.snapshot.photo_url.is_some(), visual.has_photo());
+        if visual.has_photo() {
+            assert_eq!(
+                worker.snapshot.photo_url.as_deref(),
+                Some("/devices/g502x-plus/photo.webp")
+            );
+        } else {
+            assert_eq!(visual.status, lxhub_devices::VisualStatus::NeedsAsset);
+        }
     }
 
     #[test]

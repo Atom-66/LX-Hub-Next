@@ -9,65 +9,42 @@ has_gshift = true
 has_smartshift = false
 dpi = { min = 200, max = 12000, step = 50 }
 polling_rates = [125, 250, 500, 1000]
-rgb_zones = 1
+rgb_zones = 0
 has_battery = true
 profile_format = 3
 sector_size = 255
 max_macros = 0
 
-[visual]
-photo_url = "/mice/g305-lightspeed.svg"
-
-[[visual.spots]]
+[[buttons]]
 button = 1
 label = "Left Click"
-x = 40.3
-y = 22.6
 side = "left"
-polygon = [[32.7, 11.4], [48.0, 11.4], [48.0, 33.8], [32.7, 33.8]]
-badge = [40.3, 22.6]
 
-[[visual.spots]]
+[[buttons]]
 button = 2
 label = "Right Click"
-x = 59.3
-y = 22.6
 side = "right"
-polygon = [[51.3, 11.4], [67.3, 11.4], [67.3, 33.8], [51.3, 33.8]]
-badge = [59.3, 22.6]
 
-[[visual.spots]]
+[[buttons]]
 button = 3
 label = "Wheel Click"
-x = 50.0
-y = 24.0
 side = "left"
-polygon = [[46.3, 18.6], [53.7, 18.6], [53.7, 29.5], [46.3, 29.5]]
-badge = [50, 24]
 
-[[visual.spots]]
+[[buttons]]
 button = 4
-label = "Back"
-x = 23.7
-y = 41.4
-side = "left"
-polygon = [[18.7, 39.0], [28.7, 39.0], [28.7, 43.8], [18.7, 43.8]]
-badge = [-11, 42]
-
-[[visual.spots]]
-button = 5
 label = "Forward"
-x = 25.0
-y = 48.1
 side = "left"
-polygon = [[20.0, 45.7], [30.0, 45.7], [30.0, 50.5], [20.0, 50.5]]
-badge = [-11, 51]
 
-[[visual.spots]]
+[[buttons]]
+button = 5
+label = "Back"
+side = "left"
+
+[[buttons]]
 button = 6
-label = "DPI Button"
-x = 50.0
-y = 35.7
+label = "DPI Cycle"
 side = "right"
-polygon = [[46.3, 34.0], [53.7, 34.0], [53.7, 37.4], [46.3, 37.4]]
-badge = [50, 36]
+
+[visual]
+status = "needs_asset"
+reason = "No redistribution-licensed real photograph and verified RGB zone masks are available for this model yet."

@@ -6,7 +6,7 @@
 use lxhub_core::{
     ButtonAssignment, DeviceCapabilities, DpiLevel, KeyboardBinding, PollingRate, Profile,
 };
-use lxhub_devices::ButtonSpotDef;
+use lxhub_devices::{ButtonDef, ButtonSpotDef, Visual};
 
 use crate::automation::{AutomationSnapshot, LiveLightingMode, RuleDraft};
 
@@ -208,8 +208,12 @@ pub struct DeviceSnapshot {
     pub gshift_buttons: Vec<ButtonAssignment>,
     /// Product photo URL declared by the model's `[visual]` block, if any.
     pub photo_url: Option<String>,
-    /// Per-model hotspot coordinates; empty falls back to the generic layout.
+    /// Per-model hotspot coordinates relative to the bundled photo.
     pub spots: Vec<ButtonSpotDef>,
+    /// Complete visual asset metadata (status, zones, credit) for the model.
+    pub visual: Option<Visual>,
+    /// Physical button labels declared by the descriptor.
+    pub button_defs: Vec<ButtonDef>,
     /// SmartShift mode (0 adaptive, 1 free-spin, 2 ratchet) when supported.
     pub smartshift_mode: u8,
     /// SmartShift threshold (0..=50, higher = ratchet engages sooner).
@@ -294,6 +298,8 @@ impl Default for DeviceSnapshot {
             gshift_buttons: Vec::new(),
             photo_url: None,
             spots: Vec::new(),
+            visual: None,
+            button_defs: Vec::new(),
             smartshift_mode: 0,
             smartshift_threshold: 0,
             has_hi_res_wheel: false,

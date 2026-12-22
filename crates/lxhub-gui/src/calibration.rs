@@ -181,22 +181,15 @@ mod tests {
     fn list_and_save_target_only_numeric_fields_of_selected_mouse() {
         let dir = std::env::temp_dir().join(format!("lxhub-calibration-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
-        let other = include_str!("../../../devices/g502x.toml");
-        let source = include_str!("../../../devices/mx-vertical.toml")
-            .replacen("x = 47.0", "x = 47.0 # anchor", 1)
-            .replacen(
-                "badge = [47.0, 24.3]",
-                "badge = [47.0, # gutter\n 24.3]",
-                1,
-            );
+        let other = "id = \"g502x\"\nname = \"Logitech G502 X\"\nvendor_id = 0x046d\nusb_pids = [0xc099]\nbutton_count = 1\n\n[visual]\nstatus = \"needs_asset\"\nreason = \"fixture\"\n";
+        let source = "id = \"mx-vertical\"\nname = \"Logitech MX Vertical\"\nvendor_id = 0x046d\nusb_pids = [0xc08a]\nbutton_count = 2\n\n[visual]\nstatus = \"partial\"\nphoto_url = \"/devices/mx-vertical/photo.webp\"\nphoto_width = 900\nphoto_height = 1200\ncredit = { source = \"Wikimedia Commons\", author = \"A\", license = \"CC-BY-SA-4.0\", source_url = \"https://example.org/x\" }\n\n[[visual.spots]]\nbutton = 1\nlabel = \"Left Click\"\nx = 47.0 # anchor\ny = 20.0\nside = \"left\"\nbadge = [47.0, # gutter\n 24.3]\n\n[[visual.spots]]\nbutton = 2\nlabel = \"Right Click\"\nx = 60.0\ny = 20.0\nside = \"right\"\nbadge = [60.0, 24.3]\n";
         fs::write(dir.join("g502x.toml"), other).unwrap();
         let path = dir.join("mx-vertical.toml");
-        fs::write(&path, &source).unwrap();
+        fs::write(&path, source).unwrap();
         let list = models(&dir).unwrap();
         assert_eq!(list.len(), 2);
-        assert_ne!(list[0].visual.photo_url, list[1].visual.photo_url);
-        assert_ne!(list[0].visual.spots.len(), list[1].visual.spots.len());
         let model = list.iter().find(|m| m.id == "mx-vertical").unwrap();
+        assert_eq!(model.visual.spots.len(), 2);
         let mut positions: Vec<_> = model
             .visual
             .spots
@@ -205,7 +198,7 @@ mod tests {
                 button: s.button,
                 x: s.x.into(),
                 y: s.y.into(),
-                badge: [s.x.into(), s.y.into()],
+                badge: s.badge.map(|b| [b[0].into(), b[1].into()]).unwrap_or([s.x.into(), s.y.into()]),
             })
             .collect();
         positions[0].x = 31.26;

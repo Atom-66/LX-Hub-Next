@@ -204,11 +204,20 @@ impl Session {
             active_profile_data.clone()
         };
 
-        let (photo_url, spots) = descriptor
+        let visual = descriptor.as_ref().and_then(|d| d.visual.clone());
+        let button_defs = descriptor
             .as_ref()
-            .and_then(|d| d.visual.as_ref())
-            .map(|visual| (visual.photo_url.clone(), visual.spots.clone()))
-            .unwrap_or((None, Vec::new()));
+            .map(|d| d.buttons.clone())
+            .unwrap_or_default();
+        let photo_url = visual
+            .as_ref()
+            .filter(|visual| visual.has_photo())
+            .and_then(|visual| visual.photo_url.clone());
+        let spots = visual
+            .as_ref()
+            .filter(|visual| visual.has_photo())
+            .map(|visual| visual.spots.clone())
+            .unwrap_or_default();
 
         let mut snapshot = DeviceSnapshot {
             path: path.to_string(),
@@ -228,6 +237,8 @@ impl Session {
             gshift_buttons: Vec::new(),
             photo_url,
             spots,
+            visual,
+            button_defs,
             smartshift_mode: smartshift.map(|state| state.mode.as_byte()).unwrap_or(0),
             smartshift_threshold: smartshift.map(|state| state.threshold).unwrap_or(0),
             has_hi_res_wheel,

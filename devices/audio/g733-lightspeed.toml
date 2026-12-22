@@ -5,6 +5,8 @@ category = "headset"
 usb_pids = [0x0ab5]
 has_battery = true
 
+rgb_zones = 2
+
 [audio]
 has_eq = true
 eq_bands = 5
@@ -14,3 +16,8 @@ has_mic_mute = true
 # The G733 family exposes no inactivity-time feature over HID++.
 has_auto_sleep = false
 has_surround = false
+
+
+[visual]
+status = "needs_asset"
+reason = "No redistribution-licensed real photograph and verified RGB zone masks are available for this model yet."
