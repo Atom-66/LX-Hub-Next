@@ -1054,10 +1054,24 @@ async fn check_with(
                 )));
             }
         }
-        let asset = resolve_asset(client, method, current_arch(), &release, manifest.as_ref())
-            .await?;
-        let update_command = update_command_for(method, Some(&asset.name));
-        let can_install = method.can_self_install() && asset.sha256.is_some();
+        let asset = if method.asset_variant().is_some() {
+            Some(
+                resolve_asset(client, method, current_arch(), &release, manifest.as_ref())
+                    .await?,
+            )
+        } else {
+            // Package-manager installations (AUR, unmanaged) have no bundled
+            // release asset to download; they still need the update
+            // notification and the correct package-manager command.
+            None
+        };
+        let asset_name = asset.as_ref().map(|asset| asset.name.clone());
+        let update_command = update_command_for(method, asset_name.as_deref());
+        let can_install = method.can_self_install()
+            && asset
+                .as_ref()
+                .and_then(|asset| asset.sha256.as_ref())
+                .is_some();
         let mut view = empty_view(current, method);
         view.status = "available".into();
         view.latest_version = Some(latest.clone());
@@ -1067,12 +1081,12 @@ async fn check_with(
         view.published_at = published_at;
         view.can_install = can_install;
         view.update_command = update_command;
-        view.asset_name = Some(asset.name.clone());
+        view.asset_name = asset_name.clone();
         log_update(&format!(
             "{repo_url}: update available {current} -> {latest} ({} / {}, asset {})",
             method.label(),
             current_arch(),
-            asset.name
+            asset_name.as_deref().unwrap_or("package-manager")
         ));
         Ok(view)
     }
@@ -1769,14 +1783,24 @@ mod tests {
         serde_json::json!({
             "version": version,
             "tag": format!("v{version}"),
-            "artifacts": [{
-                "filename": asset_name,
-                "os": "linux",
-                "arch": "x86_64",
-                "variant": "linux_appimage",
-                "sha256": sha,
-                "size": asset_size
-            }]
+            "artifacts": [
+                {
+                    "filename": asset_name,
+                    "os": "linux",
+                    "arch": "x86_64",
+                    "variant": "linux_appimage",
+                    "sha256": sha,
+                    "size": asset_size
+                },
+                {
+                    "filename": format!("lx-hub-{version}-src.tar.gz"),
+                    "os": "linux",
+                    "arch": "x86_64",
+                    "variant": "source",
+                    "sha256": "e".repeat(64),
+                    "size": 1234
+                }
+            ]
         })
         .to_string()
         .into_bytes()
@@ -1810,6 +1834,12 @@ mod tests {
                     "size": 100,
                     "url": format!("{base}/sums"),
                     "browser_download_url": format!("{base}/sums")
+                },
+                {
+                    "name": "lx-hub-0.1.3-src.tar.gz",
+                    "size": 1234,
+                    "url": format!("{base}/asset/lx-hub-0.1.3-src.tar.gz"),
+                    "browser_download_url": format!("{base}/asset/lx-hub-0.1.3-src.tar.gz")
                 }
             ]
         }]))
@@ -1894,6 +1924,44 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("apt install"));
+
+        // AUR / package-manager installs report the update and the correct
+        // command instead of failing with no_compatible_package.
+        for (method, expected) in [
+            (InstallMethod::Aur, "yay -S lxhub-git"),
+            (InstallMethod::SourceInstaller, "git pull && ./install.sh"),
+        ] {
+            let view = tauri::async_runtime::block_on(check_with(
+                &client,
+                "0.1.1",
+                REPO,
+                &server.base,
+                &method,
+            ));
+            assert_eq!(view.status, "available", "{method:?}");
+            assert_eq!(view.error_code, None);
+            assert!(!view.can_install);
+            assert!(view.release_notes.is_some());
+            if matches!(method, InstallMethod::Aur) {
+                assert_eq!(view.update_command.as_deref(), Some(expected));
+                assert_eq!(view.asset_name, None);
+            } else {
+                assert!(view.update_command.as_deref().unwrap().contains("install.sh"));
+            }
+        }
+
+        let unknown = tauri::async_runtime::block_on(check_with(
+            &client,
+            "0.1.1",
+            REPO,
+            &server.base,
+            &InstallMethod::Unknown,
+        ));
+        assert_eq!(unknown.status, "available");
+        assert_eq!(
+            unknown.update_command.as_deref(),
+            Some("Download the package from the release page")
+        );
 
         // Full install path replaces the target atomically.
         let temp_dir = std::env::temp_dir().join(format!("lxhub-update-test-{}", std::process::id()));

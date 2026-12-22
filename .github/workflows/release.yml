@@ -232,7 +232,20 @@ jobs:
             echo "Release $TAG already exists; refusing to overwrite" >&2
             exit 1
           fi
+          PREV_TAG=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)
+          NOTES_FILE=$(mktemp)
+          {
+            echo "## What's changed"
+            if [[ -n "$PREV_TAG" ]]; then
+              git log --no-merges --pretty='- %s' "${PREV_TAG}..${TAG}"
+              echo
+              echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${TAG}"
+            else
+              git log --no-merges --pretty='- %s' "$TAG"
+            fi
+          } > "$NOTES_FILE"
+          cat "$NOTES_FILE"
           gh release create "$TAG" release-assets/* \
             --title "LX-Hub $VERSION" \
-            --generate-notes \
+            --notes-file "$NOTES_FILE" \
             --verify-tag
