@@ -62,6 +62,49 @@ function truncate(text: string, max: number): string {
 }
 
 /**
+ * Compact badge codes for the full readable button labels declared in
+ * device descriptors, so the mouse stage never falls back to generic B1..Bn
+ * markings while keeping the circular badges legible.
+ */
+const BADGE_CODES: Record<string, string> = {
+  "Left Click": "L",
+  "Right Click": "R",
+  "Wheel Click": "W",
+  "Wheel": "W",
+  "Middle Click": "W",
+  "Back": "B",
+  "Forward": "F",
+  "DPI Shift": "DS",
+  "DPI Up": "D+",
+  "DPI Down": "D-",
+  "DPI Button": "DPI",
+  "DPI Cycle": "DC",
+  "Profile Cycle": "P",
+  "Tilt Left": "TL",
+  "Tilt Right": "TR",
+  "G-Shift": "GS",
+  "Mode Shift": "MS",
+  "Gesture": "G",
+  "Speed Switch": "SS",
+  "Scroll Up": "SU",
+  "Scroll Down": "SD",
+  "Scroll Left": "SL",
+  "Scroll Right": "SR",
+  "Side Button 1": "S1",
+  "Side Button 4": "S4",
+  "Side Button 5": "S5",
+  "Side Button 6": "S6",
+  "Right Back": "RB",
+  "Right Front": "RF",
+  "Left": "L",
+  "Right": "R",
+};
+
+export function badgeCode(label: string, fallback: string): string {
+  return BADGE_CODES[label] ?? truncate(fallback, 4);
+}
+
+/**
  * Top-down mouse stage. Renders the model's real product photo with compact
  * on-button circular badges (and clean left leader lines for side thumb
  * buttons), plus a crisp floating hover tooltip. Falls back to a generic vector
@@ -112,16 +155,20 @@ export function MouseStage({
   }, [photoUrl]);
 
   const photoSrc = photoUrl ?? "";
-  const usePhoto = photoSrc.length > 0 && !failed && aspect !== null && aspect > 0;
-  const aspectRatio = usePhoto && aspect ? aspect : VECTOR_ASPECT;
+  // Bundled schematics share one fixed 300×420 canvas; use its real ratio rather
+  // than trusting the engine's naturalWidth/naturalHeight for an SVG image.
+  const bundledSchematic = /^\/mice\/[a-z0-9-]+\.svg$/.test(photoSrc);
+  const usePhoto = bundledSchematic || (photoSrc.length > 0 && !failed && aspect !== null && aspect > 0);
+  const aspectRatio = bundledSchematic ? 300 / 420 : usePhoto && aspect ? aspect : VECTOR_ASPECT;
   const mouseH = MOUSE_W / aspectRatio;
 
   const hasSideThumb = showHotspots && spots.some(isSideThumb);
   const leftPad = editing || (usePhoto && hasSideThumb) ? LEFT_GUTTER : 4;
   const rightPad = usePhoto ? RIGHT_GUTTER : 0;
-  const viewBox = editing || usePhoto
-    ? `${-leftPad} -4 ${MOUSE_W + leftPad + rightPad} ${mouseH + 8}`
-    : "0 0 300 420";
+  const photoLayout = editing || usePhoto;
+  const viewW = photoLayout ? MOUSE_W + leftPad + rightPad : 300;
+  const viewH = photoLayout ? mouseH + 8 : 420;
+  const viewBox = photoLayout ? `${-leftPad} -4 ${viewW} ${viewH}` : "0 0 300 420";
 
   const actionFor = (button: number) =>
     buttons.find((entry) => entry.button === button)?.action ?? t("Unassigned");
@@ -142,7 +189,7 @@ export function MouseStage({
   const hoveredSpot = hovered !== null ? spots.find((s) => s.button === hovered) ?? null : null;
 
   const preloader =
-    photoSrc.length > 0 && !failed ? (
+    photoSrc.length > 0 && !bundledSchematic && !failed ? (
       <img
         key={photoSrc}
         src={photoSrc}
@@ -162,7 +209,15 @@ export function MouseStage({
   return (
     <>
       {preloader}
-      <svg viewBox={viewBox} className={className} role="img" aria-label={t("Mouse layout")}>
+      <svg
+        viewBox={viewBox}
+        width={viewW}
+        height={viewH}
+        preserveAspectRatio="xMidYMid meet"
+        className={className}
+        role="img"
+        aria-label={t("Mouse layout")}
+      >
         <defs>
           <linearGradient id={bodyId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#1b2434" />
@@ -227,8 +282,11 @@ export function MouseStage({
                       onMouseEnter={() => setHovered(spot.button)}
                       onMouseLeave={() => setHovered((cur) => (cur === spot.button ? null : cur))}
                       className="cursor-pointer"
+                      role="button"
+                      aria-label={deviceText(spot.label)}
                       filter={spied ? `url(#${glowId})` : undefined}
                     >
+                      <title>{deviceText(spot.label)}</title>
                       {hasCallout ? (
                         <>
                           <line
@@ -278,12 +336,12 @@ export function MouseStage({
                         y={by + 0.2}
                         textAnchor="middle"
                         dominantBaseline="central"
-                        fontSize={spot.label.length > 2 ? 3.1 : 3.6}
+                        fontSize={spot.label.length > 2 ? 3.3 : 3.7}
                         fontFamily="Inter, ui-sans-serif, system-ui, sans-serif"
                         fontWeight={700}
                         fill={active || spied ? "#061018" : "#e2e8f0"}
                       >
-                        {truncate(deviceText(spot.label), 4)}
+                        {badgeCode(spot.label, deviceText(spot.label))}
                       </text>
                     </g>
                   );
@@ -372,8 +430,11 @@ export function MouseStage({
                       key={spot.button}
                       onClick={() => onSelect(spot.button)}
                       className="cursor-pointer"
+                      role="button"
+                      aria-label={deviceText(spot.label)}
                       filter={active || spied ? `url(#${glowId})` : undefined}
                     >
+                      <title>{deviceText(spot.label)}</title>
                       {spied ? (
                         <circle
                           cx={cx}
@@ -404,7 +465,7 @@ export function MouseStage({
                         fontWeight={700}
                         fill={active || spied ? "#07090e" : "#cbd5e1"}
                       >
-                        {truncate(deviceText(spot.label), 4)}
+                        {badgeCode(spot.label, deviceText(spot.label))}
                       </text>
                     </g>
                   );

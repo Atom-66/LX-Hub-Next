@@ -774,7 +774,7 @@ export function MacrosPage() {
               modelId={import.meta.env.DEV ? device.modelId : undefined}
               photoUrl={device.photoUrl}
               spyButtons={spyEnabled ? spyButtons : []}
-              className="h-[360px] w-auto max-w-full"
+              className="h-[clamp(220px,45vh,360px)] w-auto max-w-full"
             />
             <div className="rounded-2xl border border-accent/30 bg-card/80 px-5 py-3 text-center">
               <div className="text-[10px] uppercase tracking-[0.2em] text-inkFaint">

@@ -266,7 +266,7 @@ impl<T: Transport> HidppDevice<T> {
         OnboardProfiles::get_desc(&mut self.client)
     }
 
-    /// Reads and decodes one onboard profile sector using `format` (2, 3, or 4).
+    /// Reads and decodes one onboard profile sector using `format` (1 to 7).
     ///
     /// Sector `0x0000` holds the profile directory, so it is rejected here.
     pub fn read_profile(
@@ -275,18 +275,32 @@ impl<T: Transport> HidppDevice<T> {
         sector: u16,
         sector_size: u16,
     ) -> Result<Profile, HidppError> {
+        self.read_profile_checked(format, sector, sector_size, true)
+    }
+
+    /// Reads one onboard profile sector, optionally skipping CRC verification.
+    ///
+    /// Factory (ROM) profile sectors on some models have no CRC, so read-only
+    /// factory fallbacks pass `require_crc = false`.
+    pub fn read_profile_checked(
+        &mut self,
+        format: u8,
+        sector: u16,
+        sector_size: u16,
+        require_crc: bool,
+    ) -> Result<Profile, HidppError> {
         if sector == PROFILE_DIRECTORY_SECTOR {
             return Err(HidppError::InvalidData(
                 "sector 0x0000 holds the onboard profile directory, not a profile".into(),
             ));
         }
         let raw = OnboardProfiles::read_sector(&mut self.client, sector, sector_size)?;
-        profiles::decode_profile(format, &raw)
+        profiles::decode_profile_checked(format, &raw, require_crc)
     }
 
     /// Encodes `profile` for `format` and writes it to `sector`.
     ///
-    /// Sector `0x0000` holds the profile directory, so it is rejected here.
+    /// Sector `0x0000` holds the onboard profile directory, so it is rejected here.
     pub fn write_profile(
         &mut self,
         format: u8,

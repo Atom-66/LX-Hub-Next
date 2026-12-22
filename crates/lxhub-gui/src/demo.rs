@@ -96,7 +96,7 @@ impl DemoWorker {
         capabilities.onboard_profiles = 5;
         let max_profiles = 5;
 
-        let profiles = default_profiles(&model_id);
+        let profiles = default_profiles(&model_id, &spots, capabilities.has_gshift);
         let active = 0u8;
 
         let snapshot = DeviceSnapshot {
@@ -292,7 +292,7 @@ impl DemoWorker {
                 }
             }
             Command::ResetDpiLevels => {
-                let defaults = default_profiles(&self.model_id);
+                let defaults = self.default_profiles();
                 let active = self.active;
                 if let Some(profile) = self.profiles.iter_mut().find(|p| p.index == active)
                     && let Some(source) = defaults.get(usize::from(active))
@@ -331,7 +331,7 @@ impl DemoWorker {
             }
             Command::CreateProfile(name) => {
                 if let Some(slot) = (0..self.max_profiles).find(|slot| !self.profiles.iter().any(|p| p.index == *slot)) {
-                    let base = default_profiles(&self.model_id);
+                    let base = self.default_profiles();
                     let mut profile = base.first().cloned().unwrap_or_default();
                     profile.index = slot;
                     profile.name = if name.trim().is_empty() { format!("Profile {}", slot + 1) } else { name.trim().to_string() };
@@ -373,7 +373,7 @@ impl DemoWorker {
                 if slot >= self.max_profiles {
                     return;
                 }
-                let base = default_profiles(&self.model_id);
+                let base = self.default_profiles();
                 let mut profile = base.first().cloned().unwrap_or_default();
                 profile.index = slot;
                 profile.name = format!("Profile {}", slot + 1);
@@ -384,7 +384,7 @@ impl DemoWorker {
                 self.toast("Profile initialized", false);
             }
             Command::RestoreDefaultProfiles => {
-                self.profiles = default_profiles(&self.model_id);
+                self.profiles = self.default_profiles();
                 self.active = 0;
                 self.publish_both();
                 self.toast("Default profiles restored", false);
@@ -460,10 +460,89 @@ fn clamp_dpi(range: lxhub_core::DpiRange, dpi: u16) -> u16 {
     snapped.min(max)
 }
 
-/// Factory-style profiles for the demo device.
-fn default_profiles(model_id: &str) -> Vec<Profile> {
+impl DemoWorker {
+    fn default_profiles(&self) -> Vec<Profile> {
+        default_profiles(
+            &self.model_id,
+            &self.snapshot.spots,
+            self.snapshot.capabilities.has_gshift,
+        )
+    }
+}
+
+/// Factory-style profiles for the demo device, derived from the model's
+/// declared button labels so every supported mouse previews a sensible
+/// per-model layout instead of a hardcoded 11-button table.
+fn default_profiles(
+    model_id: &str,
+    spots: &[lxhub_devices::ButtonSpotDef],
+    has_gshift: bool,
+) -> Vec<Profile> {
     let _ = model_id;
     let dpi_default = |dpi: u16| DpiLevel::uniform(dpi);
+
+    let mut primary = Vec::new();
+    let mut shifted = Vec::new();
+    for spot in spots {
+        // Only include button slots the descriptor declares.
+        let button = spot.button;
+        let action = match spot.label.as_str() {
+            "Left Click" => ButtonAction::Mouse(MouseAction::Left),
+            "Right Click" => ButtonAction::Mouse(MouseAction::Right),
+            "Wheel Click" | "Wheel" | "Middle Click" => ButtonAction::Mouse(MouseAction::Middle),
+            "Back" => ButtonAction::Mouse(MouseAction::Back),
+            "Forward" => ButtonAction::Mouse(MouseAction::Forward),
+            "DPI Shift" => {
+                if has_gshift {
+                    ButtonAction::GShift
+                } else {
+                    ButtonAction::Mouse(MouseAction::DpiShift)
+                }
+            }
+            "DPI Up" => ButtonAction::Mouse(MouseAction::DpiUp),
+            "DPI Down" => ButtonAction::Mouse(MouseAction::DpiDown),
+            "DPI Button" | "DPI Cycle" | "Speed Switch" => ButtonAction::Mouse(MouseAction::DpiCycle),
+            "Profile Cycle" => ButtonAction::Mouse(MouseAction::ProfileCycleUp),
+            "Tilt Left" | "Scroll Left" => ButtonAction::Mouse(MouseAction::ScrollLeft),
+            "Tilt Right" | "Scroll Right" => ButtonAction::Mouse(MouseAction::ScrollRight),
+            "Scroll Down" => ButtonAction::Mouse(MouseAction::ScrollDown),
+            "Scroll Up" => ButtonAction::Mouse(MouseAction::ScrollUp),
+            "Mode Shift" => ButtonAction::Mouse(MouseAction::ScrollModeToggle),
+            "Gesture" => ButtonAction::Mouse(MouseAction::ProfileCycleDown),
+            "Side Button 1" => ButtonAction::Mouse(MouseAction::DpiShift),
+            "Side Button 4" => ButtonAction::Mouse(MouseAction::ProfileCycleUp),
+            "Side Button 5" => ButtonAction::Media(MediaKey::Previous),
+            "Side Button 6" => ButtonAction::Media(MediaKey::Next),
+            "Right Back" => ButtonAction::Mouse(MouseAction::Back),
+            "Right Front" => ButtonAction::Mouse(MouseAction::Forward),
+            _ => ButtonAction::Mouse(MouseAction::DpiCycle),
+        };
+        primary.push(ButtonAssignment::new(button, action));
+        let shifted_action = match spot.label.as_str() {
+            "Wheel Click" | "Wheel" | "Middle Click" => {
+                ButtonAction::Media(MediaKey::PlayPause)
+            }
+            "Back" | "Right Back" => ButtonAction::Media(MediaKey::Previous),
+            "Forward" | "Right Front" => ButtonAction::Media(MediaKey::Next),
+            "DPI Up" | "Profile Cycle" => ButtonAction::Mouse(MouseAction::ProfileCycleUp),
+            "DPI Down" | "DPI Shift" => ButtonAction::Mouse(MouseAction::ProfileCycleDown),
+            _ => ButtonAction::Keyboard(KeyboardBinding::new(
+                KeyModifiers::new(true, true, false, false),
+                Key::C,
+            )),
+        };
+        shifted.push(ButtonAssignment::new(button, shifted_action));
+    }
+    if has_gshift && !primary.iter().any(|b| b.action == ButtonAction::GShift) {
+        // Mice without a dedicated "DPI Shift" label still expose G-Shift on the
+        // auxiliary DPI/speed button; never overwrite the primary left click.
+        if let Some(index) = spots.iter().position(|spot| {
+            matches!(spot.label.as_str(), "DPI Button" | "DPI Cycle" | "Speed Switch")
+        }) {
+            primary[index].action = ButtonAction::GShift;
+        }
+    }
+
     let profile = |index: u8, name: &str, stages: Vec<DpiLevel>, rate: PollingRate, buttons: Vec<ButtonAssignment>, gshift: Vec<ButtonAssignment>| Profile {
         index,
         name: name.into(),
@@ -474,37 +553,6 @@ fn default_profiles(model_id: &str) -> Vec<Profile> {
         gshift_buttons: gshift,
         lighting: LightingConfig { brightness: 100, effect: LightingEffect::Off },
     };
-
-    let primary = vec![
-        ButtonAssignment::new(1, ButtonAction::Mouse(MouseAction::Left)),
-        ButtonAssignment::new(2, ButtonAction::Mouse(MouseAction::Right)),
-        ButtonAssignment::new(3, ButtonAction::Mouse(MouseAction::Middle)),
-        ButtonAssignment::new(4, ButtonAction::Mouse(MouseAction::Back)),
-        ButtonAssignment::new(5, ButtonAction::Mouse(MouseAction::Forward)),
-        ButtonAssignment::new(6, ButtonAction::GShift),
-        ButtonAssignment::new(7, ButtonAction::Mouse(MouseAction::DpiDown)),
-        ButtonAssignment::new(8, ButtonAction::Mouse(MouseAction::DpiUp)),
-        ButtonAssignment::new(9, ButtonAction::Mouse(MouseAction::DpiCycle)),
-        ButtonAssignment::new(10, ButtonAction::Mouse(MouseAction::ScrollLeft)),
-        ButtonAssignment::new(11, ButtonAction::Mouse(MouseAction::ScrollRight)),
-    ];
-    let shifted = vec![
-        ButtonAssignment::new(6, ButtonAction::Mouse(MouseAction::ProfileCycleUp)),
-        ButtonAssignment::new(7, ButtonAction::Media(MediaKey::Previous)),
-        ButtonAssignment::new(8, ButtonAction::Media(MediaKey::Next)),
-        ButtonAssignment::new(9, ButtonAction::Media(MediaKey::PlayPause)),
-        ButtonAssignment::new(
-            10,
-            ButtonAction::Keyboard(KeyboardBinding::new(
-                KeyModifiers::new(true, true, false, false),
-                Key::C,
-            )),
-        ),
-        ButtonAssignment::new(
-            11,
-            ButtonAction::Keyboard(KeyboardBinding::new(KeyModifiers::NONE, Key::Escape)),
-        ),
-    ];
 
     vec![
         profile(
@@ -545,9 +593,29 @@ mod tests {
     use super::*;
     use lxhub_core::DpiRange;
 
+    fn test_spots(labels: &[&str]) -> Vec<lxhub_devices::ButtonSpotDef> {
+        labels
+            .iter()
+            .enumerate()
+            .map(|(index, label)| lxhub_devices::ButtonSpotDef {
+                button: index as u8 + 1,
+                label: label.to_string(),
+                x: 50.0,
+                y: 50.0,
+                side: lxhub_devices::SpotSide::Left,
+                polygon: Vec::new(),
+                badge: None,
+            })
+            .collect()
+    }
+
     #[test]
     fn demo_profiles_cover_real_slots_stages_and_layers() {
-        let profiles = default_profiles("g903-hero");
+        let labels = [
+            "Left Click", "Right Click", "Wheel Click", "Back", "DPI Shift", "Forward",
+            "Tilt Left", "Tilt Right", "Profile Cycle", "DPI Up", "DPI Down",
+        ];
+        let profiles = default_profiles("g502x", &test_spots(&labels), true);
         assert_eq!(profiles.len(), 3);
         assert_eq!(
             profiles.iter().map(|p| p.index).collect::<Vec<_>>(),
@@ -563,6 +631,26 @@ mod tests {
             assert!(profile.dpi_levels.iter().all(|level| level.x == level.y));
             assert!(profile.buttons.len() <= 11);
         }
+    }
+
+    #[test]
+    fn demo_profiles_follow_each_models_button_count() {
+        let labels5 = ["Left Click", "Right Click", "Wheel Click", "Back", "Forward"];
+        let profiles = default_profiles("g-pro-x-superlight", &test_spots(&labels5), false);
+        assert_eq!(profiles[0].buttons.len(), 5);
+        assert!(profiles[0].buttons.iter().all(|b| b.action != ButtonAction::GShift));
+        assert!(profiles[0].buttons.iter().any(|b| b.action == ButtonAction::Mouse(MouseAction::Back)));
+        let labels6 = ["Left Click", "Right Click", "Wheel Click", "Back", "Forward", "DPI Button"];
+        let profiles = default_profiles("g203-lightsync", &test_spots(&labels6), false);
+        assert_eq!(profiles[0].buttons.len(), 6);
+        assert!(profiles[0].buttons.iter().any(|b| b.action == ButtonAction::Mouse(MouseAction::DpiCycle)));
+
+        // A DPI-only mouse with G-Shift keeps its left click intact and moves the
+        // G-Shift layer onto the auxiliary DPI button instead.
+        let profiles = default_profiles("g305-lightspeed", &test_spots(&labels6), true);
+        let buttons = &profiles[0].buttons;
+        assert_eq!(buttons[0].action, ButtonAction::Mouse(MouseAction::Left));
+        assert_eq!(buttons[5].action, ButtonAction::GShift);
     }
 
     #[test]

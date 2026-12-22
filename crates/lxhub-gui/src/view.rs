@@ -1400,4 +1400,97 @@ mod tests {
         assert_eq!(json["gsi"]["port"], 3000);
         assert_eq!(json["contextSource"], "Valve GSI");
     }
+
+    fn is_generic_placeholder(label: &str) -> bool {
+        let rest = label.strip_prefix(['B', 'G']);
+        rest.is_some_and(|tail| !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()))
+            || label.starts_with("Button ")
+            || label.is_empty()
+    }
+
+    #[test]
+    fn every_supported_mouse_has_unique_bundled_graphic_and_readable_spots() {
+        use std::collections::HashMap;
+        use std::fs;
+        use std::path::Path;
+
+        let registry = lxhub_devices::DeviceRegistry::load_default().expect("registry loads");
+        let mice: Vec<_> = registry
+            .devices()
+            .iter()
+            .filter(|descriptor| descriptor.category == lxhub_core::DeviceCategory::Mouse)
+            .collect();
+        assert_eq!(mice.len(), 19, "all supported mouse models are covered");
+        let mut graphics: HashMap<&str, &str> = HashMap::new();
+        for descriptor in &mice {
+            let visual = descriptor
+                .visual
+                .as_ref()
+                .unwrap_or_else(|| panic!("{} has no visual metadata", descriptor.id));
+            let photo = visual
+                .photo_url
+                .as_deref()
+                .unwrap_or_else(|| panic!("{} has no graphic", descriptor.id));
+            assert_eq!(
+                photo,
+                format!("/mice/{}.svg", descriptor.id),
+                "{} must use its own bundled schematic",
+                descriptor.id
+            );
+            assert!(
+                graphics.insert(photo, &descriptor.id).is_none(),
+                "graphic {photo} is shared by two models"
+            );
+            let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("frontend/public")
+                .join(photo.trim_start_matches('/'));
+            let svg = fs::read_to_string(&file)
+                .unwrap_or_else(|err| panic!("{} missing {}: {err}", descriptor.id, file.display()));
+            assert!(svg.contains("viewBox=\"0 0 300 420\""), "{} aspect box", descriptor.id);
+            assert!(!svg.contains("href=\"http") && !svg.contains("url(http") && !svg.contains("https://"), "{} offline", descriptor.id);
+
+            let count = usize::from(descriptor.button_count);
+            assert_eq!(visual.spots.len(), count, "{} spot count", descriptor.id);
+            let mut labels = std::collections::HashSet::new();
+            let mut buttons = std::collections::HashSet::new();
+            for spot in &visual.spots {
+                assert!(spot.button >= 1 && usize::from(spot.button) <= count);
+                assert!(buttons.insert(spot.button), "{} duplicate button {}", descriptor.id, spot.button);
+                assert!((0.0..=100.0).contains(&spot.x) && (0.0..=100.0).contains(&spot.y));
+                assert!(
+                    !is_generic_placeholder(&spot.label),
+                    "{} button {} keeps placeholder label {}",
+                    descriptor.id,
+                    spot.button,
+                    spot.label
+                );
+                assert!(
+                    labels.insert(spot.label.clone()),
+                    "{} button labels must be distinct ({})",
+                    descriptor.id,
+                    spot.label
+                );
+            }
+            assert_eq!(buttons.len(), count, "{} buttons 1..={count}", descriptor.id);
+
+            let snapshot = DeviceSnapshot {
+                capabilities: descriptor.capabilities().expect("capabilities"),
+                model_id: descriptor.id.clone(),
+                model_name: descriptor.name.clone(),
+                photo_url: visual.photo_url.clone(),
+                spots: visual.spots.clone(),
+                ..DeviceSnapshot::default()
+            };
+            let view = snapshot_view(&snapshot);
+            assert_eq!(view.buttons.len(), count);
+            assert_eq!(view.spots.len(), count);
+            assert_eq!(view.photo_url.as_deref(), Some(photo));
+            for (index, button) in view.buttons.iter().enumerate() {
+                assert_eq!(button.button as usize, index + 1);
+                assert_eq!(button.label, visual.spots[index].label);
+            }
+            assert!(view.gshift_buttons.len() == count);
+        }
+        assert_eq!(graphics.len(), 19);
+    }
 }

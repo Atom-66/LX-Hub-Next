@@ -20,7 +20,7 @@ photo_url = "/mice/mx-master-3.svg"
 
 [[visual.spots]]
 button = 1
-label = "Left"
+label = "Left Click"
 x = 36.0
 y = 18.1
 side = "left"
@@ -29,7 +29,7 @@ badge = [36.0, 18.1]
 
 [[visual.spots]]
 button = 2
-label = "Right"
+label = "Right Click"
 x = 64.0
 y = 18.1
 side = "right"
@@ -38,7 +38,7 @@ badge = [64.0, 18.1]
 
 [[visual.spots]]
 button = 3
-label = "Wheel"
+label = "Wheel Click"
 x = 50.7
 y = 26.0
 side = "right"

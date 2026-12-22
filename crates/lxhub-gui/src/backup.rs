@@ -48,6 +48,7 @@ pub fn write_backup(session: &mut Session, path: &str) -> Result<String, String>
 
 /// Writes profiles from a JSON backup back into their original sectors.
 pub fn restore_backup(session: &mut Session, path: &str) -> Result<String, String> {
+    session.ensure_writable("backup restore")?;
     let raw =
         fs::read_to_string(path).map_err(|err| format!("failed to read {path}: {err}"))?;
     let file: BackupFile =

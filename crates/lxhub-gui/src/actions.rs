@@ -234,12 +234,20 @@ const BASE_SPOTS: [(u8, f32, f32, f32, f32); 5] = [
 /// any extra buttons are tiled down the right edge in a small grid. `has_gshift`
 /// only affects spacing, keeping the layout honest for models without G-Shift.
 pub fn button_spots(button_count: u8, has_gshift: bool) -> Vec<Hotspot> {
+    const BASE_LABELS: [&str; 5] = [
+        "Left Click",
+        "Right Click",
+        "Wheel Click",
+        "Back",
+        "Forward",
+    ];
     let mut spots = Vec::new();
-    for (button, x, y, w, h) in BASE_SPOTS {
+    for (index, (button, x, y, w, h)) in BASE_SPOTS.into_iter().enumerate() {
         if button > button_count {
             break;
         }
-        spots.push(Hotspot { button, x, y, w, h, label: format!("B{button}") });
+        let label = BASE_LABELS[index].to_string();
+        spots.push(Hotspot { button, x, y, w, h, label });
     }
     if button_count >= 6 {
         let extra = button_count - 5;
@@ -249,7 +257,8 @@ pub fn button_spots(button_count: u8, has_gshift: bool) -> Vec<Hotspot> {
             let row = i % 4;
             let x = 244.0 - col as f32 * 44.0;
             let y = if has_gshift { 150.0 + row as f32 * 44.0 } else { 168.0 + row as f32 * 44.0 };
-            spots.push(Hotspot { button: n, x, y, w: 34.0, h: 38.0, label: format!("B{n}") });
+            let label = format!("Button {n}");
+            spots.push(Hotspot { button: n, x, y, w: 34.0, h: 38.0, label });
         }
     }
     spots
@@ -329,7 +338,13 @@ mod tests {
             assert_eq!(spots.len(), usize::from(count));
             assert_eq!(spots.first().unwrap().button, 1);
             assert_eq!(spots.last().unwrap().button, count);
+            // Generic labels are readable names, never B1..Bn placeholders.
+            assert!(spots.iter().all(|spot| {
+                let tail = spot.label.trim_start_matches('B');
+                tail.is_empty() || !tail.chars().all(|c| c.is_ascii_digit())
+            }));
         }
         assert_eq!(button_spots(3, false).len(), 3);
+        assert_eq!(button_spots(5, true)[0].label, "Left Click");
     }
 }

@@ -163,6 +163,19 @@ pub fn encode_sector(
 /// The returned [`Profile`] has `index` set to 0 because the onboard sector
 /// itself does not store a slot index; callers know the sector they read.
 pub fn decode_sector(sector: &[u8], spec: &FormatSpec) -> Result<Profile, HidppError> {
+    decode_sector_checked(sector, spec, true)
+}
+
+/// Decodes an onboard profile sector, optionally skipping CRC verification.
+///
+/// Factory (ROM) profile sectors on some models (for example the G502 X family)
+/// carry `0000` or `FFFF` instead of a CRC, so read-only factory profiles must be
+/// decoded without the CRC check. User flash sectors always require it.
+pub fn decode_sector_checked(
+    sector: &[u8],
+    spec: &FormatSpec,
+    require_crc: bool,
+) -> Result<Profile, HidppError> {
     if sector.len() < usize::from(MIN_SECTOR_SIZE) {
         return Err(HidppError::InvalidData(format!(
             "profile sector has {} bytes, minimum is {MIN_SECTOR_SIZE}",
@@ -182,7 +195,9 @@ pub fn decode_sector(sector: &[u8], spec: &FormatSpec) -> Result<Profile, HidppE
             sector.len()
         )));
     }
-    verify_crc16(sector)?;
+    if require_crc {
+        verify_crc16(sector)?;
+    }
 
     let interval = sector[REPORT_RATE_OFFSET];
     let polling_rate = interval_ms_to_rate(interval).ok_or_else(|| {
@@ -278,7 +293,7 @@ fn encode_name(name: &str) -> [u8; NAME_BYTES] {
     out
 }
 
-fn decode_name(raw: &[u8]) -> String {
+pub(crate) fn decode_name(raw: &[u8]) -> String {
     if raw.iter().all(|&byte| byte == 0xFF) {
         return String::new();
     }

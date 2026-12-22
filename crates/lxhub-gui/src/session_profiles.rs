@@ -85,6 +85,7 @@ impl Session {
 
     /// Appends one DPI level based on the current ladder.
     pub fn add_dpi_level(&mut self) -> Result<(), String> {
+        self.ensure_writable("DPI level")?;
         let range = self.snapshot.capabilities.dpi;
         let updated = {
             let profile = self
@@ -101,6 +102,7 @@ impl Session {
 
     /// Removes the DPI level at `index`, shifting the active stage safely.
     pub fn remove_dpi_level(&mut self, index: u8) -> Result<(), String> {
+        self.ensure_writable("DPI level")?;
         let updated = {
             let profile = self
                 .active_profile
@@ -124,6 +126,7 @@ impl Session {
 
     /// Restores the factory-style DPI ladder for the active profile.
     pub fn reset_dpi_levels(&mut self) -> Result<(), String> {
+        self.ensure_writable("DPI levels")?;
         let range = self.snapshot.capabilities.dpi;
         let updated = {
             let profile = self
@@ -139,6 +142,7 @@ impl Session {
 
     /// Writes a newly created profile into the first free slot and activates it.
     pub fn create_profile(&mut self, name: &str) -> Result<(), String> {
+        self.ensure_writable("new profile")?;
         if !self.snapshot.has_onboard_profiles {
             return Err("this device exposes no onboard profile memory".into());
         }
@@ -166,6 +170,7 @@ impl Session {
 
     /// Disables the profile in `slot`, switching to a remaining slot if it was active.
     pub fn delete_profile(&mut self, slot: u8) -> Result<(), String> {
+        self.ensure_writable("profile deletion")?;
         if !self.snapshot.has_onboard_profiles {
             return Err("this device exposes no onboard profile memory".into());
         }
@@ -190,6 +195,7 @@ impl Session {
 
     /// Copies the enabled profile at `source` into the enabled `target` slot.
     pub fn copy_profile(&mut self, source: u8, target: u8) -> Result<(), String> {
+        self.ensure_writable("profile copy")?;
         if !self.snapshot.has_onboard_profiles {
             return Err("this device exposes no onboard profile memory".into());
         }
@@ -242,6 +248,7 @@ impl Session {
 
     /// Imports a native or compatible `.g502profile` file into an enabled slot.
     pub fn import_profile(&mut self, slot: u8, path: &str) -> Result<Vec<String>, String> {
+        self.ensure_writable("profile import")?;
         if !self.snapshot.has_onboard_profiles {
             return Err("this device exposes no onboard profile memory".into());
         }
@@ -301,6 +308,7 @@ impl Session {
 
     /// Initializes a missing, disabled, or unreadable onboard slot with defaults.
     pub fn init_profile(&mut self, slot: u8) -> Result<(), String> {
+        self.ensure_writable("profile initialization")?;
         if !self.snapshot.has_onboard_profiles {
             return Err("this device exposes no onboard profile memory".into());
         }
@@ -355,6 +363,7 @@ impl Session {
 
     /// Writes clean factory defaults back to every onboard slot.
     pub fn restore_default_profiles(&mut self) -> Result<(), String> {
+        self.ensure_writable("profile restore")?;
         if !self.snapshot.has_onboard_profiles {
             return Err("this device exposes no onboard profile memory".into());
         }
@@ -407,8 +416,10 @@ mod tests {
             profile_count: 5,
             sectors: vec![1, 2, 3, 4, 5],
             directory: directory(&[true, true, true, true, true]),
+            factory_directory: Vec::new(),
             active_sector: Some(1),
             active_profile: None,
+            active_read_only: false,
             profiles: Vec::new(),
             audio: None,
         }

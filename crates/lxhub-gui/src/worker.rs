@@ -533,20 +533,22 @@ fn collect_device_entries(
             continue;
         }
         let path = info.path.display().to_string();
-        let matched = registry.and_then(|registry| {
-            registry
-                .lookup(info.vendor_id, info.product_id)
-                .into_iter()
-                .next()
-        });
+        // A shared LIGHTSPEED receiver PID matches several models; the real model
+        // is resolved from the HID++ device name when the session opens, so the
+        // list entry must not claim one model's identity up front.
+        let candidates = registry
+            .map(|registry| registry.lookup(info.vendor_id, info.product_id))
+            .unwrap_or_default();
+        let matched = (candidates.len() == 1).then(|| candidates[0]);
         if !info.is_hidpp {
             // Plain HID nodes are only valid for registry-matched non-mouse
             // devices without a HID++ sibling. Mice exposing both nodes must
             // select the HID++ node (e.g. the G502 X's hidraw5/hidraw6 pair).
-            let Some(lookup) = matched else {
-                continue;
-            };
-            if lookup.device.category == DeviceCategory::Mouse {
+            if candidates.is_empty()
+                || candidates
+                    .iter()
+                    .any(|lookup| lookup.device.category == DeviceCategory::Mouse)
+            {
                 continue;
             }
             if hidpp_pairs.contains(&(info.vendor_id, info.product_id)) {
@@ -560,6 +562,14 @@ fn collect_device_entries(
                     info.vendor_id, info.product_id, lookup.device.name
                 ),
                 lookup.device.id.clone(),
+                true,
+            ),
+            None if !candidates.is_empty() => (
+                format!(
+                    "{path} · {:04x}:{:04x} · {}",
+                    info.vendor_id, info.product_id, info.device_name
+                ),
+                info.name.clone(),
                 true,
             ),
             None => (

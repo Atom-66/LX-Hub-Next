@@ -103,6 +103,8 @@ pub struct CurrentProfile {
 
 /// Sector number of the onboard profile directory (never a profile payload).
 pub const PROFILE_DIRECTORY_SECTOR: u16 = 0x0000;
+/// Sector holding the read-only factory (ROM) profile directory.
+pub const FACTORY_DIRECTORY_SECTOR: u16 = 0x0100;
 /// `sector_id` value that terminates the profile directory.
 pub const PROFILE_DIRECTORY_END: u16 = 0xFFFF;
 

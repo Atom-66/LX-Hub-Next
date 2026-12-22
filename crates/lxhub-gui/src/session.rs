@@ -8,7 +8,7 @@
 use lxhub_core::{DeviceCapabilities, DpiRange, PollingRate, Profile};
 use lxhub_devices::{DeviceRegistry, MouseDescriptor};
 use lxhub_hidpp::features::dpi::AdjustableDpi;
-use lxhub_hidpp::features::onboard::{OnboardProfiles, ProfileDirectoryEntry};
+use lxhub_hidpp::features::onboard::{CurrentProfile, OnboardProfiles, ProfileDirectoryEntry};
 use lxhub_hidpp::features::report_rate::{ExtendedReportRate, ReportRate};
 use lxhub_hidpp::features::rgb_effects::RgbEffects;
 use lxhub_hidpp::{HidppDevice, HidrawTransport, discover_devices};
@@ -18,8 +18,8 @@ use crate::messages::DeviceSnapshot;
 use crate::session_keyboard::{open_keyboard, probe_keyboard_capabilities};
 use crate::session_open::{open_audio, open_hidpp};
 use crate::session_probe::{
-    hires_wheel_supported, pick_sector, profile_directory, profile_name, profile_params,
-    read_firmware, read_smartshift, read_wheel_mode, smartshift_supported,
+    hires_wheel_supported, profile_name, profile_params, read_firmware, read_smartshift,
+    read_wheel_mode, resolve_profiles, smartshift_supported,
 };
 
 /// An open device plus cached capability/profile/audio metadata.
@@ -35,8 +35,13 @@ pub struct Session {
     pub sectors: Vec<u16>,
     /// Profile directory entries; disabled entries mark deleted profile slots.
     pub directory: Vec<ProfileDirectoryEntry>,
+    /// Read-only factory (ROM) profile directory from sector `0x0100`.
+    pub factory_directory: Vec<ProfileDirectoryEntry>,
     pub active_sector: Option<u16>,
     pub active_profile: Option<Profile>,
+    /// `true` when the active profile is a read-only factory profile: mutation
+    /// commands are refused so user flash and ROM memory are never written.
+    pub active_read_only: bool,
     pub profiles: Vec<Profile>,
     /// Audio control state for headsets and microphones.
     pub audio: Option<AudioControl>,
@@ -76,21 +81,37 @@ impl Session {
         let info = discover_devices()
             .into_iter()
             .find(|node| node.path.display().to_string() == path);
-        let (descriptor, connection) = match info.as_ref().and_then(|node| {
-            registry?
-                .lookup(node.vendor_id, node.product_id)
-                .into_iter()
-                .next()
-        }) {
-            Some(lookup) => (
-                Some(lookup.device.clone()),
-                lookup.kind.as_str().to_string(),
-            ),
-            None => (None, String::new()),
+        let candidates = info
+            .as_ref()
+            .and_then(|node| registry.map(|reg| reg.lookup(node.vendor_id, node.product_id)))
+            .unwrap_or_default();
+        let initial = if candidates.len() == 1 {
+            candidates.first().copied()
+        } else {
+            None
         };
-        let category = descriptor.as_ref().map(|d| d.category).unwrap_or_default();
+        let category = candidates
+            .first()
+            .map(|lookup| lookup.device.category)
+            .unwrap_or_default();
         let pid = info.as_ref().map(|node| node.product_id).unwrap_or(0);
         let mut device = open_hidpp(path, category)?;
+
+        // Shared LIGHTSPEED receiver PIDs match several models: use the HID++
+        // device name to pick the right descriptor, and stay model-less (generic
+        // fallback, never another mouse's graphic) when the name is ambiguous.
+        let lookup = if candidates.len() > 1 {
+            let device_name = device.as_mut().and_then(|dev| dev.name().ok());
+            info.as_ref().and_then(|node| {
+                registry.and_then(|reg| reg.resolve(node.vendor_id, node.product_id, device_name.as_deref()))
+            })
+        } else {
+            initial
+        };
+        let descriptor = lookup.map(|lookup| lookup.device.clone());
+        let connection = lookup
+            .map(|lookup| lookup.kind.as_str().to_string())
+            .unwrap_or_default();
 
         let capabilities = match device.as_mut() {
             Some(dev) => probe_capabilities(dev, descriptor.as_ref()),
@@ -162,19 +183,26 @@ impl Session {
         let current_rate = dev.report_rate().unwrap_or(PollingRate::Hz1000);
 
         let (profile_format, sector_size, profile_count) = profile_params(dev, descriptor.as_ref());
-        let directory = profile_directory(dev, sector_size, profile_count);
-        let sectors: Vec<u16> = directory.iter().map(|entry| entry.sector_id).collect();
-        let active_slot = OnboardProfiles::get_current_profile(dev.client_mut())
-            .ok()
-            .map(|current| current.number.saturating_sub(1))
-            .unwrap_or(0);
-        let active_sector = pick_sector(&sectors, active_slot);
-        let active_profile = active_sector
-            .and_then(|sector| dev.read_profile(profile_format, sector, sector_size).ok())
-            .map(|mut profile| {
-                profile.index = active_slot;
-                profile
-            });
+        let current = OnboardProfiles::get_current_profile(dev.client_mut()).unwrap_or(CurrentProfile {
+            bank: 0,
+            number: 1,
+        });
+        let resolved = resolve_profiles(profile_format, profile_count, current, |sector| {
+            OnboardProfiles::read_sector(dev.client_mut(), sector, sector_size).ok()
+        });
+        let active_slot = resolved.active_slot;
+        let active_sector = resolved.active_sector;
+        let read_only = resolved.read_only;
+        let active_profile_data = resolved.active_profile.clone();
+        let directory = resolved.directory;
+        let sectors = resolved.sectors;
+        let factory_directory = resolved.factory_directory;
+        // Only writable user profiles are cached for edit/commit paths.
+        let active_profile = if read_only {
+            None
+        } else {
+            active_profile_data.clone()
+        };
 
         let (photo_url, spots) = descriptor
             .as_ref()
@@ -206,12 +234,12 @@ impl Session {
             has_dpi,
             has_report_rate,
             has_onboard_profiles,
-            supports_profile_auto_init: matches!(profile_format, 2..=4),
+            supports_profile_auto_init: matches!(profile_format, 2..=5) && !read_only,
             wheel_hi_res: wheel_mode.map(|mode| mode.hi_res).unwrap_or(false),
             wheel_inverted: wheel_mode.map(|mode| mode.inverted).unwrap_or(false),
             ..DeviceSnapshot::default()
         };
-        if let Some(profile) = &active_profile {
+        if let Some(profile) = &active_profile_data {
             snapshot.active_stage = profile.active_dpi;
             snapshot.dpi_stages = profile.dpi_levels.clone();
             snapshot.buttons = profile.buttons.clone();
@@ -233,8 +261,10 @@ impl Session {
             profile_count,
             sectors,
             directory,
+            factory_directory,
             active_sector,
             active_profile,
+            active_read_only: read_only,
             profiles: Vec::new(),
             audio: None,
         })

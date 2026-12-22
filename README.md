@@ -41,7 +41,7 @@ The registry contains **32 descriptors** — **19 mice**, **6 audio devices** an
 | Audio | `devices/audio/*.toml` | 6 | 5 headsets with 5-band EQ plus the Blue Yeti microphone. |
 | Keyboards | `devices/keyboards/*.toml` | 7 | G-series keyboards; G213 is a non-HID++ GLightsync descriptor-only device. |
 
-All descriptors use Logitech vendor ID `0x046d`. Polling rates come from each file: most gaming mice support `125 / 250 / 500 / 1000 Hz`, the G PRO X SUPERLIGHT 2 adds `2000 Hz` through `0x8061`, and the MX models use `125 Hz`. Thirteen mouse descriptors use bundled offline SVG schematics under `crates/lxhub-gui/frontend/public/mice/`; the six G502 models use optional remote product photos with the generic bundled vector as a fallback.
+All descriptors use Logitech vendor ID `0x046d`. Polling rates come from each file: most gaming mice support `125 / 250 / 500 / 1000 Hz`, the G PRO X SUPERLIGHT 2 adds `2000 Hz` through `0x8061`, and the MX models use `125 Hz`. All nineteen mouse descriptors use bundled offline SVG schematics under `crates/lxhub-gui/frontend/public/mice/`, one unique schematic per model (including the full G502 family); no descriptor loads a remote image.
 
 ### Mice
 
@@ -205,7 +205,7 @@ The GUI also includes a development-only visual calibration overlay for mouse ho
 
 ## Privacy
 
-LX-Hub has **zero telemetry and zero analytics** and never contacts a network service for device control. Thirteen mouse models use bundled offline SVG schematics under `crates/lxhub-gui/frontend/public/mice/`; six G502 models optionally load product photos from Logitech's public CDN when online and fall back to a bundled generic vector illustration offline. The manual update checker contacts GitHub Releases only when the user clicks it; nothing polls in the background. Optional desktop notifications use the local freedesktop D-Bus service, the Valve GSI server binds to `127.0.0.1` only, and audio/lighting integrations operate through local PipeWire on the same machine. See [`NOTICE.md`](NOTICE.md).
+LX-Hub has **zero telemetry and zero analytics** and never contacts a network service for device control. All nineteen mouse models use bundled offline SVG schematics under `crates/lxhub-gui/frontend/public/mice/`; no images are fetched from the network (a remote `photo_url` override remains available for custom descriptors). The manual update checker contacts GitHub Releases only when the user clicks it; nothing polls in the background. Optional desktop notifications use the local freedesktop D-Bus service, the Valve GSI server binds to `127.0.0.1` only, and audio/lighting integrations operate through local PipeWire on the same machine. See [`NOTICE.md`](NOTICE.md).
 
 ## License & non-affiliation
 

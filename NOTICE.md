@@ -16,7 +16,7 @@ For wire-format interoperability, we consult public HID++ 2.0 / 4.2 protocol doc
 
 ## Mouse visuals
 
-Six G502 descriptors in `devices/*.toml` carry a `visual.photo_url` pointing to a product photo hosted on Logitech's public content delivery network (`resource.logitechg.com`). Those photos are **loaded at runtime by the app** from Logitech's servers purely to render a preview of the connected mouse; they are **not bundled** with LX-Hub and remain the property of Logitech. Thirteen other mouse models reference bundled local SVG schematics under `crates/lxhub-gui/frontend/public/mice/`, which require no network access. If an image cannot be loaded (e.g. offline), the app automatically falls back to a bundled generic vector illustration. The static landing website does **not** load any remote images.
+All nineteen mouse models reference bundled local SVG schematics under `crates/lxhub-gui/frontend/public/mice/`, authored for LX-Hub and requiring no network access. The app still supports an optional `visual.photo_url` override for custom descriptors, but no shipped descriptor points to a remote server. If a graphic cannot be loaded, the app automatically falls back to a bundled generic vector illustration. The static landing website does **not** load any remote images.
 
 ## Privacy
 

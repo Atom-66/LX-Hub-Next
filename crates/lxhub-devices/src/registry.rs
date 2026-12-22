@@ -93,6 +93,39 @@ impl DeviceRegistry {
         found
     }
 
+    /// Resolves a device to one descriptor, using the HID++ device name to
+    /// disambiguate shared receiver PIDs (a single LIGHTSPEED dongle pairs with
+    /// several mouse models).
+    ///
+    /// Returns `None` when several descriptors match and the name does not
+    /// uniquely identify one of them, so an unknown model never inherits another
+    /// model's graphic or button layout.
+    pub fn resolve(&self, vid: u16, pid: u16, device_name: Option<&str>) -> Option<Lookup<'_>> {
+        let candidates = self.lookup(vid, pid);
+        if candidates.len() == 1 {
+            return candidates.into_iter().next();
+        }
+        if candidates.is_empty() {
+            return None;
+        }
+        let name = normalize_model_name(device_name?)?;
+        if let Some(exact) = candidates
+            .iter()
+            .find(|candidate| normalize_model_name(&candidate.device.name).as_deref() == Some(&name))
+        {
+            return Some(*exact);
+        }
+        let loose: Vec<&Lookup<'_>> = candidates
+            .iter()
+            .filter(|candidate| {
+                normalize_model_name(&candidate.device.name).is_some_and(|candidate| {
+                    candidate == name || candidate.starts_with(&name) || name.starts_with(&candidate)
+                })
+            })
+            .collect();
+        (loose.len() == 1).then(|| *loose[0])
+    }
+
     /// Loads every `*.toml` file in `dir`.
     pub fn load_dir(dir: impl AsRef<Path>) -> Result<Self, DeviceError> {
         let paths = collect_toml(dir.as_ref())?;
@@ -145,6 +178,21 @@ impl DeviceRegistry {
         }
         Ok(registry)
     }
+}
+
+/// Normalizes a product name for matching: lowercase ASCII alphanumerics with
+/// generic vendor/category words removed.
+fn normalize_model_name(raw: &str) -> Option<String> {
+    let lowered = raw.to_ascii_lowercase();
+    let stripped = lowered
+        .replace("logitech", " ")
+        .replace("gaming", " ")
+        .replace("mouse", " ");
+    let normalized: String = stripped
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    (!normalized.is_empty()).then_some(normalized)
 }
 
 /// Collects the sorted `*.toml` paths in `dir`, erroring on missing/empty dirs.
@@ -256,5 +304,35 @@ mod tests {
 
         assert!(reg.lookup(0x046d, 0xdead).is_empty());
         assert!(reg.lookup(0x0000, 0x1111).is_empty());
+    }
+
+    #[test]
+    fn receiver_pid_is_disambiguated_by_hidpp_device_name() {
+        let mut reg = DeviceRegistry::new();
+        let mut x = descriptor("g502x", &[0xc099], &[0xc547]);
+        x.name = "Logitech G502 X".into();
+        let mut xl = descriptor("g502x-lightspeed", &[0xc098], &[0xc547]);
+        xl.name = "Logitech G502 X LIGHTSPEED".into();
+        let mut xp = descriptor("g502x-plus", &[0xc095], &[0xc547]);
+        xp.name = "Logitech G502 X PLUS".into();
+        reg.insert(x).unwrap();
+        reg.insert(xl).unwrap();
+        reg.insert(xp).unwrap();
+
+        assert_eq!(
+            reg.resolve(0x046d, 0xc547, Some("G502 X")).map(|l| l.device.id.clone()),
+            Some("g502x".to_string())
+        );
+        assert_eq!(
+            reg.resolve(0x046d, 0xc547, Some("G502 X LIGHTSPEED")).map(|l| l.device.id.clone()),
+            Some("g502x-lightspeed".to_string())
+        );
+        assert_eq!(
+            reg.resolve(0x046d, 0xc547, Some("G502 X PLUS")).map(|l| l.device.id.clone()),
+            Some("g502x-plus".to_string())
+        );
+        // Unknown or missing names never fall back to another model's descriptor.
+        assert!(reg.resolve(0x046d, 0xc547, Some("Unknown Mouse")).is_none());
+        assert!(reg.resolve(0x046d, 0xc547, None).is_none());
     }
 }

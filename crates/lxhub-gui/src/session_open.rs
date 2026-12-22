@@ -95,8 +95,10 @@ pub(crate) fn open_audio(
         profile_count: 0,
         sectors: Vec::new(),
         directory: Vec::new(),
+        factory_directory: Vec::new(),
         active_sector: None,
         active_profile: None,
+        active_read_only: false,
         profiles: Vec::new(),
         audio: Some(audio),
     }

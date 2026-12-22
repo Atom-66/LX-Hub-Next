@@ -244,7 +244,7 @@ export function LightingPage() {
               showHotspots={false}
               photoUrl={device.photoUrl}
               tint={effect === 0 ? "#2a3446" : scaledCss}
-              className="relative h-[400px] w-auto max-w-full"
+              className="relative h-[clamp(240px,50vh,400px)] w-auto max-w-full"
             />
           </div>
           <div className="flex items-center gap-3 rounded-2xl border border-line bg-card/80 px-5 py-3">

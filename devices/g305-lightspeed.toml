@@ -20,7 +20,7 @@ photo_url = "/mice/g305-lightspeed.svg"
 
 [[visual.spots]]
 button = 1
-label = "G1"
+label = "Left Click"
 x = 35.0
 y = 19.0
 side = "left"
@@ -29,7 +29,7 @@ badge = [35.0, 19.0]
 
 [[visual.spots]]
 button = 2
-label = "G2"
+label = "Right Click"
 x = 65.0
 y = 19.0
 side = "right"
@@ -38,7 +38,7 @@ badge = [65.0, 19.0]
 
 [[visual.spots]]
 button = 3
-label = "G3"
+label = "Wheel Click"
 x = 50.0
 y = 24.8
 side = "right"
@@ -47,7 +47,7 @@ badge = [50.0, 24.8]
 
 [[visual.spots]]
 button = 4
-label = "G4"
+label = "Back"
 x = 29.3
 y = 47.6
 side = "left"
@@ -56,7 +56,7 @@ badge = [-11.0, 47.6]
 
 [[visual.spots]]
 button = 5
-label = "G5"
+label = "Forward"
 x = 29.3
 y = 40.5
 side = "left"
@@ -65,7 +65,7 @@ badge = [-11.0, 40.5]
 
 [[visual.spots]]
 button = 6
-label = "G6"
+label = "DPI Button"
 x = 50.0
 y = 40.0
 side = "right"

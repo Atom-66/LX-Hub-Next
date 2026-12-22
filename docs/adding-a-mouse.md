@@ -66,11 +66,11 @@ At least one of `usb_pids`, `wireless_pids` or `receiver_pids` must be non-empty
 
 ## 4. Optional visual metadata
 
-`[visual]` drives the mouse stage in the GUI. Prefer a bundled offline schematic at `/mice/<id>.svg` under `crates/lxhub-gui/frontend/public/mice/` (13 models ship this way); Vite copies `public/` into `dist/mice/` at build time. A remote Logitech CDN photo is also supported via `visual.photo_url`, as used by the six G502 models. If `visual` is omitted or an image fails to load, LX-Hub falls back to a bundled generic vector illustration and generic hotspot layout.
+`[visual]` drives the mouse stage in the GUI. Use a bundled offline schematic at `/mice/<id>.svg` under `crates/lxhub-gui/frontend/public/mice/` (all 19 supported models ship this way, one unique 300×420 schematic per `id`); Vite copies `public/` into `dist/mice/` at build time. A remote photo URL is still accepted via `visual.photo_url`, but no bundled descriptor depends on a network image. If `visual` is omitted or an image fails to load, LX-Hub falls back to a bundled generic vector illustration and generic hotspot layout.
 
 ```toml
 [visual]
-photo_url = "/mice/my-mouse.svg"    # local bundle preferred; CDN URL also allowed
+photo_url = "/mice/my-mouse.svg"    # bundled local schematic (a remote URL is also accepted)
 
 [[visual.spots]]
 button = 1

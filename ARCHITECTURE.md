@@ -14,7 +14,7 @@
 
 ## Device Categories
 
-- **Mice** live in `devices/*.toml` and use HID++ 2.0 / 4.2 over `/dev/hidraw*` for DPI, polling (including extended report rate `0x8061` up to 2000 Hz), assignments, onboard profiles and lighting. Thirteen models use bundled local SVG schematics in the GUI; six G502 models use optional CDN photos with the generic vector fallback.
+- **Mice** live in `devices/*.toml` and use HID++ 2.0 / 4.2 over `/dev/hidraw*` for DPI, polling (including extended report rate `0x8061` up to 2000 Hz), assignments, onboard profiles and lighting. All nineteen supported mouse models ship bundled local SVG schematics in the GUI, including the full G502 family (Proteus Spectrum, HERO, LIGHTSPEED, G502 X, G502 X LIGHTSPEED, G502 X PLUS); a remote `photo_url` remains supported as an optional override but no descriptor uses one.
 - **Audio** lives in `devices/audio/*.toml`. Headsets expose a 5-band EQ (`80 / 240 / 750 / 2200 / 6600 Hz`, `-12` to `+12 dB`) applied through a managed per-device PipeWire filter-chain graph, plus explicit sink/source routing and playback volume/mute. PipeWire/PulseAudio mixer support covers controls not exposed over HID++ and devices without a HID++ interface such as the Blue Yeti.
 - **Keyboards** live in `devices/keyboards/*.toml`. HID++ support covers Game Mode (`0x4522`), G-Keys (`0x8010`), M-Keys (`0x8020`), brightness/effects through `ColorLedEffects` (`0x8070`) and basic per-key RGB (`0x8081`). Descriptors may declare non-HID++ devices such as the G213 (GLightsync, no Game Mode/G-keys/per-key RGB), which is recognized as descriptor-only rather than exposing HID++ controls.
 

@@ -213,7 +213,7 @@ export function AssignmentsPage() {
             onSelect={(button) => dispatch({ type: "selectButton", payload: button })}
             modelId={import.meta.env.DEV ? device.modelId : undefined}
             photoUrl={device.photoUrl}
-            className="h-[380px] w-auto max-w-full"
+            className="h-[clamp(240px,48vh,380px)] w-auto max-w-full"
           />
           <div className="rounded-2xl border border-accent/30 bg-card/80 px-5 py-3 text-center">
             <div className="text-[10px] uppercase tracking-[0.2em] text-inkFaint">

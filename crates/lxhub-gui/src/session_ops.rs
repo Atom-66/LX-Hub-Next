@@ -28,6 +28,17 @@ impl Session {
         })
     }
 
+    /// Refuses onboard-memory writes while the device runs a read-only factory
+    /// (ROM) profile, so user flash and factory memory are never overwritten.
+    pub(crate) fn ensure_writable(&self, action: &str) -> Result<(), String> {
+        if self.active_read_only {
+            return Err(format!(
+                "the mouse is using its read-only factory profile; {action} was not written"
+            ));
+        }
+        Ok(())
+    }
+
     pub fn set_dpi(&mut self, dpi: u16) -> Result<(), String> {
         if !self.snapshot.has_dpi {
             return Err("this device has no adjustable DPI control".into());
@@ -58,6 +69,7 @@ impl Session {
     }
 
     pub fn edit_stage_dpi(&mut self, stage: u8, dpi: u16) -> Result<(), String> {
+        self.ensure_writable("DPI stage")?;
         if !self.snapshot.capabilities.dpi_in_range(dpi) {
             return Err(format!("{dpi} DPI is outside the supported range"));
         }
@@ -126,6 +138,7 @@ impl Session {
         if layer > 1 {
             return Err(format!("binding layer {layer} is not supported"));
         }
+        self.ensure_writable("button binding")?;
         if layer == 1 && !self.snapshot.capabilities.has_gshift {
             return Err("this device has no G-Shift layer".into());
         }
@@ -161,23 +174,40 @@ impl Session {
     }
 
     pub fn read_all_profiles(&mut self) -> Result<Vec<Profile>, String> {
-        let sector_ids = self.sectors.clone();
-        let directory = self.directory.clone();
         let format = self.profile_format;
         let size = self.sector_size;
-        let mut profiles = Vec::with_capacity(sector_ids.len());
-        for (slot, sector) in sector_ids.into_iter().enumerate() {
-            // Disabled directory entries are deleted profiles and never listed.
-            if directory.get(slot).is_some_and(|entry| !entry.enabled) {
-                continue;
+        let mut profiles = Vec::new();
+        if self.active_read_only {
+            let entries = self.factory_directory.clone();
+            for (slot, entry) in entries.iter().enumerate() {
+                if !entry.enabled {
+                    continue;
+                }
+                let profile = self.hidpp().and_then(|dev| {
+                    dev.read_profile_checked(format, entry.sector_id, size, false)
+                        .map_err(|err| err.to_string())
+                });
+                if let Ok(mut profile) = profile {
+                    profile.index = slot as u8;
+                    profiles.push(profile);
+                }
             }
-            let profile = self.hidpp().and_then(|dev| {
-                dev.read_profile(format, sector, size)
-                    .map_err(|err| err.to_string())
-            });
-            if let Ok(mut profile) = profile {
-                profile.index = slot as u8;
-                profiles.push(profile);
+        } else {
+            let sector_ids = self.sectors.clone();
+            let directory = self.directory.clone();
+            for (slot, sector) in sector_ids.into_iter().enumerate() {
+                // Disabled directory entries are deleted profiles and never listed.
+                if directory.get(slot).is_some_and(|entry| !entry.enabled) {
+                    continue;
+                }
+                let profile = self.hidpp().and_then(|dev| {
+                    dev.read_profile(format, sector, size)
+                        .map_err(|err| err.to_string())
+                });
+                if let Ok(mut profile) = profile {
+                    profile.index = slot as u8;
+                    profiles.push(profile);
+                }
             }
         }
         if profiles.is_empty() {
@@ -188,6 +218,7 @@ impl Session {
     }
 
     pub fn activate_profile(&mut self, slot: u8) -> Result<(), String> {
+        self.ensure_writable("profile switch")?;
         if self
             .directory
             .get(usize::from(slot))
@@ -444,8 +475,10 @@ mod tests {
             profile_count: 0,
             sectors: Vec::new(),
             directory: Vec::new(),
+            factory_directory: Vec::new(),
             active_sector: None,
             active_profile: None,
+            active_read_only: false,
             profiles: Vec::new(),
             audio: None,
         }
