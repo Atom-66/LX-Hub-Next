@@ -6,6 +6,7 @@ Comment=Native control panel for Logitech mice, audio devices and G-series keybo
 Exec=lxhub-gui
 Icon=lxhub-gui
 Terminal=false
+Categories=Utility;Settings;HardwareSettings;
 NoDisplay=true
 Hidden=true
 StartupWMClass=lxhub-gui
