@@ -196,7 +196,7 @@ export function SettingsPage() {
           <SectionTitle
             icon={<Globe size={16} />}
             title={t("Device visuals")}
-            subtitle={t("Real device renders and button metadata cached locally from the OpenLogi asset mirror or imported from a local G HUB installation. Packs stay in the user cache and are never redistributed with LX-Hub.")}
+            subtitle={t("Real device renders and button metadata cached locally from the OpenLogi asset mirror or imported from a local G HUB installation. Packs stay in the user cache and are never redistributed with LX-Hub-Next.")}
           />
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -251,7 +251,7 @@ export function SettingsPage() {
           <SectionTitle
             icon={<Globe size={16} />}
             title={t("Language")}
-            subtitle={language === "pl" ? "Wybierz język interfejsu LX-Hub." : "Choose the LX-Hub interface language."}
+            subtitle={language === "pl" ? "Wybierz język interfejsu LX-Hub-Next." : "Choose the LX-Hub-Next interface language."}
           />
           <Segmented<typeof language>
             className="grid grid-cols-2"
@@ -268,11 +268,11 @@ export function SettingsPage() {
           <SectionTitle
             icon={<Power size={16} />}
             title={t("Startup")}
-            subtitle={t("Launch LX-Hub minimized to the system tray when you log in.")}
+            subtitle={t("Launch LX-Hub-Next minimized to the system tray when you log in.")}
           />
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <div className="text-sm font-medium text-ink">{t("Start LX-Hub at login")}</div>
+              <div className="text-sm font-medium text-ink">{t("Start LX-Hub-Next at login")}</div>
               <p className="mt-0.5 text-xs leading-relaxed text-inkFaint">
                 {!autostart
                   ? t("Checking availability...")
@@ -280,14 +280,14 @@ export function SettingsPage() {
                     ? t("The system tray is unavailable — start at login needs it.")
                     : !autostart.supported
                       ? t("Start at login is only available on Linux.")
-                      : t("Closing the window keeps LX-Hub running in the tray.")}
+                      : t("Closing the window keeps LX-Hub-Next running in the tray.")}
               </p>
             </div>
             <Switch
               checked={autostart?.enabled ?? false}
               onChange={(next) => void toggleAutostart(next)}
               disabled={!autostart || !autostart.supported || savingAutostart}
-              label={t("Start LX-Hub at login")}
+              label={t("Start LX-Hub-Next at login")}
             />
           </div>
         </Card>

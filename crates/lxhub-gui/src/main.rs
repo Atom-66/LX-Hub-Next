@@ -1,4 +1,4 @@
-//! LX-Hub desktop entry point (Tauri v2).
+//! LX-Hub-Next desktop entry point (Tauri v2).
 //!
 //! The WebView never touches HID++ directly: every command handler in `ipc`
 //! posts an owned [`Command`] onto a dedicated worker thread, and the worker
@@ -12,8 +12,8 @@
 mod actions;
 mod assets;
 mod audio;
-mod autostart;
 mod automation;
+mod autostart;
 mod backup;
 #[cfg(debug_assertions)]
 mod calibration;
@@ -32,20 +32,21 @@ mod session_open;
 mod session_ops;
 mod session_probe;
 mod session_profiles;
+mod startup_diag;
 mod tray;
 mod update;
 mod view;
 mod worker;
 
 use std::sync::atomic::Ordering;
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
 use tauri::{Emitter, Manager};
 
 use crate::macro_service::MacroCommand;
 use crate::messages::{Command, Event};
 
-/// Whether LX-Hub was launched to start minimized in the tray (`--hidden`).
+/// Whether LX-Hub-Next was launched to start minimized in the tray (`--hidden`).
 fn start_hidden() -> bool {
     std::env::args()
         .skip(1)
@@ -56,6 +57,9 @@ fn main() {
     // Headless maintenance/test entry points: they do not initialize GTK or
     // the webview, so they work over SSH and in CI without a display.
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--diagnose-device") {
+        std::process::exit(startup_diag::run());
+    }
     if args.iter().any(|arg| arg == "--version" || arg == "-V") {
         println!("{} {}", lxhub_core::APP_NAME, env!("CARGO_PKG_VERSION"));
         return;
@@ -78,7 +82,11 @@ fn main() {
             .filter(|m| !m.is_empty())
             .map(String::from)
             .collect();
-        let models = if listed.is_empty() { None } else { Some(listed) };
+        let models = if listed.is_empty() {
+            None
+        } else {
+            Some(listed)
+        };
         let summary = assets::sync(models, force);
         println!(
             "{}",
@@ -106,7 +114,10 @@ fn main() {
     }
     if args.iter().any(|arg| arg == "--update-check") {
         let view = tauri::async_runtime::block_on(update::check_for_updates());
-        println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&view).unwrap_or_default()
+        );
         if view.status == "failed" {
             std::process::exit(1);
         }
@@ -114,7 +125,10 @@ fn main() {
     }
     if args.iter().any(|arg| arg == "--update-install") {
         let view = tauri::async_runtime::block_on(update::install_update());
-        println!("{}", serde_json::to_string_pretty(&view).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&view).unwrap_or_default()
+        );
         if view.status == "failed" {
             std::process::exit(1);
         }
@@ -126,8 +140,7 @@ fn main() {
     let macro_shutdown_tx: Arc<Mutex<Option<macro_service::MacroSender>>> =
         Arc::new(Mutex::new(None));
     let macro_shutdown_setup = macro_shutdown_tx.clone();
-    let worker_handle: Arc<Mutex<Option<std::thread::JoinHandle<()>>>> =
-        Arc::new(Mutex::new(None));
+    let worker_handle: Arc<Mutex<Option<std::thread::JoinHandle<()>>>> = Arc::new(Mutex::new(None));
     let worker_handle_setup = worker_handle.clone();
     let macro_worker_handle: Arc<Mutex<Option<std::thread::JoinHandle<()>>>> =
         Arc::new(Mutex::new(None));
@@ -255,7 +268,7 @@ fn main() {
                         *slot = Some(handle);
                     }
                 }
-                None => eprintln!("LX-Hub: failed to start the HID++ worker thread"),
+                None => eprintln!("LX-Hub-Next: failed to start the HID++ worker thread"),
             }
             // Kick off initial discovery once the worker is running.
             let _ = tx_cmd.send(Command::RefreshDevices);
@@ -264,10 +277,9 @@ fn main() {
                 let payload = view::from_macro_event(event);
                 let _ = macro_handle.emit("lxhub://event", payload);
             });
-            let (macro_sender, macro_worker) =
-                macro_service::spawn_macro_service(macro_emitter);
+            let (macro_sender, macro_worker) = macro_service::spawn_macro_service(macro_emitter);
             if macro_worker.is_none() {
-                eprintln!("LX-Hub: failed to start the macro service thread");
+                eprintln!("LX-Hub-Next: failed to start the macro service thread");
             }
             if let Ok(mut slot) = macro_worker_handle_setup.lock() {
                 *slot = macro_worker;
@@ -287,7 +299,7 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("failed to build the LX-Hub window");
+        .expect("failed to build the LX-Hub-Next window");
 
     app.run(move |_handle, event| {
         if matches!(event, tauri::RunEvent::ExitRequested { .. }) {

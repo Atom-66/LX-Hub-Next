@@ -154,7 +154,7 @@ pub fn collect_rules(acl: &DeviceAcl, devices: &[MouseDescriptor]) -> Vec<UdevRu
 /// Renders the complete `70-lx-hub.rules` file contents.
 pub fn render_rules(acl: &DeviceAcl, devices: &[MouseDescriptor]) -> String {
     let mut out = String::new();
-    out.push_str("# LX-Hub hidraw permissions — generated file, do not edit.\n");
+    out.push_str("# LX-Hub-Next hidraw permissions — generated file, do not edit.\n");
     out.push_str("# Scoped strictly to the supported vendor/product ids from devices/*.toml.\n");
     for rule in collect_rules(acl, devices) {
         out.push_str(&rule.render());

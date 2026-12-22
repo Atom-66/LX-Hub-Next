@@ -276,17 +276,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
     let active = true;
     let unlisten: UnlistenFn | undefined;
 
-    api
-      .onEvent((event) => dispatch({ type: "event", payload: event }))
-      .then((fn) => {
-        if (active) {
-          unlisten = fn;
-          void call(api.getAutomationState());
-        } else {
+    // Subscribe first, then ask the worker to replay its full device list and
+    // active snapshot. This removes the startup race where the worker emitted
+    // discovery before the WebView listener existed.
+    const initialize = async () => {
+      try {
+        const fn = await api.onEvent((event) => dispatch({ type: "event", payload: event }));
+        if (!active) {
           fn();
+          return;
         }
-      })
-      .catch(() => {});
+        unlisten = fn;
+      } catch {
+        // Still request state below; the UI shows the empty state if IPC fails.
+      }
+      if (!active) return;
+      void call(api.getAutomationState());
+      void call(api.refreshDevices());
+    };
+    void initialize();
 
     api
       .bootstrap()
@@ -294,8 +302,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (active) dispatch({ type: "bootstrap", payload });
       })
       .catch(() => {});
-
-    void call(api.refreshDevices());
 
     return () => {
       active = false;

@@ -1,6 +1,6 @@
 # Security Policy
 
-LX-Hub Next is maintained by ATOM (`@Atom-66`) and consists of the `lxhub` CLI, the `lxhub-gui` Tauri v2 app (`pl.atomicmc.lxhub`), and the shared `lxhub-daemon` automation library embedded by the app.
+LX-Hub-Next is maintained by ATOM (`@Atom-66`) and consists of the `lxhub` CLI, the `lxhub-gui` Tauri v2 app (`pl.atomicmc.lxhub`), and the shared `lxhub-daemon` automation library embedded by the app.
 
 ## Supported Versions
 

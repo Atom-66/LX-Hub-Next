@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=LX-Hub-Next
+Comment=Native control panel for Logitech mice, audio devices and G-series keyboards
+Exec=lxhub-gui
+Icon=lxhub-gui
+Terminal=false
+NoDisplay=true
+Hidden=true
+StartupWMClass=lxhub-gui

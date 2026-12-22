@@ -1,6 +1,6 @@
 {
-  "name": "LX-Hub",
-  "short_name": "LX-Hub",
+  "name": "LX-Hub-Next",
+  "short_name": "LX-Hub-Next",
   "description": "Native Logitech G HUB alternative for Linux — Rust + Tauri v2.",
   "start_url": "/",
   "display": "standalone",

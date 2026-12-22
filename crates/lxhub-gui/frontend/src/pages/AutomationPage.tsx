@@ -171,7 +171,7 @@ export function AutomationPage() {
           <SectionTitle
             icon={<Power size={16} />}
             title={t("Background automation")}
-            subtitle={t("Runs rules and live lighting while LX-Hub is open.")}
+            subtitle={t("Runs rules and live lighting while LX-Hub-Next is open.")}
             right={
               <Switch
                 checked={automation?.enabled ?? false}

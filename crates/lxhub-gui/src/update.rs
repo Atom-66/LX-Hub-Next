@@ -479,7 +479,13 @@ fn detect_install_method() -> InstallMethod {
                 }
             }
         }
-        for pkg in ["lx-hub", "lxhub", "lxhub-gui", "pl.atomicmc.lxhub"] {
+        for pkg in [
+            "lx-hub-next",
+            "lx-hub",
+            "lxhub",
+            "lxhub-gui",
+            "pl.atomicmc.lxhub",
+        ] {
             if Path::new(&format!("/var/lib/dpkg/info/{pkg}.list")).exists() {
                 return InstallMethod::Deb;
             }
@@ -496,11 +502,11 @@ fn update_command_for(method: &InstallMethod, asset_name: Option<&str>) -> Optio
         InstallMethod::AppImage(_) => None,
         InstallMethod::Deb => Some(match asset_name {
             Some(name) => format!("sudo apt install ./{name}"),
-            None => "sudo apt install ./LX-Hub_<version>_amd64.deb".into(),
+            None => "sudo apt install ./LX-Hub-Next_<version>_amd64.deb".into(),
         }),
         InstallMethod::Rpm => Some(match asset_name {
             Some(name) => format!("sudo dnf install ./{name}"),
-            None => "sudo dnf install ./LX-Hub-<version>-1.x86_64.rpm".into(),
+            None => "sudo dnf install ./LX-Hub-Next-<version>-1.x86_64.rpm".into(),
         }),
         InstallMethod::Aur => Some("yay -S lxhub-git".into()),
         InstallMethod::SourceInstaller => Some("git pull && ./install.sh".into()),
@@ -994,7 +1000,11 @@ async fn check_with(
             let error = UpdateError::InvalidResponse(format!(
                 "installed version '{current}' is not valid SemVer: {err}"
             ));
-            log_update(&format!("check failed [{}]: {}", error.log_label(), error.detail()));
+            log_update(&format!(
+                "check failed [{}]: {}",
+                error.log_label(),
+                error.detail()
+            ));
             return failed_view(current, method, &error);
         }
     };
@@ -1055,10 +1065,7 @@ async fn check_with(
             }
         }
         let asset = if method.asset_variant().is_some() {
-            Some(
-                resolve_asset(client, method, current_arch(), &release, manifest.as_ref())
-                    .await?,
-            )
+            Some(resolve_asset(client, method, current_arch(), &release, manifest.as_ref()).await?)
         } else {
             // Package-manager installations (AUR, unmanaged) have no bundled
             // release asset to download; they still need the update
@@ -1120,14 +1127,7 @@ pub async fn check_for_updates() -> UpdateCheckView {
             return failed_view(current, &method, &error);
         }
     };
-    check_with(
-        &client,
-        current,
-        lxhub_core::REPO_URL,
-        &api_base(),
-        &method,
-    )
-    .await
+    check_with(&client, current, lxhub_core::REPO_URL, &api_base(), &method).await
 }
 
 // ---------------------------------------------------------------------------
@@ -1390,8 +1390,14 @@ pub async fn install_update() -> UpdateCheckView {
                 manifest.version
             )));
         }
-        let asset =
-            resolve_asset(&client, &method, current_arch(), &release, manifest.as_ref()).await?;
+        let asset = resolve_asset(
+            &client,
+            &method,
+            current_arch(),
+            &release,
+            manifest.as_ref(),
+        )
+        .await?;
         download_and_replace_appimage(&client, &asset, target).await?;
         let mut view = empty_view(current, &method);
         view.status = "installed_restart_required".into();
@@ -1428,14 +1434,14 @@ mod tests {
     use super::*;
     use std::io::Read;
     use std::net::TcpListener;
-    use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
     use std::thread;
 
     fn release(tag: &str, prerelease: bool, draft: bool) -> Release {
         Release {
             tag_name: tag.into(),
-            name: Some(format!("LX-Hub {tag}")),
+            name: Some(format!("LX-Hub-Next {tag}")),
             body: Some("- Fixed updates".into()),
             html_url: format!("https://github.com/Atom-66/LX-Hub-Next/releases/tag/{tag}"),
             draft,
@@ -1531,7 +1537,9 @@ mod tests {
             "invalid_response"
         );
         assert_eq!(
-            release_api_payload("<html>proxy</html>").unwrap_err().code(),
+            release_api_payload("<html>proxy</html>")
+                .unwrap_err()
+                .code(),
             "invalid_response"
         );
         assert!(release_api_payload("[]").unwrap().is_empty());
@@ -1597,25 +1605,25 @@ mod tests {
     fn artifact_selection_matches_variant_and_arch() {
         let mut rel = release("v0.1.3", false, false);
         rel.assets = vec![
-            asset("LX-Hub_0.1.3_amd64.AppImage", 12_000_000),
-            asset("LX-Hub_0.1.3_arm64.AppImage", 12_000_000),
-            asset("LX-Hub_0.1.3_amd64.deb", 9_000_000),
-            asset("LX-Hub-0.1.3-1.x86_64.rpm", 8_000_000),
-            asset("lx-hub-0.1.3-src.tar.gz", 2_000_000),
+            asset("LX-Hub-Next_0.1.3_amd64.AppImage", 12_000_000),
+            asset("LX-Hub-Next_0.1.3_arm64.AppImage", 12_000_000),
+            asset("LX-Hub-Next_0.1.3_amd64.deb", 9_000_000),
+            asset("LX-Hub-Next-0.1.3-1.x86_64.rpm", 8_000_000),
+            asset("lx-hub-next-0.1.3-src.tar.gz", 2_000_000),
             asset("SHA256SUMS.txt", 500),
             asset("update-manifest.json", 900),
         ];
         let mut sums = HashMap::new();
-        sums.insert("LX-Hub_0.1.3_amd64.AppImage".to_string(), "a".repeat(64));
+        sums.insert("LX-Hub-Next_0.1.3_amd64.AppImage".to_string(), "a".repeat(64));
         let app = select_asset_by_name(&rel, "linux_appimage", "x86_64", &sums).unwrap();
-        assert_eq!(app.name, "LX-Hub_0.1.3_amd64.AppImage");
+        assert_eq!(app.name, "LX-Hub-Next_0.1.3_amd64.AppImage");
         assert!(app.sha256.is_some());
         let deb = select_asset_by_name(&rel, "linux_deb", "x86_64", &sums).unwrap();
-        assert_eq!(deb.name, "LX-Hub_0.1.3_amd64.deb");
+        assert_eq!(deb.name, "LX-Hub-Next_0.1.3_amd64.deb");
         let rpm = select_asset_by_name(&rel, "linux_rpm", "x86_64", &sums).unwrap();
-        assert_eq!(rpm.name, "LX-Hub-0.1.3-1.x86_64.rpm");
+        assert_eq!(rpm.name, "LX-Hub-Next-0.1.3-1.x86_64.rpm");
         let source = select_asset_by_name(&rel, "source", "x86_64", &sums).unwrap();
-        assert_eq!(source.name, "lx-hub-0.1.3-src.tar.gz");
+        assert_eq!(source.name, "lx-hub-next-0.1.3-src.tar.gz");
         let err = select_asset_by_name(&rel, "linux_appimage", "riscv64", &sums).unwrap_err();
         assert_eq!(err.code(), "no_compatible_package");
     }
@@ -1623,13 +1631,13 @@ mod tests {
     #[test]
     fn manifest_selection_rejects_missing_or_bad_artifacts() {
         let mut rel = release("v0.1.3", false, false);
-        rel.assets = vec![asset("LX-Hub_0.1.3_amd64.AppImage", 1000)];
+        rel.assets = vec![asset("LX-Hub-Next_0.1.3_amd64.AppImage", 1000)];
         let manifest = UpdateManifest {
             version: "0.1.3".into(),
             tag: "v0.1.3".into(),
             notes: None,
             artifacts: vec![ManifestArtifact {
-                filename: "LX-Hub_0.1.3_amd64.AppImage".into(),
+                filename: "LX-Hub-Next_0.1.3_amd64.AppImage".into(),
                 os: "linux".into(),
                 arch: "x86_64".into(),
                 variant: "linux_appimage".into(),
@@ -1653,10 +1661,10 @@ mod tests {
     fn checksums_file_parser_reads_gnu_and_bsd_formats() {
         let hash = "c".repeat(64);
         let text = format!(
-            "{hash}  LX-Hub_0.1.3_amd64.AppImage\n{hash} *other.deb\n# comment\nbad line\n"
+            "{hash}  LX-Hub-Next_0.1.3_amd64.AppImage\n{hash} *other.deb\n# comment\nbad line\n"
         );
         let map = parse_checksums(&text);
-        assert_eq!(map.get("LX-Hub_0.1.3_amd64.AppImage"), Some(&hash));
+        assert_eq!(map.get("LX-Hub-Next_0.1.3_amd64.AppImage"), Some(&hash));
         assert_eq!(map.get("other.deb"), Some(&hash));
         assert_eq!(map.len(), 2);
     }
@@ -1810,7 +1818,7 @@ mod tests {
         let manifest = manifest_json("0.1.3", asset_name, asset_size, &"0".repeat(64));
         serde_json::to_vec(&serde_json::json!([{
             "tag_name": "v0.1.3",
-            "name": "LX-Hub 0.1.3",
+            "name": "LX-Hub-Next 0.1.3",
             "body": "## Changes\n- Updater fixes",
             "html_url": "https://github.com/Atom-66/LX-Hub-Next/releases/tag/v0.1.3",
             "draft": false,
@@ -1858,7 +1866,7 @@ mod tests {
                 vec![("Content-Type".into(), "application/json".into())],
                 mock_release_payload(
                     base,
-                    "LX-Hub_0.1.3_amd64.AppImage",
+                    "LX-Hub-Next_0.1.3_amd64.AppImage",
                     elf_for_server.len() as u64,
                 ),
             ),
@@ -1867,7 +1875,7 @@ mod tests {
                 vec![],
                 manifest_json(
                     "0.1.3",
-                    "LX-Hub_0.1.3_amd64.AppImage",
+                    "LX-Hub-Next_0.1.3_amd64.AppImage",
                     elf_for_server.len() as u64,
                     &sha_for_server,
                 ),
@@ -1875,7 +1883,7 @@ mod tests {
             "/sums" => (
                 200,
                 vec![],
-                format!("{sha_for_server}  LX-Hub_0.1.3_amd64.AppImage\n").into_bytes(),
+                format!("{sha_for_server}  LX-Hub-Next_0.1.3_amd64.AppImage\n").into_bytes(),
             ),
             p if p.starts_with("/asset/") => (200, vec![], elf_for_server.clone()),
             _ => (404, vec![], b"{\"message\":\"Not Found\"}".to_vec()),
@@ -1895,7 +1903,10 @@ mod tests {
         assert_eq!(check.latest_version.as_deref(), Some("0.1.3"));
         assert_eq!(check.error_code, None);
         assert!(check.can_install);
-        assert_eq!(check.asset_name.as_deref(), Some("LX-Hub_0.1.3_amd64.AppImage"));
+        assert_eq!(
+            check.asset_name.as_deref(),
+            Some("LX-Hub-Next_0.1.3_amd64.AppImage")
+        );
         assert!(check.release_notes.unwrap().contains("Updater fixes"));
 
         // Up-to-date check on 0.1.3.
@@ -1918,12 +1929,17 @@ mod tests {
             &InstallMethod::Deb,
         ));
         assert_eq!(deb_view.status, "failed");
-        assert_eq!(deb_view.error_code.as_deref(), Some("no_compatible_package"));
-        assert!(deb_view
-            .update_command
-            .as_deref()
-            .unwrap()
-            .contains("apt install"));
+        assert_eq!(
+            deb_view.error_code.as_deref(),
+            Some("no_compatible_package")
+        );
+        assert!(
+            deb_view
+                .update_command
+                .as_deref()
+                .unwrap()
+                .contains("apt install")
+        );
 
         // AUR / package-manager installs report the update and the correct
         // command instead of failing with no_compatible_package.
@@ -1946,7 +1962,12 @@ mod tests {
                 assert_eq!(view.update_command.as_deref(), Some(expected));
                 assert_eq!(view.asset_name, None);
             } else {
-                assert!(view.update_command.as_deref().unwrap().contains("install.sh"));
+                assert!(
+                    view.update_command
+                        .as_deref()
+                        .unwrap()
+                        .contains("install.sh")
+                );
             }
         }
 
@@ -1964,7 +1985,8 @@ mod tests {
         );
 
         // Full install path replaces the target atomically.
-        let temp_dir = std::env::temp_dir().join(format!("lxhub-update-test-{}", std::process::id()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("lxhub-update-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&temp_dir);
         fs::create_dir_all(&temp_dir).unwrap();
         let target = temp_dir.join("LX-Hub.AppImage");
@@ -1976,11 +1998,16 @@ mod tests {
                 select_release(&semver::Version::parse("0.1.1").unwrap(), releases).unwrap();
             let release = selected.release;
             let manifest = fetch_manifest(&client, &release).await.unwrap();
-            let asset =
-                resolve_asset(&client, &install_method, "x86_64", &release, manifest.as_ref())
-                    .await
-                    .unwrap();
-            assert_eq!(asset.name, "LX-Hub_0.1.3_amd64.AppImage");
+            let asset = resolve_asset(
+                &client,
+                &install_method,
+                "x86_64",
+                &release,
+                manifest.as_ref(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(asset.name, "LX-Hub-Next_0.1.3_amd64.AppImage");
             download_and_replace_appimage(&client, &asset, &target)
                 .await
                 .unwrap();
@@ -1999,8 +2026,8 @@ mod tests {
 
         // Corrupted checksum must never overwrite the working install.
         let bad_asset = SelectedAsset {
-            name: "LX-Hub_0.1.3_amd64.AppImage".into(),
-            url: format!("{}/asset/LX-Hub_0.1.3_amd64.AppImage", server.base),
+            name: "LX-Hub-Next_0.1.3_amd64.AppImage".into(),
+            url: format!("{}/asset/LX-Hub-Next_0.1.3_amd64.AppImage", server.base),
             size: Some(elf.len() as u64),
             sha256: Some("0".repeat(64)),
         };

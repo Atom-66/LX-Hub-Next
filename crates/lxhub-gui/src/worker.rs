@@ -1,8 +1,10 @@
 //! The dedicated HID++ worker thread. It owns the device session and is the
 //! only code that ever performs blocking I/O; the UI thread never waits on it.
 
+use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, Sender};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use lxhub_core::DeviceCategory;
 use lxhub_devices::DeviceRegistry;
@@ -30,7 +32,11 @@ pub fn spawn_worker(
     if let Ok(model) = std::env::var("LXHUB_DEMO_DEVICE") {
         let model = model.trim();
         if !model.is_empty() && !matches!(model, "0" | "off" | "false") {
-            let model = if model == "1" { String::new() } else { model.to_string() };
+            let model = if model == "1" {
+                String::new()
+            } else {
+                model.to_string()
+            };
             return crate::demo::spawn_worker(rx, emitter, model);
         }
     }
@@ -47,11 +53,16 @@ struct Worker {
     automation: AutomationManager,
     automation_lighting_driven: bool,
     last_devices: Option<Vec<DeviceEntry>>,
+    cmd_tx: Sender<Command>,
+    asset_attempts: HashSet<String>,
+    next_retry: Instant,
+    retry_delay: Duration,
+    last_open_error: Option<String>,
 }
 
 impl Worker {
     fn new(emitter: Emitter, tx: Sender<Command>) -> Self {
-        let automation = AutomationManager::new(crate::audio::config_dir(), tx);
+        let automation = AutomationManager::new(crate::audio::config_dir(), tx.clone());
         Self {
             emitter,
             registry: DeviceRegistry::load_default().ok(),
@@ -59,6 +70,11 @@ impl Worker {
             automation,
             automation_lighting_driven: false,
             last_devices: None,
+            cmd_tx: tx,
+            asset_attempts: HashSet::new(),
+            next_retry: Instant::now(),
+            retry_delay: Duration::from_secs(1),
+            last_open_error: None,
         }
     }
 
@@ -75,19 +91,35 @@ impl Worker {
 
     fn run(mut self, rx: Receiver<Command>) {
         use std::sync::mpsc::RecvTimeoutError;
-        use std::time::{Duration, Instant};
-        let interval = Duration::from_secs(60);
-        let mut deadline = Instant::now() + interval;
+        let discovery_interval = Duration::from_secs(2);
+        let battery_interval = Duration::from_secs(60);
+        let mut next_discovery = Instant::now();
+        let mut next_battery = Instant::now() + battery_interval;
         self.publish_automation();
         loop {
+            let deadline = next_discovery.min(next_battery);
             match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                 Err(RecvTimeoutError::Timeout) => {
-                    self.refresh_devices(false);
-                    deadline = Instant::now() + interval;
+                    let now = Instant::now();
+                    if now >= next_discovery {
+                        self.refresh_devices(false);
+                        next_discovery = Instant::now() + discovery_interval;
+                    }
+                    if now >= next_battery {
+                        if self.session.is_some() {
+                            self.poll_battery();
+                        }
+                        next_battery = Instant::now() + battery_interval;
+                    }
                 }
-                Ok(command @ (Command::SelectDevice(_) | Command::RefreshDevices)) => {
-                    self.handle(command);
-                    deadline = Instant::now() + interval;
+                Ok(Command::RefreshDevices) => {
+                    self.refresh_devices(true);
+                    next_discovery = Instant::now() + discovery_interval;
+                }
+                Ok(Command::SelectDevice(path)) => {
+                    self.session = None;
+                    self.open_device(&path, false);
+                    next_discovery = Instant::now() + discovery_interval;
                 }
                 Ok(Command::Shutdown) | Err(_) => {
                     self.automation.stop();
@@ -112,7 +144,17 @@ impl Worker {
             Command::RefreshDevices => self.refresh_devices(true),
             Command::SelectDevice(path) => {
                 self.session = None;
-                self.open_device(&path);
+                self.open_device(&path, false);
+            }
+            Command::AssetsReady { model_id, success } => {
+                if success
+                    && self
+                        .session
+                        .as_ref()
+                        .is_some_and(|session| session.snapshot.model_id == model_id)
+                {
+                    self.reload_visual();
+                }
             }
             Command::SetDpi(dpi) => self.with_session(None, |session| session.set_dpi(dpi)),
             Command::SetActiveStage(index) => {
@@ -125,11 +167,10 @@ impl Worker {
             Command::AddDpiLevel => {
                 self.with_session(Some("DPI level added"), |session| session.add_dpi_level())
             }
-            Command::RemoveDpiLevel { index } => {
-                self.with_session(Some("DPI level removed"), |session| {
+            Command::RemoveDpiLevel { index } => self
+                .with_session(Some("DPI level removed"), |session| {
                     session.remove_dpi_level(index)
-                })
-            }
+                }),
             Command::ResetDpiLevels => self.with_session(Some("DPI levels restored"), |session| {
                 session.reset_dpi_levels()
             }),
@@ -152,22 +193,28 @@ impl Worker {
                 .with_session(Some("Profile activated"), |session| {
                     session.activate_profile(slot)
                 }),
-            Command::CreateProfile(name) => self
-                .mutate_profiles("Profile created", |session| session.create_profile(&name)),
-            Command::DeleteProfile { slot } => self
-                .mutate_profiles("Profile deleted", |session| session.delete_profile(slot)),
-            Command::CopyProfile { source, target } => self.mutate_profiles("Profile copied", |session| {
-                session.copy_profile(source, target)
-            }),
+            Command::CreateProfile(name) => {
+                self.mutate_profiles("Profile created", |session| session.create_profile(&name))
+            }
+            Command::DeleteProfile { slot } => {
+                self.mutate_profiles("Profile deleted", |session| session.delete_profile(slot))
+            }
+            Command::CopyProfile { source, target } => self
+                .mutate_profiles("Profile copied", |session| {
+                    session.copy_profile(source, target)
+                }),
             Command::ExportProfile { slot, path } => self
-                .mutate_profiles("Profile exported", |session| session.export_profile(slot, &path)),
+                .mutate_profiles("Profile exported", |session| {
+                    session.export_profile(slot, &path)
+                }),
             Command::ImportProfile { slot, path } => self.import_profile(slot, &path),
-            Command::InitProfile { slot } => self
-                .mutate_profiles("Profile initialized", |session| session.init_profile(slot)),
-            Command::RestoreDefaultProfiles => self.mutate_profiles(
-                "Default profiles restored",
-                |session| session.restore_default_profiles(),
-            ),
+            Command::InitProfile { slot } => {
+                self.mutate_profiles("Profile initialized", |session| session.init_profile(slot))
+            }
+            Command::RestoreDefaultProfiles => self
+                .mutate_profiles("Default profiles restored", |session| {
+                    session.restore_default_profiles()
+                }),
             Command::ApplyLighting {
                 zone,
                 kind,
@@ -211,10 +258,10 @@ impl Worker {
                 .with_session(Some("EQ profile reset"), |session| {
                     session.reset_eq_profile(&id)
                 }),
-            Command::RestoreDefaultEqProfiles => self.with_session(
-                Some("Default EQ profiles restored"),
-                |session| session.restore_default_eq_profiles(),
-            ),
+            Command::RestoreDefaultEqProfiles => self
+                .with_session(Some("Default EQ profiles restored"), |session| {
+                    session.restore_default_eq_profiles()
+                }),
             Command::SetSidetone(level) => self.with_session(Some("Sidetone updated"), |session| {
                 session.set_sidetone(level)
             }),
@@ -246,9 +293,10 @@ impl Worker {
                 .with_session(Some("Audio routing updated"), |session| {
                     session.select_audio_node(&kind, &node_name)
                 }),
-            Command::ReloadEqGraph => self.with_session(Some("Equalizer graph reloaded"), |session| {
-                session.reload_eq_graph()
-            }),
+            Command::ReloadEqGraph => self
+                .with_session(Some("Equalizer graph reloaded"), |session| {
+                    session.reload_eq_graph()
+                }),
             Command::SetAutoSleep(minutes) => self
                 .with_session(Some("Auto-sleep updated"), |session| {
                     session.set_auto_sleep(minutes)
@@ -266,8 +314,9 @@ impl Worker {
             Command::SetPerKeyColor { zone, r, g, b } => {
                 self.with_session(None, |session| session.set_per_key_color(zone, r, g, b))
             }
-            Command::SetKeyboardBrightness(brightness) => self
-                .with_session(None, |session| session.set_keyboard_brightness(brightness)),
+            Command::SetKeyboardBrightness(brightness) => {
+                self.with_session(None, |session| session.set_keyboard_brightness(brightness))
+            }
             Command::RefreshProfiles => self.refresh_profiles(),
             Command::Backup(path) => self.backup(&path),
             Command::Restore(path) => self.restore(&path),
@@ -514,7 +563,7 @@ impl Worker {
 /// prefer the HID++ interface. Plain HID nodes are only kept for registry-matched
 /// non-mouse devices that have no HID++ sibling (e.g. the G213, the Blue Yeti);
 /// mice always require `is_hidpp == true`.
-fn collect_device_entries(
+pub(crate) fn collect_device_entries(
     mut discovered: Vec<HidrawDeviceInfo>,
     registry: Option<&DeviceRegistry>,
 ) -> Vec<DeviceEntry> {
@@ -598,14 +647,21 @@ impl Worker {
         let entries = collect_device_entries(discover_devices(), self.registry.as_ref());
         let changed = self.last_devices.as_ref() != Some(&entries);
 
-        if self.session.as_ref().is_some_and(|s| !entries.iter().any(|e| e.path == s.snapshot.path)) {
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|s| !entries.iter().any(|e| e.path == s.snapshot.path))
+        {
             self.session = None;
             self.sync_automation_device();
             self.emit(Event::Disconnected);
         }
-        // Periodic background reconciliation reconnects only when the visible
-        // node list changes, avoiding retry/toast loops for a failing device.
-        let auto = if self.session.is_none() && (announce || changed) {
+        // Explicit startup/manual refreshes replay the full machine state so a
+        // WebView that subscribed after the worker booted still receives it.
+        // Periodic ticks retry an unopened accessible device with bounded backoff
+        // even when the sysfs node list is unchanged.
+        let now = Instant::now();
+        let auto = if self.session.is_none() && (announce || changed || now >= self.next_retry) {
             entries
                 .iter()
                 .find(|entry| entry.accessible && entry.supported)
@@ -615,18 +671,92 @@ impl Worker {
             None
         };
         let empty = entries.is_empty();
-        if changed {
-            self.last_devices = Some(entries.clone());
-            self.emit(Event::Devices(entries));
+        if changed || announce {
+            self.last_devices = Some(entries);
+            self.emit(Event::Devices(
+                self.last_devices.clone().unwrap_or_default(),
+            ));
         }
 
         if let Some(path) = auto {
-            self.open_device(&path);
+            self.open_device(&path, !announce);
         } else if self.session.is_some() {
-            self.poll_battery();
-        } else if announce && empty && self.session.is_none() {
+            if announce {
+                self.reload_visual();
+            }
+        } else if announce && empty {
             self.toast("No supported Logitech device found", true);
         }
+    }
+
+    /// Recomputes the active session's visual metadata from the latest asset
+    /// cache and publishes the updated snapshot to the UI.
+    fn reload_visual(&mut self) {
+        let Some(model_id) = self
+            .session
+            .as_ref()
+            .map(|session| session.snapshot.model_id.clone())
+        else {
+            return;
+        };
+        let descriptor = self
+            .registry
+            .as_ref()
+            .and_then(|registry| registry.get(&model_id))
+            .cloned();
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        if let Some(descriptor) = descriptor {
+            crate::session::apply_descriptor_visual(&mut session.snapshot, &descriptor);
+        }
+        let snapshot = session.snapshot.clone();
+        self.sync_automation_device();
+        self.emit(Event::Snapshot(snapshot));
+        self.ensure_visual_asset();
+    }
+
+    /// Starts one background G HUB cache refresh when the active model has no
+    /// usable runtime pack. The worker never blocks on network I/O and retries
+    /// a model at most once per process (manual Settings refresh remains).
+    fn ensure_visual_asset(&mut self) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let model_id = session.snapshot.model_id.clone();
+        if model_id.trim().is_empty() || self.asset_attempts.contains(&model_id) {
+            return;
+        }
+        let Some(descriptor) = self
+            .registry
+            .as_ref()
+            .and_then(|registry| registry.get(&model_id))
+            .cloned()
+        else {
+            return;
+        };
+        if crate::assets::has_runtime_visual(&descriptor) {
+            return;
+        }
+        self.asset_attempts.insert(model_id.clone());
+        let tx = self.cmd_tx.clone();
+        let _ = std::thread::Builder::new()
+            .name("lxhub-assets".into())
+            .spawn(move || {
+                let summary = crate::assets::sync(Some(vec![model_id.clone()]), false);
+                let success = summary.error.is_none() && summary.failed == 0 && summary.matched > 0;
+                if !success {
+                    eprintln!(
+                        "LX-Hub-Next: automatic asset sync failed for {}: {:?}",
+                        model_id,
+                        summary.error.or_else(|| summary
+                            .devices
+                            .iter()
+                            .find_map(|device| device.error.clone()))
+                    );
+                }
+                let _ = tx.send(Command::AssetsReady { model_id, success });
+            });
     }
 
     /// Re-probes audio state (battery/mixer) for the active device.
@@ -650,7 +780,7 @@ impl Worker {
         self.emit(Event::Busy(false));
     }
 
-    fn open_device(&mut self, path: &str) {
+    fn open_device(&mut self, path: &str, quiet: bool) {
         self.emit(Event::Busy(true));
         let opened = Session::open(path, self.registry.as_ref());
         match opened {
@@ -658,15 +788,27 @@ impl Worker {
                 let snapshot = session.snapshot.clone();
                 let name = snapshot.device_name.clone();
                 self.session = Some(session);
+                self.retry_delay = Duration::from_secs(1);
+                self.last_open_error = None;
+                self.next_retry = Instant::now() + self.retry_delay;
                 self.sync_automation_device();
                 self.emit(Event::Snapshot(snapshot));
-                self.toast(format!("Connected to {name}"), false);
+                if !quiet {
+                    self.toast(format!("Connected to {name}"), false);
+                }
+                self.ensure_visual_asset();
             }
             Err(err) => {
                 self.session = None;
+                self.retry_delay = (self.retry_delay * 2).min(Duration::from_secs(30));
+                self.next_retry = Instant::now() + self.retry_delay;
                 self.sync_automation_device();
                 self.emit(Event::Disconnected);
-                self.toast(err, true);
+                // A transient failed probe must not spam toasts every retry.
+                if !quiet || self.last_open_error.as_deref() != Some(err.as_str()) {
+                    self.toast(err.clone(), true);
+                }
+                self.last_open_error = Some(err);
             }
         }
         self.emit(Event::Busy(false));

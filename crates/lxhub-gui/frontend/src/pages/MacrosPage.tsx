@@ -319,7 +319,7 @@ export function MacrosPage() {
 
         <Card className="border-warning/30 bg-warning/5">
           <p className="text-[11px] leading-relaxed text-warning">
-            {t("Macro playback is not implemented yet. Saved macros can be recorded, edited and bound, but LX-Hub does not execute them or grab input.")}
+            {t("Macro playback is not implemented yet. Saved macros can be recorded, edited and bound, but LX-Hub-Next does not execute them or grab input.")}
           </p>
         </Card>
 
@@ -668,7 +668,7 @@ export function MacrosPage() {
           {!inputAvailable && macroState ? (
             <p className="mt-2 rounded-xl border border-danger/30 bg-danger/5 px-3 py-2 text-[11px] leading-relaxed text-danger">
               {macroState.input.permissionDenied
-                ? t("Input recording is unavailable. Add your user to the input group or install the LX-Hub udev rules.")
+                ? t("Input recording is unavailable. Add your user to the input group or install the LX-Hub-Next udev rules.")
                 : t("Input recording is unavailable on this system.")}
             </p>
           ) : null}
@@ -698,7 +698,7 @@ export function MacrosPage() {
                 >
                   {layerButtons.map((button) => (
                     <option key={button.button} value={button.button}>
-                      {t("Button {number}", { number: button.button })} · {button.label}
+                      {deviceText(button.label)}
                     </option>
                   ))}
                 </select>
@@ -785,7 +785,10 @@ export function MacrosPage() {
                 {selectedSaved ? selectedSaved.name : t("Choose a macro from the list")}
                 <span className="mx-2 text-inkFaint">→</span>
                 <span className="text-accent">
-                  {t("Button {number}", { number: activeBindButton })}
+                  {deviceText(
+                    layerButtons.find((button) => button.button === activeBindButton)?.label ??
+                      t("Physical button"),
+                  )}
                 </span>
               </div>
               <div className="mt-2 flex items-center justify-center gap-2 text-[11px] text-inkMuted">

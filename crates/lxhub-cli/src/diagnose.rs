@@ -23,11 +23,13 @@ const KNOWN_FEATURES: [(u16, &str); 7] = [
 ];
 
 pub fn run(device_path: Option<&Path>) -> Result<(), String> {
-    println!("LX-Hub diagnose v{}", env!("CARGO_PKG_VERSION"));
+    println!("LX-Hub-Next diagnose v{}", env!("CARGO_PKG_VERSION"));
 
     let nodes = discover_devices();
-    let hidpp_nodes: Vec<_> =
-        nodes.iter().filter(|info| info.vendor_id == LOGITECH_VID && info.is_hidpp).collect();
+    let hidpp_nodes: Vec<_> = nodes
+        .iter()
+        .filter(|info| info.vendor_id == LOGITECH_VID && info.is_hidpp)
+        .collect();
     println!("hidraw nodes discovered : {}", nodes.len());
     println!("Logitech HID++ nodes    : {}", hidpp_nodes.len());
     for info in &hidpp_nodes {
@@ -36,7 +38,11 @@ pub fn run(device_path: Option<&Path>) -> Result<(), String> {
             info.path.display(),
             info.vendor_id,
             info.product_id,
-            if info.accessible { "accessible" } else { "permission denied" }
+            if info.accessible {
+                "accessible"
+            } else {
+                "permission denied"
+            }
         );
     }
 
@@ -61,8 +67,14 @@ pub fn run(device_path: Option<&Path>) -> Result<(), String> {
             info.vendor_id,
             info.product_id
         );
-        println!("  HID++ report descriptor : {}", if info.is_hidpp { "ok" } else { "missing" });
-        println!("  node access             : {}", if info.accessible { "ok" } else { "denied" });
+        println!(
+            "  HID++ report descriptor : {}",
+            if info.is_hidpp { "ok" } else { "missing" }
+        );
+        println!(
+            "  node access             : {}",
+            if info.accessible { "ok" } else { "denied" }
+        );
         println!("  model name              : {}", info.device_name);
     } else {
         println!("Selected device         : (manual path, no sysfs metadata)");
@@ -72,9 +84,16 @@ pub fn run(device_path: Option<&Path>) -> Result<(), String> {
         None => println!("  matched model descriptor: none"),
     }
 
-    println!("HID++ features cached   : {}", opened.device.features().len());
+    println!(
+        "HID++ features cached   : {}",
+        opened.device.features().len()
+    );
     for (feature_id, name) in KNOWN_FEATURES {
-        let present = if opened.device.has_feature(feature_id) { "yes" } else { "no" };
+        let present = if opened.device.has_feature(feature_id) {
+            "yes"
+        } else {
+            "no"
+        };
         println!("  {present:>3}  0x{feature_id:04x}  {name}");
     }
 
@@ -103,9 +122,15 @@ pub fn run(device_path: Option<&Path>) -> Result<(), String> {
                     desc.profile_count
                 ),
                 Ok(sectors) => {
-                    let list =
-                        sectors.iter().map(|s| format!("0x{s:04x}")).collect::<Vec<_>>().join(", ");
-                    println!("Profile directory       : {} profile sector(s): {list}", sectors.len());
+                    let list = sectors
+                        .iter()
+                        .map(|s| format!("0x{s:04x}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    println!(
+                        "Profile directory       : {} profile sector(s): {list}",
+                        sectors.len()
+                    );
                 }
                 Err(err) => println!("Profile directory       : unreadable ({err})"),
             }

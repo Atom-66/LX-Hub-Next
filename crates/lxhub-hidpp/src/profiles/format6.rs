@@ -12,7 +12,7 @@
 //! - last two bytes: CRC-16/CCITT-FALSE, big-endian
 //!
 //! These formats are only decoded. Writing them requires a device-verified
-//! encoder, so LX-Hub refuses to write them rather than risk corrupting the
+//! encoder, so LX-Hub-Next refuses to write them rather than risk corrupting the
 //! device's onboard memory.
 
 use lxhub_core::{ButtonAssignment, DpiLevel, LightingConfig, LightingEffect, PollingRate, Profile};
@@ -127,10 +127,10 @@ pub fn decode(sector: &[u8]) -> Result<Profile, HidppError> {
     decode_checked(sector, true)
 }
 
-/// Formats 6 and 7 are read-only in LX-Hub.
+/// Formats 6 and 7 are read-only in LX-Hub-Next.
 pub fn encode(_profile: &Profile, _sector_size: u16) -> Result<Vec<u8>, HidppError> {
     Err(HidppError::InvalidData(
-        "onboard profile format 6/7 is read-only in LX-Hub".into(),
+        "onboard profile format 6/7 is read-only in LX-Hub-Next".into(),
     ))
 }
 

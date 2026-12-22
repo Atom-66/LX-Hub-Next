@@ -83,7 +83,11 @@ pub enum Command {
     /// Save the current curve as a custom equalizer profile (overwrites a same-named custom).
     SaveEqProfile { name: String, bands: Vec<i8> },
     /// Rename and/or update the bands of an existing custom equalizer profile.
-    UpdateEqProfile { id: String, name: String, bands: Vec<i8> },
+    UpdateEqProfile {
+        id: String,
+        name: String,
+        bands: Vec<i8>,
+    },
     /// Delete a custom equalizer profile (built-in presets are rejected).
     DeleteEqProfile { id: String },
     /// Apply an equalizer profile (built-in or custom) by id.
@@ -144,6 +148,8 @@ pub enum Command {
     AutomationStatusUpdated,
     /// Internal: a coalesced live lighting frame is ready to apply.
     AutomationFrameReady,
+    /// Internal: a background asset cache update finished for `model_id`.
+    AssetsReady { model_id: String, success: bool },
     /// Internal: activate an onboard profile slot selected by a rule.
     AutomationActivateProfile { slot: u8 },
     /// Stop the worker loop.
@@ -162,13 +168,19 @@ pub enum Event {
     Snapshot(DeviceSnapshot),
     Disconnected,
     /// Onboard profiles read from the device, plus the active slot index.
-    Profiles { profiles: Vec<Profile>, active: u8 },
+    Profiles {
+        profiles: Vec<Profile>,
+        active: u8,
+    },
     /// Privacy-safe diagnostics text.
     Diagnostics(String),
     /// Background automation status and saved rules.
     Automation(AutomationSnapshot),
     /// A short user-facing status / error message.
-    Toast { message: String, error: bool },
+    Toast {
+        message: String,
+        error: bool,
+    },
 }
 
 /// One discovered device node shown in the switcher.

@@ -439,7 +439,7 @@ export function MouseStage({
                 fontFamily="JetBrains Mono, ui-monospace, monospace"
                 fill="#94a3b8"
               >
-                {t("Button {number} · Click to edit", { number: hoveredSpot.button })}
+                {t("Click to edit")}
               </text>
             </g>
           );

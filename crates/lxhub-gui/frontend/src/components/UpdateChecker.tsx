@@ -151,7 +151,7 @@ export function UpdateChecker() {
           ) : result.status === "installed_restart_required" ? (
             <div className="flex flex-col gap-2">
               <p className="text-accent">
-                {t("Update installed. Restart LX-Hub to use version {version}.", {
+                {t("Update installed. Restart LX-Hub-Next to use version {version}.", {
                   version: result.latestVersion ?? "—",
                 })}
               </p>
@@ -165,7 +165,7 @@ export function UpdateChecker() {
               </Button>
             </div>
           ) : result.status === "up_to_date" ? (
-            <p>{t("LX-Hub is up to date.")}</p>
+            <p>{t("LX-Hub-Next is up to date.")}</p>
           ) : (
             <div>
               <p>{errorMessage(result.errorCode)}</p>

@@ -84,7 +84,7 @@ fn parse_native(text: &str) -> Result<ImportedProfile, String> {
     let envelope: NativeEnvelope =
         serde_json::from_str(text).map_err(|err| format!("invalid profile file: {err}"))?;
     if envelope.format != NATIVE_FORMAT {
-        return Err("not an LX-Hub profile file".into());
+        return Err("not an LX-Hub-Next profile file".into());
     }
     if envelope.version != NATIVE_VERSION {
         return Err(format!(
@@ -106,10 +106,7 @@ fn parse_native(text: &str) -> Result<ImportedProfile, String> {
 }
 
 fn parse_g502(root: &Value) -> Result<ImportedProfile, String> {
-    let version = root
-        .get("version")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
+    let version = root.get("version").and_then(Value::as_u64).unwrap_or(0);
     if version > G502_VERSION {
         return Err("profile file was created by a newer G502 Hub version".into());
     }
@@ -140,9 +137,7 @@ fn parse_g502(root: &Value) -> Result<ImportedProfile, String> {
         .ok_or("G502 profile does not contain a DPI ladder")?;
     let mut dpi_levels = Vec::new();
     for value in raw_dpi {
-        let number = value
-            .as_u64()
-            .ok_or("invalid DPI value in profile file")?;
+        let number = value.as_u64().ok_or("invalid DPI value in profile file")?;
         let dpi = u16::try_from(number)
             .map_err(|_| format!("DPI value {number} is outside the supported range"))?;
         if dpi == 0 || dpi == u16::MAX {

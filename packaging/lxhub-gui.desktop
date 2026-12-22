@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=LX-Hub
+Name=LX-Hub-Next
 GenericName=Device Configuration
 Comment=Native control panel for Logitech mice, audio devices and G-series keyboards
 Exec=lxhub-gui
-Icon=pl.atomicmc.lxhub
+Icon=lxhub-gui
 Terminal=false
 Categories=Utility;Settings;HardwareSettings;
 Keywords=mouse;keyboard;audio;headset;logitech;hid++;dpi;g502;gaming;

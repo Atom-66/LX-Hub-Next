@@ -1,4 +1,4 @@
-//! System tray icon and menu for LX-Hub.
+//! System tray icon and menu for LX-Hub-Next.
 //!
 //! Closing the main window only hides it; the tray menu is the explicit way to
 //! restore the window or quit the application. Left-click restore is wired where
@@ -19,14 +19,26 @@ const QUIT_ID: &str = "quit";
 /// Tauri keeps the tray icon alive for the process lifetime, so the returned
 /// handle does not need to be stored by the caller.
 pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, SHOW_ID, "Show LX-Hub", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, QUIT_ID, "Quit LX-Hub", true, None::<&str>)?;
+    let show = MenuItem::with_id(
+        app,
+        SHOW_ID,
+        format!("Show {}", lxhub_core::APP_NAME),
+        true,
+        None::<&str>,
+    )?;
+    let quit = MenuItem::with_id(
+        app,
+        QUIT_ID,
+        format!("Quit {}", lxhub_core::APP_NAME),
+        true,
+        None::<&str>,
+    )?;
     let separator = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&show, &separator, &quit])?;
 
     let mut builder = TrayIconBuilder::<R>::with_id(TRAY_ID)
         .menu(&menu)
-        .tooltip("LX-Hub")
+        .tooltip(lxhub_core::APP_NAME)
         .show_menu_on_left_click(false)
         .on_menu_event(
             |app: &AppHandle<R>, event: MenuEvent| match event.id().as_ref() {
@@ -70,9 +82,13 @@ fn tooltip(snapshot: Option<&crate::messages::DeviceSnapshot>) -> String {
         && let Some(percent) = battery.percent
     {
         let prefix = if battery.is_charging() { "⚡ " } else { "" };
-        return format!("LX-Hub — {}: {prefix}{percent}%", device.device_name);
+        return format!(
+            "{} — {}: {prefix}{percent}%",
+            lxhub_core::APP_NAME,
+            device.device_name
+        );
     }
-    "LX-Hub".into()
+    lxhub_core::APP_NAME.into()
 }
 
 pub fn update_tooltip<R: Runtime>(
@@ -92,19 +108,20 @@ mod tests {
     #[test]
     fn tooltip_tracks_active_wireless_battery() {
         let mut device = crate::messages::DeviceSnapshot::default();
+        let app = lxhub_core::APP_NAME;
         assert!(device.battery.is_none());
-        assert_eq!(tooltip(None), "LX-Hub");
-        assert_eq!(tooltip(Some(&device)), "LX-Hub");
+        assert_eq!(tooltip(None), app);
+        assert_eq!(tooltip(Some(&device)), app);
         device.connection = "receiver".into();
         device.device_name = "G502 X".into();
         device.battery = Some(BatteryReading {
             percent: Some(74),
             status: BatteryStatus::Discharging,
         });
-        assert_eq!(tooltip(Some(&device)), "LX-Hub — G502 X: 74%");
+        assert_eq!(tooltip(Some(&device)), format!("{app} — G502 X: 74%"));
         device.battery.as_mut().unwrap().status = BatteryStatus::Charging;
-        assert_eq!(tooltip(Some(&device)), "LX-Hub — G502 X: ⚡ 74%");
+        assert_eq!(tooltip(Some(&device)), format!("{app} — G502 X: ⚡ 74%"));
         device.battery.as_mut().unwrap().percent = None;
-        assert_eq!(tooltip(Some(&device)), "LX-Hub");
+        assert_eq!(tooltip(Some(&device)), app);
     }
 }

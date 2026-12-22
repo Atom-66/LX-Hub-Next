@@ -2,7 +2,7 @@
 //! OpenLogi asset mirror or imported from a local G HUB installation into a
 //! per-user cache, plus runtime enrichment of device visuals.
 //!
-//! Logitech G HUB device render packs are NOT redistributed with LX-Hub:
+//! Logitech G HUB device render packs are NOT redistributed with LX-Hub-Next:
 //! syncing downloads only the files needed for the matched models into
 //! `$XDG_DATA_HOME/lxhub/assets` (subject to Logitech's terms), validates
 //! hashes/dimensions/formats, and the webview reads them back through the
@@ -49,8 +49,7 @@ pub fn cache_root() -> PathBuf {
         return PathBuf::from(xdg).join("lxhub").join("assets");
     }
     if let Ok(home) = std::env::var("HOME") {
-        return PathBuf::from(home)
-            .join(".local/share/lxhub/assets");
+        return PathBuf::from(home).join(".local/share/lxhub/assets");
     }
     PathBuf::from("lxhub-assets")
 }
@@ -107,7 +106,21 @@ pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32, &'static str)> {
             if len < 2 || i + 2 + len > bytes.len() {
                 break;
             }
-            if matches!(marker, 0xC0 | 0xC1 | 0xC2 | 0xC3 | 0xC5 | 0xC6 | 0xC7 | 0xC9 | 0xCA | 0xCB | 0xCD | 0xCE | 0xCF) {
+            if matches!(
+                marker,
+                0xC0 | 0xC1
+                    | 0xC2
+                    | 0xC3
+                    | 0xC5
+                    | 0xC6
+                    | 0xC7
+                    | 0xC9
+                    | 0xCA
+                    | 0xCB
+                    | 0xCD
+                    | 0xCE
+                    | 0xCF
+            ) {
                 let h = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
                 let w = u16::from_be_bytes([bytes[i + 7], bytes[i + 8]]) as u32;
                 return Some((w, h, "jpeg"));
@@ -230,12 +243,15 @@ fn load_index(refresh: bool) -> Result<(RawIndex, String, bool), String> {
             "fetchedAt": now_secs(),
             "generatedFrom": parsed.generated_from,
         });
-        let _ = fs::write(root.join("index-meta.json"), serde_json::to_vec_pretty(&meta).unwrap_or_default());
+        let _ = fs::write(
+            root.join("index-meta.json"),
+            serde_json::to_vec_pretty(&meta).unwrap_or_default(),
+        );
         Ok((parsed, url, true))
     } else {
         let bytes = fs::read(&cached).map_err(|e| format!("read cached index: {e}"))?;
-        let parsed: RawIndex = serde_json::from_slice(&bytes)
-            .map_err(|e| format!("cached index invalid: {e}"))?;
+        let parsed: RawIndex =
+            serde_json::from_slice(&bytes).map_err(|e| format!("cached index invalid: {e}"))?;
         Ok((parsed, url, false))
     }
 }
@@ -270,15 +286,15 @@ fn descriptor_pids(desc: &DeviceDescriptor) -> HashSet<String> {
         .collect()
 }
 
-fn score_entry(desc: &DeviceDescriptor, depot: &str, entry: &RawIndexEntry) -> (u32, Vec<&'static str>) {
+fn score_entry(
+    desc: &DeviceDescriptor,
+    depot: &str,
+    entry: &RawIndexEntry,
+) -> (u32, Vec<&'static str>) {
     let mut score = 0u32;
     let mut why = Vec::new();
     let pids = descriptor_pids(desc);
-    let mids: HashSet<String> = entry
-        .model_ids
-        .iter()
-        .filter_map(|m| hex_key(m))
-        .collect();
+    let mids: HashSet<String> = entry.model_ids.iter().filter_map(|m| hex_key(m)).collect();
     if !pids.is_disjoint(&mids) {
         score += 4;
         why.push("pid");
@@ -389,7 +405,12 @@ fn pick_side_from_manifest(manifest: &serde_json::Value, depot: &str) -> Option<
     let mut fallback = None;
     for device in devices {
         let model_id = device.get("modelId").and_then(|v| v.as_str()).unwrap_or("");
-        for res in device.get("resources").and_then(|v| v.as_array()).into_iter().flatten() {
+        for res in device
+            .get("resources")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+        {
             if matches!(
                 res.get("key").and_then(|v| v.as_str()),
                 Some("device_side" | "device_side_image")
@@ -412,7 +433,11 @@ fn fallback_image_name(entry: &RawIndexEntry, side: bool) -> Option<String> {
     names.sort();
     for name in names {
         let n = name.to_ascii_lowercase();
-        if !(n.ends_with(".png") || n.ends_with(".webp") || n.ends_with(".jpg") || n.ends_with(".jpeg")) {
+        if !(n.ends_with(".png")
+            || n.ends_with(".webp")
+            || n.ends_with(".jpg")
+            || n.ends_with(".jpeg"))
+        {
             continue;
         }
         if n.contains('/') {
@@ -443,7 +468,13 @@ fn metadata_name(entry: &RawIndexEntry) -> Option<String> {
             l.ends_with(".json") && (l.ends_with("metadata.json") || l.contains("metadata"))
         })
         .collect();
-    candidates.sort_by_key(|n| (usize::from(!n.to_ascii_lowercase().contains("metadata")), n.len(), *n));
+    candidates.sort_by_key(|n| {
+        (
+            usize::from(!n.to_ascii_lowercase().contains("metadata")),
+            n.len(),
+            *n,
+        )
+    });
     candidates.first().map(|s| (*s).to_string())
 }
 
@@ -671,6 +702,31 @@ fn registry_descriptors() -> Result<Vec<DeviceDescriptor>, String> {
     Ok(reg.devices().to_vec())
 }
 
+fn pack_usable(dir: &Path) -> bool {
+    if !dir.join("provenance.json").is_file() {
+        return false;
+    }
+    let Some((front, _)) = find_cached_image(dir, &["front"]) else {
+        return false;
+    };
+    let Ok(bytes) = fs::read(front) else {
+        return false;
+    };
+    let Some((w, h, _)) = image_dimensions(&bytes) else {
+        return false;
+    };
+    if w == 0 || h == 0 || w > 8192 || h > 8192 {
+        return false;
+    }
+    let Ok(meta) = fs::read(dir.join("metadata.json")) else {
+        return false;
+    };
+    let Ok(meta) = serde_json::from_slice::<serde_json::Value>(&meta) else {
+        return false;
+    };
+    meta.get("images").and_then(|v| v.as_array()).is_some()
+}
+
 pub fn sync(models: Option<Vec<String>>, force: bool) -> SyncSummary {
     let root = cache_root();
     let mut summary = SyncSummary {
@@ -684,7 +740,10 @@ pub fn sync(models: Option<Vec<String>>, force: bool) -> SyncSummary {
         devices: Vec::new(),
         error: None,
     };
-    let (index, source, refreshed) = match load_index(true) {
+    // `force = false` is the automatic/offline-friendly path: reuse the cached
+    // index when present and only touch the network for missing packs/files.
+    let refresh_index = force || !root.join("index.json").is_file();
+    let (index, source, refreshed) = match load_index(refresh_index) {
         Ok(v) => v,
         Err(err) => {
             summary.offline = true;
@@ -709,12 +768,12 @@ pub fn sync(models: Option<Vec<String>>, force: bool) -> SyncSummary {
             return summary;
         }
     };
-    let wanted: Option<HashSet<String>> = models.map(|list| {
-        list.into_iter()
-            .map(|m| norm_alpha(&m))
-            .collect()
-    });
-    let base = source.trim_end_matches("index.json").trim_end_matches('/').to_string();
+    let wanted: Option<HashSet<String>> =
+        models.map(|list| list.into_iter().map(|m| norm_alpha(&m)).collect());
+    let base = source
+        .trim_end_matches("index.json")
+        .trim_end_matches('/')
+        .to_string();
 
     for desc in descriptors {
         if let Some(w) = &wanted
@@ -728,9 +787,7 @@ pub fn sync(models: Option<Vec<String>>, force: bool) -> SyncSummary {
         let variant = forced_variant(&desc.id).map(|(_, v)| v).unwrap_or(depot);
         summary.matched += 1;
         let pack_dir = root.join(&desc.id);
-        let cached_ok = pack_dir.join("provenance.json").is_file()
-            && find_cached_image(&pack_dir, &["front"]).is_some()
-            && pack_dir.join("metadata.json").is_file();
+        let cached_ok = pack_usable(&pack_dir);
         if cached_ok && !force {
             let front_sha = find_cached_image(&pack_dir, &["front"])
                 .and_then(|(p, _)| fs::read(p).ok())
@@ -748,7 +805,11 @@ pub fn sync(models: Option<Vec<String>>, force: bool) -> SyncSummary {
             });
             continue;
         }
-        let asset_base = format!("{}/{}", base.trim_end_matches('/'), entry.asset_path.trim_matches('/'));
+        let asset_base = format!(
+            "{}/{}",
+            base.trim_end_matches('/'),
+            entry.asset_path.trim_matches('/')
+        );
         let getter = |name: &str| -> Result<Vec<u8>, String> {
             let meta = entry
                 .files
@@ -791,7 +852,11 @@ pub fn sync(models: Option<Vec<String>>, force: bool) -> SyncSummary {
         ) {
             Ok(_prov) => {
                 let front_sha = pack_dir
-                    .join(find_cached_image(&pack_dir, &["front"]).map(|(p, _)| p.file_name().unwrap().to_string_lossy().into_owned()).unwrap_or_default())
+                    .join(
+                        find_cached_image(&pack_dir, &["front"])
+                            .map(|(p, _)| p.file_name().unwrap().to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                    )
                     .is_file()
                     .then(|| {
                         find_cached_image(&pack_dir, &["front"])
@@ -855,7 +920,11 @@ pub fn status() -> Vec<CachedPackView> {
         if !dir.is_dir() {
             continue;
         }
-        let name = dir.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let name = dir
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
         if name.starts_with('.') {
             continue;
         }
@@ -933,7 +1002,9 @@ pub fn import_local(root_in: &str) -> ImportSummary {
         errors: Vec::new(),
     };
     if !path.exists() {
-        summary.errors.push(format!("path does not exist: {root_in}"));
+        summary
+            .errors
+            .push(format!("path does not exist: {root_in}"));
         return summary;
     }
     let descriptors = match registry_descriptors() {
@@ -952,7 +1023,11 @@ pub fn import_local(root_in: &str) -> ImportSummary {
     // Extracted folders: handle per directory once.
     let mut dirs_done: HashSet<PathBuf> = HashSet::new();
     for file in &files {
-        let name = file.file_name().unwrap_or_default().to_string_lossy().to_string();
+        let name = file
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
         if name == "manifest.json" {
             let dir = file.parent().unwrap_or(file).to_path_buf();
             if dirs_done.insert(dir.clone()) {
@@ -1004,8 +1079,16 @@ fn resolve_image_path(dir: &Path, src: Option<String>) -> Option<PathBuf> {
             if p.is_dir() {
                 stack.push(p);
             } else if p.is_file() {
-                let n = p.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
-                if n.ends_with(".png") || n.ends_with(".webp") || n.ends_with(".jpg") || n.ends_with(".jpeg") {
+                let n = p
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_ascii_lowercase();
+                if n.ends_with(".png")
+                    || n.ends_with(".webp")
+                    || n.ends_with(".jpg")
+                    || n.ends_with(".jpeg")
+                {
                     candidates.push(p);
                 }
             }
@@ -1015,38 +1098,51 @@ fn resolve_image_path(dir: &Path, src: Option<String>) -> Option<PathBuf> {
     candidates
         .iter()
         .find(|p| {
-            let n = p.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+            let n = p
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_ascii_lowercase();
             n.contains("front")
         })
         .cloned()
         .or_else(|| candidates.into_iter().next())
 }
 
-fn import_extracted_dir(
-    dir: &Path,
-    descriptors: &[DeviceDescriptor],
-    summary: &mut ImportSummary,
-) {
+fn import_extracted_dir(dir: &Path, descriptors: &[DeviceDescriptor], summary: &mut ImportSummary) {
     let manifest_bytes = match fs::read(dir.join("manifest.json")) {
         Ok(b) => b,
         Err(e) => {
-            summary.errors.push(format!("{}: read manifest: {e}", dir.display()));
+            summary
+                .errors
+                .push(format!("{}: read manifest: {e}", dir.display()));
             return;
         }
     };
     let manifest: serde_json::Value = match serde_json::from_slice(&manifest_bytes) {
         Ok(v) => v,
         Err(e) => {
-            summary.errors.push(format!("{}: invalid manifest: {e}", dir.display()));
+            summary
+                .errors
+                .push(format!("{}: invalid manifest: {e}", dir.display()));
             return;
         }
     };
-    let devices = manifest.get("devices").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let devices = manifest
+        .get("devices")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
     if devices.is_empty() {
-        summary.skipped.push(format!("{}: manifest has no devices", dir.display()));
+        summary
+            .skipped
+            .push(format!("{}: manifest has no devices", dir.display()));
         return;
     }
-    let first_model = devices[0].get("modelId").and_then(|v| v.as_str()).unwrap_or("");
+    let first_model = devices[0]
+        .get("modelId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     // Try each device modelId to find our descriptor.
     let mut desc = None;
     let mut depot = String::new();
@@ -1063,45 +1159,68 @@ fn import_extracted_dir(
         }
     }
     let Some(desc) = desc else {
-        summary.skipped.push(format!("{}: no matching LX-Hub model for {}", dir.display(), first_model));
+        summary.skipped.push(format!(
+            "{}: no matching LX-Hub-Next model for {}",
+            dir.display(),
+            first_model
+        ));
         return;
     };
     let front_src = pick_front_from_manifest(&manifest, &depot);
     let side_src = pick_side_from_manifest(&manifest, &depot);
     let Some(front_path) = resolve_image_path(dir, front_src) else {
-        summary.errors.push(format!("{}: front image not found", dir.display()));
+        summary
+            .errors
+            .push(format!("{}: front image not found", dir.display()));
         return;
     };
     let Ok(front_bytes) = fs::read(&front_path) else {
-        summary.errors.push(format!("{}: cannot read front image", dir.display()));
+        summary
+            .errors
+            .push(format!("{}: cannot read front image", dir.display()));
         return;
     };
     let Some((fw, fh, fkind)) = image_dimensions(&front_bytes) else {
-        summary.errors.push(format!("{}: front image invalid", dir.display()));
+        summary
+            .errors
+            .push(format!("{}: front image invalid", dir.display()));
         return;
     };
     // Find metadata json anywhere in folder.
-    let meta_candidates = ["metadata.json", "core_metadata.json", "spectrum_metadata.json"];
+    let meta_candidates = [
+        "metadata.json",
+        "core_metadata.json",
+        "spectrum_metadata.json",
+    ];
     let meta_path = meta_candidates
         .iter()
         .map(|n| dir.join(n))
         .find(|p| p.is_file())
         .or_else(|| {
             let rd = fs::read_dir(dir).ok()?;
-            rd.flatten()
-                .map(|e| e.path())
-                .find(|p| p.file_name().unwrap_or_default().to_string_lossy().ends_with("metadata.json"))
+            rd.flatten().map(|e| e.path()).find(|p| {
+                p.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .ends_with("metadata.json")
+            })
         });
     let Some(meta_path) = meta_path else {
-        summary.errors.push(format!("{}: metadata.json missing", dir.display()));
+        summary
+            .errors
+            .push(format!("{}: metadata.json missing", dir.display()));
         return;
     };
     let Ok(meta_bytes) = fs::read(&meta_path) else {
-        summary.errors.push(format!("{}: cannot read metadata", dir.display()));
+        summary
+            .errors
+            .push(format!("{}: cannot read metadata", dir.display()));
         return;
     };
     if serde_json::from_slice::<serde_json::Value>(&meta_bytes).is_err() {
-        summary.errors.push(format!("{}: metadata.json invalid", dir.display()));
+        summary
+            .errors
+            .push(format!("{}: metadata.json invalid", dir.display()));
         return;
     }
 
@@ -1111,7 +1230,9 @@ fn import_extracted_dir(
         let _ = fs::remove_dir_all(&staging);
     }
     if fs::create_dir_all(&staging).is_err() {
-        summary.errors.push("cannot create cache staging dir".into());
+        summary
+            .errors
+            .push("cannot create cache staging dir".into());
         return;
     }
     let mut files = Vec::new();
@@ -1171,7 +1292,9 @@ fn import_extracted_dir(
     if check_pack(&dest).is_ok() {
         summary.imported.push(format!("{} ({fw}x{fh})", desc.id));
     } else {
-        summary.errors.push(format!("{}: imported pack failed validation", desc.id));
+        summary
+            .errors
+            .push(format!("{}: imported pack failed validation", desc.id));
     }
 }
 
@@ -1188,13 +1311,17 @@ fn import_depot(file: &Path, descriptors: &[DeviceDescriptor], summary: &mut Imp
     let mut f = match fs::File::open(file) {
         Ok(f) => f,
         Err(e) => {
-            summary.errors.push(format!("{}: open: {e}", file.display()));
+            summary
+                .errors
+                .push(format!("{}: open: {e}", file.display()));
             return;
         }
     };
     let mut head = [0u8; 8];
     if f.read_exact(&mut head).is_err() {
-        summary.errors.push(format!("{}: truncated depot header", file.display()));
+        summary
+            .errors
+            .push(format!("{}: truncated depot header", file.display()));
         return;
     }
     let magic = u32::from_le_bytes(head[0..4].try_into().unwrap());
@@ -1207,33 +1334,50 @@ fn import_depot(file: &Path, descriptors: &[DeviceDescriptor], summary: &mut Imp
         return;
     }
     if magic != 0x20170110 || header_len == 0 || header_len > 4 * 1024 * 1024 {
-        summary.errors.push(format!("{}: not an unencrypted G HUB depot", file.display()));
+        summary.errors.push(format!(
+            "{}: not an unencrypted G HUB depot",
+            file.display()
+        ));
         return;
     }
     let header_bytes = match read_at(&mut f, 8, header_len) {
         Ok(b) => b,
         Err(e) => {
-            summary.errors.push(format!("{}: header: {e}", file.display()));
+            summary
+                .errors
+                .push(format!("{}: header: {e}", file.display()));
             return;
         }
     };
     let header: serde_json::Value = match serde_json::from_slice(&header_bytes) {
         Ok(v) => v,
         Err(e) => {
-            summary.errors.push(format!("{}: header JSON: {e}", file.display()));
+            summary
+                .errors
+                .push(format!("{}: header JSON: {e}", file.display()));
             return;
         }
     };
-    let entries = header.get("files").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let entries = header
+        .get("files")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
     if entries.is_empty() {
-        summary.errors.push(format!("{}: depot header has no files", file.display()));
+        summary
+            .errors
+            .push(format!("{}: depot header has no files", file.display()));
         return;
     }
     // Walk file table: each file has u32 length then payload.
     let mut pos = 8u64 + header_len as u64;
     let mut table: Vec<(String, u64, u64, Option<String>)> = Vec::new();
     for entry in &entries {
-        let name = entry.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let name = entry
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         let sha = entry.get("sha").and_then(|v| v.as_str()).map(String::from);
         let mut lenbuf = [0u8; 4];
         if f.seek(SeekFrom::Start(pos)).is_err() || f.read_exact(&mut lenbuf).is_err() {
@@ -1254,7 +1398,9 @@ fn import_depot(file: &Path, descriptors: &[DeviceDescriptor], summary: &mut Imp
     }
     let find = |n: &str| table.iter().find(|(name, _, _, _)| name == n);
     let read_entry = |f: &mut fs::File, name: &str, max: u64| -> Result<Vec<u8>, String> {
-        let (_, off, len, sha) = find(name).cloned().ok_or_else(|| format!("missing {name}"))?;
+        let (_, off, len, sha) = find(name)
+            .cloned()
+            .ok_or_else(|| format!("missing {name}"))?;
         if len > max {
             return Err(format!("{name}: too large ({len})"));
         }
@@ -1277,11 +1423,17 @@ fn import_depot(file: &Path, descriptors: &[DeviceDescriptor], summary: &mut Imp
     let manifest: serde_json::Value = match serde_json::from_slice(&manifest_bytes) {
         Ok(v) => v,
         Err(e) => {
-            summary.errors.push(format!("{}: manifest: {e}", file.display()));
+            summary
+                .errors
+                .push(format!("{}: manifest: {e}", file.display()));
             return;
         }
     };
-    let devices = manifest.get("devices").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let devices = manifest
+        .get("devices")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
     let mut desc_opt = None;
     let mut depot_slug = String::new();
     for dev in &devices {
@@ -1297,17 +1449,25 @@ fn import_depot(file: &Path, descriptors: &[DeviceDescriptor], summary: &mut Imp
         }
     }
     let Some(desc) = desc_opt else {
-        summary.skipped.push(format!("{}: no matching LX-Hub model", file.display()));
+        summary
+            .skipped
+            .push(format!("{}: no matching LX-Hub-Next model", file.display()));
         return;
     };
     let front_src = pick_front_from_manifest(&manifest, &depot_slug);
     let side_src = pick_side_from_manifest(&manifest, &depot_slug);
-    let meta_name = ["metadata.json", "core_metadata.json", "spectrum_metadata.json"]
-        .iter()
-        .find(|n| find(n).is_some())
-        .map(|s| s.to_string());
+    let meta_name = [
+        "metadata.json",
+        "core_metadata.json",
+        "spectrum_metadata.json",
+    ]
+    .iter()
+    .find(|n| find(n).is_some())
+    .map(|s| s.to_string());
     let Some(front_name) = front_src else {
-        summary.errors.push(format!("{}: front image not in manifest", file.display()));
+        summary
+            .errors
+            .push(format!("{}: front image not in manifest", file.display()));
         return;
     };
     let front_bytes = match read_entry(&mut f, &front_name, MAX_IMAGE_BYTES) {
@@ -1318,7 +1478,9 @@ fn import_depot(file: &Path, descriptors: &[DeviceDescriptor], summary: &mut Imp
         }
     };
     let Some((fw, fh, fkind)) = image_dimensions(&front_bytes) else {
-        summary.errors.push(format!("{}: invalid front image", file.display()));
+        summary
+            .errors
+            .push(format!("{}: invalid front image", file.display()));
         return;
     };
     let meta_bytes = meta_name.and_then(|n| read_entry(&mut f, &n, MAX_JSON_BYTES).ok());
@@ -1328,7 +1490,9 @@ fn import_depot(file: &Path, descriptors: &[DeviceDescriptor], summary: &mut Imp
     let staging = root.join(format!(".import-{}", desc.id));
     let _ = fs::remove_dir_all(&staging);
     if fs::create_dir_all(&staging).is_err() {
-        summary.errors.push("cannot create cache staging dir".into());
+        summary
+            .errors
+            .push("cannot create cache staging dir".into());
         return;
     }
     let mut files = Vec::new();
@@ -1382,7 +1546,10 @@ fn import_depot(file: &Path, descriptors: &[DeviceDescriptor], summary: &mut Imp
             .imported
             .push(format!("{} ({fw}x{fh}, depot)", desc.id));
     } else {
-        summary.errors.push(format!("{}: imported depot pack failed validation", desc.id));
+        summary.errors.push(format!(
+            "{}: imported depot pack failed validation",
+            desc.id
+        ));
     }
 }
 
@@ -1401,7 +1568,8 @@ fn check_pack(dir: &Path) -> Result<(), String> {
         return Err("front image dimensions invalid".into());
     }
     let meta = fs::read(dir.join("metadata.json")).map_err(|e| format!("metadata: {e}"))?;
-    serde_json::from_slice::<serde_json::Value>(&meta).map_err(|e| format!("metadata JSON: {e}"))?;
+    serde_json::from_slice::<serde_json::Value>(&meta)
+        .map_err(|e| format!("metadata JSON: {e}"))?;
     Ok(())
 }
 
@@ -1459,20 +1627,77 @@ fn slot_g_number(slot: &str) -> Option<u8> {
     digits.parse::<u8>().ok()
 }
 
-fn parse_image_markers(img: &serde_json::Value, png_w: u32, png_h: u32) -> Vec<Marker> {
+/// Maps a G HUB metadata assignment to a descriptor physical button. G HUB
+/// mixes `gN` slots with named control slots (MX family) and `scroll1/2`
+/// markers (G604 wheel tilt/scroll buttons); mapping is done by the descriptor's
+/// declared physical labels rather than by guessing geometry.
+fn slot_button_id(assignment: &serde_json::Value, descriptor: &DeviceDescriptor) -> Option<u8> {
+    let slot_id = assignment.get("slotId").and_then(|v| v.as_str())?;
+    if let Some(button) = slot_g_number(slot_id) {
+        return Some(button);
+    }
+    let slot_name = assignment
+        .get("slotName")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let tail = slot_id
+        .strip_suffix("_m1")
+        .and_then(|rest| rest.rsplit_once('_').map(|(_, tail)| tail))
+        .unwrap_or("");
+    let aliases: &[&str] = match (slot_name, tail) {
+        ("SLOT_NAME_MIDDLE_BUTTON", _) | (_, "c82") => &["Wheel Click", "Middle Click", "Wheel"],
+        ("SLOT_NAME_MODESHIFT_BUTTON", _) | (_, "c196") => &["Mode Shift"],
+        ("SLOT_NAME_FORWARD_BUTTON", _) | (_, "c86") => &["Forward", "Right Front"],
+        ("SLOT_NAME_BACK_BUTTON", _) | (_, "c83") => &["Back", "Right Back"],
+        ("SLOT_NAME_GESTURE_BUTTON", _) | (_, "c195") => &["Gesture"],
+        ("SLOT_NAME_DPI_BUTTON", _) | (_, "c253") => &["Speed Switch", "DPI Button", "DPI Cycle"],
+        ("SLOT_NAME_THUMBWHEEL", _) | (_, "thumb_wheel_adapter") => return None,
+        (_, "scroll1") => &["Scroll Up"],
+        (_, "scroll2") => &["Scroll Down"],
+        _ => return None,
+    };
+    descriptor
+        .buttons
+        .iter()
+        .find(|def| {
+            aliases
+                .iter()
+                .any(|alias| def.label.eq_ignore_ascii_case(alias))
+        })
+        .map(|def| def.button)
+}
+
+fn parse_image_markers(
+    img: &serde_json::Value,
+    png_w: u32,
+    png_h: u32,
+    descriptor: &DeviceDescriptor,
+) -> Vec<Marker> {
     let origin = img.get("origin");
-    let origin_w = origin.and_then(|o| o.get("width")).and_then(|v| v.as_f64()).unwrap_or(png_w as f64) as f32;
-    let origin_h = origin.and_then(|o| o.get("height")).and_then(|v| v.as_f64()).unwrap_or(png_h as f64) as f32;
-    let assignments = img.get("assignments").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let origin_w = origin
+        .and_then(|o| o.get("width"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(png_w as f64) as f32;
+    let origin_h = origin
+        .and_then(|o| o.get("height"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(png_h as f64) as f32;
+    let assignments = img
+        .get("assignments")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
     if assignments.is_empty() {
         return Vec::new();
     }
     let mut raw: Vec<(u8, f32, f32)> = Vec::new();
     for a in &assignments {
-        let Some(button) = a.get("slotId").and_then(|v| v.as_str()).and_then(slot_g_number) else {
+        let Some(button) = slot_button_id(a, descriptor) else {
             continue;
         };
-        let Some(marker) = a.get("marker") else { continue };
+        let Some(marker) = a.get("marker") else {
+            continue;
+        };
         let x = marker.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
         let y = marker.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
         raw.push((button, x, y));
@@ -1481,9 +1706,8 @@ fn parse_image_markers(img: &serde_json::Value, png_w: u32, png_h: u32) -> Vec<M
         return Vec::new();
     }
     let pixel_mode = raw.iter().any(|(_, x, y)| *x > 100.0 || *y > 100.0);
-    let trust_origin = png_h > 0
-        && origin_h > 0.0
-        && ((origin_h - png_h as f32).abs() <= png_h as f32 * 0.05);
+    let trust_origin =
+        png_h > 0 && origin_h > 0.0 && ((origin_h - png_h as f32).abs() <= png_h as f32 * 0.05);
     let ow = if trust_origin && origin_w > 0.0 {
         origin_w.min(png_w as f32)
     } else {
@@ -1501,7 +1725,11 @@ fn parse_image_markers(img: &serde_json::Value, png_w: u32, png_h: u32) -> Vec<M
                 let off = (1.0 - bbox_frac) / 2.0;
                 let x_pct = (off + mx / png_w.max(1) as f32) * 100.0;
                 let y_pct = (my / oh.max(1.0)) * 100.0;
-                Marker { button, x: x_pct.clamp(0.0, 100.0), y: y_pct.clamp(0.0, 100.0) }
+                Marker {
+                    button,
+                    x: x_pct.clamp(0.0, 100.0),
+                    y: y_pct.clamp(0.0, 100.0),
+                }
             } else {
                 Marker {
                     button,
@@ -1514,8 +1742,14 @@ fn parse_image_markers(img: &serde_json::Value, png_w: u32, png_h: u32) -> Vec<M
 }
 
 fn spot_for(button: u8, def: Option<&ButtonDef>, x: f32, y: f32) -> ButtonSpotDef {
-    let label = def.map(|d| d.label.clone()).unwrap_or_else(|| format!("Button {button}"));
-    let side = def.map(|d| d.side).unwrap_or(if x < 50.0 { SpotSide::Left } else { SpotSide::Right });
+    let label = def
+        .map(|d| d.label.clone())
+        .unwrap_or_else(|| format!("Button {button}"));
+    let side = def.map(|d| d.side).unwrap_or(if x < 50.0 {
+        SpotSide::Left
+    } else {
+        SpotSide::Right
+    });
     ButtonSpotDef {
         button,
         x,
@@ -1541,19 +1775,37 @@ pub fn runtime_visual(descriptor: &DeviceDescriptor) -> Option<Visual> {
     let meta: serde_json::Value = serde_json::from_slice(&meta_bytes).ok()?;
     let images = meta.get("images").and_then(|v| v.as_array())?;
 
-    let front_meta = images.iter().find(|i| i.get("key").and_then(|k| k.as_str()) == Some("device_image"));
-    let side_meta = images.iter().find(|i| i.get("key").and_then(|k| k.as_str()) == Some("device_side"));
+    let front_meta = images
+        .iter()
+        .find(|i| i.get("key").and_then(|k| k.as_str()) == Some("device_image"));
+    let buttons_meta = images
+        .iter()
+        .find(|i| i.get("key").and_then(|k| k.as_str()) == Some("device_buttons_image"));
+    let side_meta = images
+        .iter()
+        .find(|i| i.get("key").and_then(|k| k.as_str()) == Some("device_side"));
 
-    let front_markers = front_meta.map(|img| parse_image_markers(img, fw, fh)).unwrap_or_default();
+    let mut front_markers = front_meta
+        .map(|img| parse_image_markers(img, fw, fh, descriptor))
+        .unwrap_or_default();
+    if front_markers.is_empty()
+        && let Some(img) = buttons_meta
+    {
+        front_markers = parse_image_markers(img, fw, fh, descriptor);
+    }
     let (side_path, side_ext, sw, sh) = find_cached_image(&dir, &["side"])
         .and_then(|(p, ext)| {
             let bytes = fs::read(&p).ok()?;
             let (w, h, _) = image_dimensions(&bytes)?;
             Some((p, ext, w, h))
         })
-        .map_or((None, String::new(), 0, 0), |(p, e, w, h)| (Some(p), e, w, h));
+        .map_or((None, String::new(), 0, 0), |(p, e, w, h)| {
+            (Some(p), e, w, h)
+        });
     let side_markers = if sw > 0 && sh > 0 {
-        side_meta.map(|img| parse_image_markers(img, sw, sh)).unwrap_or_default()
+        side_meta
+            .map(|img| parse_image_markers(img, sw, sh, descriptor))
+            .unwrap_or_default()
     } else {
         Vec::new()
     };
@@ -1573,13 +1825,18 @@ pub fn runtime_visual(descriptor: &DeviceDescriptor) -> Option<Visual> {
     let mut spots = Vec::new();
     let mut front_buttons_seen = HashSet::new();
     for marker in &front_markers {
-        if !descriptor.buttons.is_empty() && !descriptor.buttons.iter().any(|b| b.button == marker.button) {
+        if !descriptor.buttons.is_empty()
+            && !descriptor.buttons.iter().any(|b| b.button == marker.button)
+        {
             continue;
         }
         if !front_buttons_seen.insert(marker.button) {
             continue;
         }
-        let def = descriptor.buttons.iter().find(|b| b.button == marker.button);
+        let def = descriptor
+            .buttons
+            .iter()
+            .find(|b| b.button == marker.button);
         spots.push(spot_for(marker.button, def, marker.x, marker.y));
     }
 
@@ -1587,13 +1844,20 @@ pub fn runtime_visual(descriptor: &DeviceDescriptor) -> Option<Visual> {
     let mut side_buttons_seen = HashSet::new();
     if sw > 0 && sh > 0 {
         for marker in &side_markers {
-            if !descriptor.buttons.is_empty() && !descriptor.buttons.iter().any(|b| b.button == marker.button) {
+            if !descriptor.buttons.is_empty()
+                && !descriptor.buttons.iter().any(|b| b.button == marker.button)
+            {
                 continue;
             }
-            if front_buttons_seen.contains(&marker.button) || !side_buttons_seen.insert(marker.button) {
+            if front_buttons_seen.contains(&marker.button)
+                || !side_buttons_seen.insert(marker.button)
+            {
                 continue;
             }
-            let def = descriptor.buttons.iter().find(|b| b.button == marker.button);
+            let def = descriptor
+                .buttons
+                .iter()
+                .find(|b| b.button == marker.button);
             side_spots.push(spot_for(marker.button, def, marker.x, marker.y));
         }
     }
@@ -1616,7 +1880,8 @@ pub fn runtime_visual(descriptor: &DeviceDescriptor) -> Option<Visual> {
     };
 
     let zones = lighting_layout(&descriptor.id);
-    let mouse_like = descriptor.buttons.len() as u8 == descriptor.button_count && !descriptor.buttons.is_empty();
+    let mouse_like =
+        descriptor.buttons.len() as u8 == descriptor.button_count && !descriptor.buttons.is_empty();
     let covered: usize = spots.len() + side_spots.len();
     let buttons_complete = !mouse_like || covered >= usize::from(descriptor.button_count);
     let zones_complete = usize::from(descriptor.rgb_zones) == zones.len();
@@ -1645,7 +1910,7 @@ pub fn runtime_visual(descriptor: &DeviceDescriptor) -> Option<Visual> {
         side_height: if sw > 0 && sh > 0 { sh } else { 0 },
         side_spots,
         buttons_source: Some("Logitech G HUB asset metadata markers (local cache); mapped to physical HID++ buttons".into()),
-        reason: Some("Runtime visual from local G HUB asset cache; not bundled with LX-Hub sources or releases".into()),
+        reason: Some("Runtime visual from local G HUB asset cache; not bundled with LX-Hub-Next sources or releases".into()),
     })
 }
 
@@ -1656,17 +1921,25 @@ pub fn runtime_visual(descriptor: &DeviceDescriptor) -> Option<Visual> {
 pub fn effective_visual(descriptor: &DeviceDescriptor) -> Option<Visual> {
     let runtime = runtime_visual(descriptor);
     if let Some(rt) = runtime.as_ref()
-        && descriptor.button_count > 0
-        && rt.spots.is_empty()
-        && rt.side_spots.is_empty()
-        && descriptor
+        && let Some(bundled) = descriptor
             .visual
             .as_ref()
-            .is_some_and(|visual| visual.has_photo())
+            .filter(|visual| visual.has_photo())
     {
-        return descriptor.visual.clone();
+        let runtime_covered = rt.spots.len() + rt.side_spots.len();
+        let bundled_covered = bundled.spots.len() + bundled.side_spots.len();
+        if runtime_covered == 0 || bundled_covered > runtime_covered {
+            return Some(bundled.clone());
+        }
     }
     runtime.or_else(|| descriptor.visual.clone())
+}
+
+/// Whether a descriptor only has to be shown after its runtime G HUB pack is
+/// synced (no usable cached pack yet). Used by startup diagnostics and the
+/// worker's automatic background asset refresh.
+pub fn has_runtime_visual(descriptor: &DeviceDescriptor) -> bool {
+    runtime_visual(descriptor).is_some()
 }
 
 // ---------------------------------------------------------------------------
@@ -1742,6 +2015,8 @@ mod tests {
 
     #[test]
     fn slot_markers_convert_from_pixels_to_percent() {
+        let reg = DeviceRegistry::load_default().expect("registry");
+        let desc = reg.get("g502x-plus").expect("g502x-plus");
         let meta = serde_json::json!({
             "key": "device_image",
             "origin": {"width": 1391, "height": 2700},
@@ -1750,12 +2025,99 @@ mod tests {
                 {"slotId": "g502x-plus_g2_m1", "marker": {"x": 1110, "y": 450}}
             ]
         });
-        let markers = parse_image_markers(&meta, 1662, 2800);
+        let markers = parse_image_markers(&meta, 1662, 2800, desc);
         assert_eq!(markers.len(), 2);
         let g1 = markers.iter().find(|m| m.button == 1).unwrap();
         // (1 - 1391/1662)/2 + 480/1662 = 0.3703; 450/2700 = 0.1667
         assert!((g1.x - 37.0).abs() < 0.2, "x was {}", g1.x);
         assert!((g1.y - 16.67).abs() < 0.2, "y was {}", g1.y);
+    }
+
+    #[test]
+    fn maps_named_mx_and_scroll_slots_to_physical_buttons() {
+        let reg = DeviceRegistry::load_default().expect("registry");
+        let master = reg.get("mx-master-3s").expect("mx-master-3s");
+        let marker = |slot_id: &str, slot_name: &str| {
+            serde_json::json!({
+                "slotId": slot_id,
+                "slotName": slot_name,
+                "marker": {"x": 50, "y": 50}
+            })
+        };
+        assert_eq!(
+            slot_button_id(
+                &marker("mx-master-3s-2b034_c82", "SLOT_NAME_MIDDLE_BUTTON"),
+                master
+            ),
+            Some(3)
+        );
+        assert_eq!(
+            slot_button_id(
+                &marker("mx-master-3s-2b034_c196", "SLOT_NAME_MODESHIFT_BUTTON"),
+                master
+            ),
+            Some(4)
+        );
+        assert_eq!(
+            slot_button_id(
+                &marker("mx-master-3s-2b034_c83", "SLOT_NAME_BACK_BUTTON"),
+                master
+            ),
+            Some(5)
+        );
+        assert_eq!(
+            slot_button_id(
+                &marker("mx-master-3s-2b034_c86", "SLOT_NAME_FORWARD_BUTTON"),
+                master
+            ),
+            Some(6)
+        );
+        assert_eq!(
+            slot_button_id(
+                &marker("mx-master-3s-2b034_c195", "SLOT_NAME_GESTURE_BUTTON"),
+                master
+            ),
+            Some(7)
+        );
+        assert_eq!(
+            slot_button_id(
+                &marker(
+                    "mx-master-3s-2b034_thumb_wheel_adapter",
+                    "SLOT_NAME_THUMBWHEEL"
+                ),
+                master
+            ),
+            None
+        );
+
+        let g604 = reg.get("g604-lightspeed").expect("g604");
+        let scroll1 =
+            serde_json::json!({"slotId": "g604_scroll1_m1", "marker": {"x": 815, "y": 385}});
+        let scroll2 =
+            serde_json::json!({"slotId": "g604_scroll2_m1", "marker": {"x": 815, "y": 687}});
+        assert_eq!(slot_button_id(&scroll1, g604), Some(15));
+        assert_eq!(slot_button_id(&scroll2, g604), Some(14));
+        // A G502 scroll slot must not steal a different physical button.
+        let g502 = reg.get("g502x").expect("g502x");
+        assert_eq!(
+            slot_button_id(&serde_json::json!({"slotId": "g502x_scroll1_m1"}), g502),
+            None
+        );
+
+        let g604_meta = serde_json::json!({
+            "key": "device_image",
+            "origin": {"width": 1190, "height": 2800},
+            "assignments": [
+                {"slotId": "g604_g4_m1", "marker": {"x": 200, "y": 600}},
+                {"slotId": "g604_scroll2_m1", "marker": {"x": 750, "y": 687}},
+                {"slotId": "g604_scroll1_m1", "marker": {"x": 750, "y": 385}}
+            ]
+        });
+        let g604_markers = parse_image_markers(&g604_meta, 1190, 2800, g604);
+        assert_eq!(g604_markers.len(), 3);
+        assert!(g604_markers.iter().any(|m| m.button == 14));
+        assert!(g604_markers.iter().any(|m| m.button == 15));
+        assert!(g604_markers.iter().any(|m| m.button == 4));
     }
 
     #[test]
@@ -1765,7 +2127,9 @@ mod tests {
         let reg = DeviceRegistry::load_default().expect("registry");
         let public = Path::new(env!("CARGO_MANIFEST_DIR")).join("frontend/public");
         for (model, zones) in &layouts {
-            let desc = reg.get(model).unwrap_or_else(|| panic!("layout for unknown model {model}"));
+            let desc = reg
+                .get(model)
+                .unwrap_or_else(|| panic!("layout for unknown model {model}"));
             assert_eq!(
                 zones.len(),
                 usize::from(desc.rgb_zones),
@@ -1773,15 +2137,24 @@ mod tests {
             );
             let mut seen = HashSet::new();
             for (index, zone) in zones.iter().enumerate() {
-                assert_eq!(zone.zone as usize, index, "{model}: zones must be sequential");
+                assert_eq!(
+                    zone.zone as usize, index,
+                    "{model}: zones must be sequential"
+                );
                 assert!(seen.insert(zone.zone));
                 let rel = zone.mask.trim_start_matches('/');
-                assert!(rel.starts_with(&format!("zone-masks/{model}/")), "{model}: mask path {rel}");
+                assert!(
+                    rel.starts_with(&format!("zone-masks/{model}/")),
+                    "{model}: mask path {rel}"
+                );
                 let path = public.join(rel);
                 let bytes = fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 if rel.ends_with(".svg") {
                     let text = String::from_utf8_lossy(&bytes);
-                    assert!(text.contains("<svg") && text.contains("preserveAspectRatio=\"none\""), "{model}: SVG masks must stretch to the photo box");
+                    assert!(
+                        text.contains("<svg") && text.contains("preserveAspectRatio=\"none\""),
+                        "{model}: SVG masks must stretch to the photo box"
+                    );
                 } else {
                     let (w, h, _) = image_dimensions(&bytes).expect("valid mask image");
                     assert!(w > 0 && h > 0, "{model}: mask dimensions");
@@ -1792,7 +2165,9 @@ mod tests {
         // layout and hotspots, preventing placeholder screenshots from shipping.
         let demo = reg.get("g502x-plus").expect("default demo descriptor");
         assert_eq!(demo.rgb_zones, 8);
-        let zones = layouts.get("g502x-plus").expect("default demo lighting layout");
+        let zones = layouts
+            .get("g502x-plus")
+            .expect("default demo lighting layout");
         assert_eq!(zones.len(), 8);
         assert_eq!(demo.buttons.len(), usize::from(demo.button_count));
     }

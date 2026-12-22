@@ -312,7 +312,27 @@ prepare_source() {
 
 install_binaries() {
     local src="$1"
+    local desktop_name="lxhub-gui.desktop"
+    local icon_name="lxhub-gui.png"
     export CARGO_TARGET_DIR="${LXHUB_CARGO_TARGET_DIR:-$WORK/target}"
+
+    # Stop a running instance before replacing /usr/bin/lxhub-gui so the next
+    # launch uses the installed binary, then restart it only if it was running.
+    local was_running=0 restart_hidden=0 old_pid=""
+    if [ -z "$DESTDIR" ]; then
+        old_pid="$(pgrep -x lxhub-gui 2>/dev/null | head -n 1 || true)"
+        if [ -n "$old_pid" ]; then
+            was_running=1
+            if tr '\0' ' ' </proc/"$old_pid"/cmdline 2>/dev/null | grep -q -- '--hidden'; then
+                restart_hidden=1
+            fi
+            kill "$old_pid" 2>/dev/null || true
+            for _ in 1 2 3 4 5 6 7 8 9 10; do
+                kill -0 "$old_pid" 2>/dev/null || break
+                sleep 0.2
+            done
+        fi
+    fi
 
     say "Budowanie frontendu (npm ci + build)"
     npm --prefix "$src/crates/lxhub-gui/frontend" ci --no-audit --no-fund
@@ -343,7 +363,7 @@ install_binaries() {
     say "Instalowanie do ${ROOT_PATH}"
     install_one "$CARGO_TARGET_DIR/release/lxhub" "${ROOT_PATH}/bin/lxhub" 755
     install_one "$CARGO_TARGET_DIR/release/lxhub-gui" "${ROOT_PATH}/bin/lxhub-gui" 755
-    install_one "$src/packaging/pl.atomicmc.lxhub.desktop" "${ROOT_PATH}/share/applications/pl.atomicmc.lxhub.desktop" 644
+    install_one "$src/packaging/${desktop_name}" "${ROOT_PATH}/share/applications/${desktop_name}" 644
     install_one "$src/packaging/pl.atomicmc.lxhub.metainfo.xml" "${ROOT_PATH}/share/metainfo/pl.atomicmc.lxhub.metainfo.xml" 644
     install_one "$src/udev/70-lx-hub.rules" "${ROOT_PATH}/lib/udev/rules.d/70-lx-hub.rules" 644
 
@@ -359,8 +379,85 @@ install_binaries() {
     )
     for icon in "${pairs[@]}"; do
         local file="${icon%%:*}" size="${icon##*:}"
-        install_one "$src/crates/lxhub-gui/icons/$file" "${ROOT_PATH}/share/icons/hicolor/${size}/apps/pl.atomicmc.lxhub.png" 644
+        install_one "$src/crates/lxhub-gui/icons/$file" "${ROOT_PATH}/share/icons/hicolor/${size}/apps/${icon_name}" 644
     done
+
+    # Migration from LX-Hub / earlier LX-Hub-Next installs: stale desktop files
+    # and /usr/local copies shadow /usr entries and show the old name/icon.
+    # User settings/profiles/caches are intentionally preserved.
+    local legacy_desktops=(
+        "${ROOT_PATH}/share/applications/pl.atomicmc.lxhub.desktop"
+        "${ROOT_PATH}/share/applications/LX-Hub.desktop"
+        "${ROOT_PATH}/share/applications/LX-Hub-Next.desktop"
+    )
+    local legacy_icons=(
+        "pl.atomicmc.lxhub.png"
+        "lxhub-next.png"
+        "LX-Hub.png"
+        "LX-Hub-Next.png"
+    )
+    local entry size icon_name_legacy
+    for entry in "${legacy_desktops[@]}"; do
+        if [ -e "$entry" ] || [ -L "$entry" ]; then
+            priv "$entry" rm -f -- "$entry"
+        fi
+    done
+    for size in 512x512 256x256 128x128 64x64 48x48 32x32 24x24 16x16; do
+        for icon_name_legacy in "${legacy_icons[@]}"; do
+            entry="${ROOT_PATH}/share/icons/hicolor/${size}/apps/${icon_name_legacy}"
+            if [ -e "$entry" ] || [ -L "$entry" ]; then
+                priv "$entry" rm -f -- "$entry"
+            fi
+        done
+        # Legacy user-level icons can shadow the system theme icon.
+        for icon_name_legacy in "${legacy_icons[@]}" "${icon_name}"; do
+            entry="${HOME}/.local/share/icons/hicolor/${size}/apps/${icon_name_legacy}"
+            [ -e "$entry" ] || [ -L "$entry" ] && rm -f -- "$entry" 2>/dev/null || true
+        done
+    done
+    if [ "${PREFIX}" = "/usr" ]; then
+        for entry in \
+            "${DESTDIR}/usr/local/bin/lxhub" \
+            "${DESTDIR}/usr/local/bin/lxhub-gui" \
+            "${DESTDIR}/usr/local/share/applications/pl.atomicmc.lxhub.desktop" \
+            "${DESTDIR}/usr/local/share/applications/LX-Hub.desktop" \
+            "${DESTDIR}/usr/local/share/applications/LX-Hub-Next.desktop" \
+            "${DESTDIR}/usr/local/share/icons/hicolor/512x512/apps/pl.atomicmc.lxhub.png" \
+            "${DESTDIR}/usr/local/share/icons/hicolor/256x256/apps/pl.atomicmc.lxhub.png" \
+            "${DESTDIR}/usr/local/share/icons/hicolor/128x128/apps/pl.atomicmc.lxhub.png" \
+            "${DESTDIR}/usr/local/share/icons/hicolor/64x64/apps/pl.atomicmc.lxhub.png" \
+            "${DESTDIR}/usr/local/share/icons/hicolor/48x48/apps/pl.atomicmc.lxhub.png" \
+            "${DESTDIR}/usr/local/share/icons/hicolor/32x32/apps/pl.atomicmc.lxhub.png" \
+            "${DESTDIR}/usr/local/share/icons/hicolor/24x24/apps/pl.atomicmc.lxhub.png" \
+            "${DESTDIR}/usr/local/share/icons/hicolor/16x16/apps/pl.atomicmc.lxhub.png"; do
+            if [ -e "$entry" ] || [ -L "$entry" ]; then
+                priv "$entry" rm -f -- "$entry"
+            fi
+        done
+    fi
+    for entry in \
+        "${HOME}/.local/share/applications/pl.atomicmc.lxhub.desktop" \
+        "${HOME}/.local/share/applications/LX-Hub.desktop" \
+        "${HOME}/.local/share/applications/LX-Hub-Next.desktop"; do
+        if [ -e "$entry" ] || [ -L "$entry" ]; then
+            rm -f -- "$entry" 2>/dev/null || true
+        fi
+    done
+
+    # Preserve user autostart choice, but refresh its display name/icon.
+    local autostart="${HOME}/.config/autostart/pl.atomicmc.lxhub.desktop"
+    if [ -f "$autostart" ]; then
+        local tmp_autostart
+        tmp_autostart="$(mktemp)"
+        sed -e 's/^Name=.*/Name=LX-Hub-Next/' \
+            -e 's/^Icon=.*/Icon=lxhub-gui/' \
+            "$autostart" >"$tmp_autostart" || true
+        if [ -s "$tmp_autostart" ]; then
+            mv "$tmp_autostart" "$autostart" || rm -f "$tmp_autostart"
+        else
+            rm -f "$tmp_autostart"
+        fi
+    fi
     install_one "$src/LICENSE" "${ROOT_PATH}/share/licenses/lxhub/LICENSE" 644
     install_one "$src/NOTICE.md" "${ROOT_PATH}/share/licenses/lxhub/NOTICE.md" 644
 
@@ -388,13 +485,20 @@ install_binaries() {
     done
     priv "$MANIFEST" install -Dm644 "$staged_manifest" "$MANIFEST"
 
-    if [ -z "$DESTDIR" ]; then
-        local refresh=()
-        command -v update-desktop-database >/dev/null 2>&1 && refresh+=("update-desktop-database" "${ROOT_PATH}/share/applications")
-        command -v gtk-update-icon-cache >/dev/null 2>&1 && refresh+=("gtk-update-icon-cache" "-q" "-t" "${ROOT_PATH}/share/icons/hicolor")
-        if [ "${#refresh[@]}" -gt 0 ] && can_write_path "${ROOT_PATH}/share/applications"; then
-            "${refresh[@]}" 2>/dev/null || true
+    # Always refresh desktop/icon caches so KDE/GNOME drop the old LX-Hub icon.
+    local cache_root_prefix="${DESTDIR}"
+    priv "${ROOT_PATH}/share/applications" \
+        sh -c 'command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$1"' _ "${ROOT_PATH}/share/applications" 2>/dev/null || true
+    priv "${ROOT_PATH}/share/icons/hicolor" \
+        sh -c 'command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t -q "$1"' _ "${ROOT_PATH}/share/icons/hicolor" 2>/dev/null || true
+    if [ -z "$cache_root_prefix" ]; then
+        if command -v kbuildsycoca6 >/dev/null 2>&1; then
+            kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+        elif command -v kbuildsycoca5 >/dev/null 2>&1; then
+            kbuildsycoca5 --noincremental >/dev/null 2>&1 || true
         fi
+    fi
+    if [ -z "$DESTDIR" ]; then
         if [ "$(id -u)" -eq 0 ]; then
             udevadm control --reload-rules 2>/dev/null || true
             udevadm trigger 2>/dev/null || true
@@ -414,7 +518,18 @@ install_binaries() {
         "$installed_gui" --assets-sync || warn "nie udało się pobrać grafik urządzeń — odświeżysz je w Settings → Device visuals"
     fi
 
-    say "Gotowe. Ikona w menu: LX-Hub. Odinstalowanie:"
+    # Restart the app only if it was running before the upgrade.
+    if [ "$was_running" -eq 1 ] && [ -z "$DESTDIR" ] && [ -x "$installed_gui" ]; then
+        say "Ponowne uruchamianie działającej instancji LX-Hub-Next"
+        if [ "$restart_hidden" -eq 1 ]; then
+            setsid "$installed_gui" --hidden >/dev/null 2>&1 &
+        else
+            setsid "$installed_gui" >/dev/null 2>&1 &
+        fi
+        disown 2>/dev/null || true
+    fi
+
+    say "Gotowe. Ikona w menu: LX-Hub-Next. Odinstalowanie:"
     if [ -f "${ROOT_PATH}/share/lxhub/install-garuda.sh" ]; then
         printf '  %s --uninstall --yes\n' "${ROOT_PATH}/share/lxhub/install-garuda.sh"
         printf '  %s --uninstall --purge --yes   # usuwa też konfigurację i cache\n' "${ROOT_PATH}/share/lxhub/install-garuda.sh"

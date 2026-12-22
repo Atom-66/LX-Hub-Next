@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
   <id>pl.atomicmc.lxhub</id>
-  <name>LX-Hub</name>
+  <name>LX-Hub-Next</name>
   <summary>Native control panel for Logitech mice, audio devices and G-series keyboards</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
@@ -10,7 +10,7 @@
   </developer>
   <description>
     <p>
-      LX-Hub is a native Rust + Tauri v2 replacement for Logitech G HUB on Linux.
+      LX-Hub-Next is a native Rust + Tauri v2 replacement for Logitech G HUB on Linux.
       It controls supported Logitech HID++ 2.0 / 4.2 mice, audio devices through
       /dev/hidraw* and PipeWire, and G-series keyboards, with no proprietary daemon,
       no cloud account and no telemetry.
@@ -30,7 +30,7 @@
       <li>Modular devices/**/*.toml descriptors for mice, audio devices and keyboards</li>
     </ul>
   </description>
-  <launchable type="desktop-id">pl.atomicmc.lxhub.desktop</launchable>
+  <launchable type="desktop-id">lxhub-gui.desktop</launchable>
   <url type="homepage">https://lxhub.atomicmc.pl/</url>
   <url type="bugtracker">https://github.com/Atom-66/LX-Hub-Next/issues</url>
   <url type="vcs-browser">https://github.com/Atom-66/LX-Hub-Next</url>
@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.6.0" date="2026-12-22">
+      <description>
+        <p>Startup and device regressions fixed: the GUI requests a full device replay after subscribing to worker events (no lost discovery/snapshot race), periodic discovery retries transient failures with backoff without toast spam, and devices are re-synced on disconnect/reconnect. Physical devices can be probed read-only with lxhub-gui --diagnose-device. Device visuals now auto-download missing G HUB packs in the background and map named MX control slots plus G604 scroll slots; physical button labels come from descriptor definitions and raw HID key bindings no longer show Raw(n) values. Branding is restored to LX-Hub-Next with the approved cyan LX monogram across window, tray, desktop entry (lxhub-gui.desktop with matching Wayland app id and X11 StartupWMClass), packages and installers; migration removes legacy LX-Hub desktop entries and stale /usr/local copies while preserving user settings.</p>
+      </description>
+    </release>
     <release version="0.5.1" date="2026-12-22">
       <description>
         <p>Installer resolves the latest published GitHub Release tag by default (immutable archive, no codeload lag on main); --ref main or --ref vX.Y.Z still available explicitly.</p>
@@ -56,7 +61,7 @@
     </release>
     <release version="0.4.0" date="2026-12-22">
       <description>
-        <p>Universal device asset manager: real G HUB device renders, button marker metadata and per-model RGB zone masks are now fetched at the user's request from the OpenLogi asset mirror (or imported from a local G HUB depot/resource folder) into a per-user cache, validated (size, SHA-256, image format/dimensions, metadata), served through a restricted lxasset:// protocol and usable offline. All 32 supported devices resolve to their own real render with exact Logitech G-button hotspots; original RGB masks cover mice and RGB keyboards with live per-zone previews (including the RGB keyboard Lighting page). Device descriptors keep corrected hardware zone counts, physical button inventories and layouts. Cached packs are not redistributed with LX-Hub; a real-photo CC BY 4.0 pack for MX Master 3S remains bundled.</p>
+        <p>Universal device asset manager: real G HUB device renders, button marker metadata and per-model RGB zone masks are now fetched at the user's request from the OpenLogi asset mirror (or imported from a local G HUB depot/resource folder) into a per-user cache, validated (size, SHA-256, image format/dimensions, metadata), served through a restricted lxasset:// protocol and usable offline. All 32 supported devices resolve to their own real render with exact Logitech G-button hotspots; original RGB masks cover mice and RGB keyboards with live per-zone previews (including the RGB keyboard Lighting page). Device descriptors keep corrected hardware zone counts, physical button inventories and layouts. Cached packs are not redistributed with LX-Hub-Next; a real-photo CC BY 4.0 pack for MX Master 3S remains bundled.</p>
       </description>
     </release>
     <release version="0.3.0" date="2026-12-22">

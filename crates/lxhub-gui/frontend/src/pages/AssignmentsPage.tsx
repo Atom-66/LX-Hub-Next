@@ -221,7 +221,7 @@ export function AssignmentsPage() {
               {activeLayer === "gshift" ? t("G-Shift binding") : t("Selected binding")}
             </div>
             <div className="mt-1 text-sm font-semibold text-ink">
-              {selected ? deviceText(selected.label) : t("Button {number}", { number: selectedButton })}{" "}
+              {selected ? deviceText(selected.label) : t("Physical button")}{" "}
               <span className="text-inkFaint">→</span>{" "}
               <span className="text-accent">{deviceText(selectedAction)}</span>
             </div>

@@ -69,10 +69,15 @@ impl Session {
         }
         self.snapshot.battery = battery;
         if self.audio.is_none() {
-            self.snapshot.battery_text = battery.map(|b| match b.percent {
-                Some(percent) => format!("{percent}% · {:?}", b.status),
-                None => format!("{:?}", b.status),
-            }.to_lowercase()).unwrap_or_default();
+            self.snapshot.battery_text = battery
+                .map(|b| {
+                    match b.percent {
+                        Some(percent) => format!("{percent}% · {:?}", b.status),
+                        None => format!("{:?}", b.status),
+                    }
+                    .to_lowercase()
+                })
+                .unwrap_or_default();
         }
         true
     }
@@ -103,7 +108,9 @@ impl Session {
         let lookup = if candidates.len() > 1 {
             let device_name = device.as_mut().and_then(|dev| dev.name().ok());
             info.as_ref().and_then(|node| {
-                registry.and_then(|reg| reg.resolve(node.vendor_id, node.product_id, device_name.as_deref()))
+                registry.and_then(|reg| {
+                    reg.resolve(node.vendor_id, node.product_id, device_name.as_deref())
+                })
             })
         } else {
             initial
@@ -183,10 +190,8 @@ impl Session {
         let current_rate = dev.report_rate().unwrap_or(PollingRate::Hz1000);
 
         let (profile_format, sector_size, profile_count) = profile_params(dev, descriptor.as_ref());
-        let current = OnboardProfiles::get_current_profile(dev.client_mut()).unwrap_or(CurrentProfile {
-            bank: 0,
-            number: 1,
-        });
+        let current = OnboardProfiles::get_current_profile(dev.client_mut())
+            .unwrap_or(CurrentProfile { bank: 0, number: 1 });
         let resolved = resolve_profiles(profile_format, profile_count, current, |sector| {
             OnboardProfiles::read_sector(dev.client_mut(), sector, sector_size).ok()
         });
@@ -204,27 +209,6 @@ impl Session {
             active_profile_data.clone()
         };
 
-        let visual = descriptor
-            .as_ref()
-            .and_then(crate::assets::effective_visual);
-        let button_defs = descriptor
-            .as_ref()
-            .map(|d| d.buttons.clone())
-            .unwrap_or_default();
-        let photo_url = visual
-            .as_ref()
-            .filter(|visual| visual.has_photo())
-            .and_then(|visual| visual.photo_url.clone());
-        let spots = visual
-            .as_ref()
-            .filter(|visual| visual.has_photo())
-            .map(|visual| {
-                let mut all = visual.spots.clone();
-                all.extend(visual.side_spots.iter().cloned());
-                all
-            })
-            .unwrap_or_default();
-
         let mut snapshot = DeviceSnapshot {
             path: path.to_string(),
             device_name,
@@ -241,10 +225,10 @@ impl Session {
             dpi_stages: Vec::new(),
             buttons: Vec::new(),
             gshift_buttons: Vec::new(),
-            photo_url,
-            spots,
-            visual,
-            button_defs,
+            photo_url: None,
+            spots: Vec::new(),
+            visual: None,
+            button_defs: Vec::new(),
             smartshift_mode: smartshift.map(|state| state.mode.as_byte()).unwrap_or(0),
             smartshift_threshold: smartshift.map(|state| state.threshold).unwrap_or(0),
             has_hi_res_wheel,
@@ -256,6 +240,9 @@ impl Session {
             wheel_inverted: wheel_mode.map(|mode| mode.inverted).unwrap_or(false),
             ..DeviceSnapshot::default()
         };
+        if let Some(descriptor) = descriptor.as_ref() {
+            apply_descriptor_visual(&mut snapshot, descriptor);
+        }
         if let Some(profile) = &active_profile_data {
             snapshot.active_stage = profile.active_dpi;
             snapshot.dpi_stages = profile.dpi_levels.clone();
@@ -286,6 +273,29 @@ impl Session {
             audio: None,
         })
     }
+}
+
+/// Recomputes the descriptor-backed visual metadata (runtime cache first, then
+/// bundled pack) and physical button inventory for `snapshot`.
+pub(crate) fn apply_descriptor_visual(snapshot: &mut DeviceSnapshot, descriptor: &MouseDescriptor) {
+    let visual = crate::assets::effective_visual(descriptor);
+    let photo_url = visual
+        .as_ref()
+        .filter(|visual| visual.has_photo())
+        .and_then(|visual| visual.photo_url.clone());
+    let spots = visual
+        .as_ref()
+        .filter(|visual| visual.has_photo())
+        .map(|visual| {
+            let mut all = visual.spots.clone();
+            all.extend(visual.side_spots.iter().cloned());
+            all
+        })
+        .unwrap_or_default();
+    snapshot.photo_url = photo_url;
+    snapshot.spots = spots;
+    snapshot.visual = visual;
+    snapshot.button_defs = descriptor.buttons.clone();
 }
 
 fn probe_capabilities(

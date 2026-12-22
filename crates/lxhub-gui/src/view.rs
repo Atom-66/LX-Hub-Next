@@ -193,7 +193,10 @@ pub struct VisualView {
     pub reason: Option<String>,
 }
 
-fn visual_view(visual: Option<&lxhub_devices::Visual>) -> VisualView {
+fn visual_view(
+    visual: Option<&lxhub_devices::Visual>,
+    button_defs: &[lxhub_devices::ButtonDef],
+) -> VisualView {
     match visual {
         Some(visual) => VisualView {
             status: match visual.status {
@@ -239,7 +242,7 @@ fn visual_view(visual: Option<&lxhub_devices::Visual>) -> VisualView {
                     x: spot.x,
                     y: spot.y,
                     side: spot.side.as_str().to_string(),
-                    label: spot.label.clone(),
+                    label: canonical_button_label(spot.button, &spot.label, button_defs),
                     polygon: spot.polygon.clone(),
                     badge: spot.badge,
                 })
@@ -537,9 +540,11 @@ pub fn from_event(event: Event) -> UiEvent {
 fn automation_rule_view(rule: &AutomationRule) -> AutomationRuleView {
     let (target, profile_slot, lighting_mode) = match &rule.target {
         RuleTarget::Profile { slot } => ("profile".to_string(), Some(*slot), None),
-        RuleTarget::Lighting { mode } => {
-            ("lighting".to_string(), None, Some(mode.as_str().to_string()))
-        }
+        RuleTarget::Lighting { mode } => (
+            "lighting".to_string(),
+            None,
+            Some(mode.as_str().to_string()),
+        ),
     };
     AutomationRuleView {
         id: rule.id.clone(),
@@ -601,6 +606,21 @@ fn action_option(option: &crate::actions::ActionOption) -> ActionOptionView {
     }
 }
 
+/// Descriptor physical button labels are the source of truth; runtime G HUB
+/// marker metadata can only fill in a label when the descriptor has none.
+fn canonical_button_label(button: u8, fallback: &str, defs: &[lxhub_devices::ButtonDef]) -> String {
+    defs.iter()
+        .find(|def| def.button == button)
+        .map(|def| def.label.clone())
+        .unwrap_or_else(|| {
+            if fallback.trim().is_empty() {
+                format!("Physical button {button}")
+            } else {
+                fallback.to_string()
+            }
+        })
+}
+
 /// Projects one binding table into per-physical-button rows for the picker.
 fn button_views(
     assignments: &[ButtonAssignment],
@@ -615,17 +635,11 @@ fn button_views(
                 .find(|assignment| assignment.button == button)
                 .map(|assignment| action_label(&assignment.action))
                 .unwrap_or_else(|| "Unassigned".to_string());
-            let label = spots
+            let spot_label = spots
                 .iter()
                 .find(|spot| spot.button == button)
-                .map(|spot| spot.label.clone())
-                .or_else(|| {
-                    button_defs
-                        .iter()
-                        .find(|def| def.button == button)
-                        .map(|def| def.label.clone())
-                })
-                .unwrap_or_else(|| format!("Button {button}"));
+                .map(|spot| spot.label.as_str());
+            let label = canonical_button_label(button, spot_label.unwrap_or(""), button_defs);
             ButtonView {
                 button,
                 label,
@@ -674,16 +688,33 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
         .visual
         .as_ref()
         .is_some_and(|visual| visual.has_photo());
-    let spots = visual_spots(
+    let mut spots = visual_spots(
         &snapshot.spots,
         &snapshot.button_defs,
         caps.button_count,
         caps.has_gshift,
         has_photo,
     );
+    for spot in &mut spots {
+        spot.label = canonical_button_label(spot.button, &spot.label, &snapshot.button_defs);
+    }
 
-    let buttons = button_views(&snapshot.buttons, &spots, caps.button_count, &snapshot.button_defs);
-    let gshift_buttons = button_views(&snapshot.gshift_buttons, &spots, caps.button_count, &snapshot.button_defs);
+    let mut visual = visual_view(snapshot.visual.as_ref(), &snapshot.button_defs);
+    for spot in &mut visual.side_spots {
+        spot.label = canonical_button_label(spot.button, &spot.label, &snapshot.button_defs);
+    }
+    let buttons = button_views(
+        &snapshot.buttons,
+        &spots,
+        caps.button_count,
+        &snapshot.button_defs,
+    );
+    let gshift_buttons = button_views(
+        &snapshot.gshift_buttons,
+        &spots,
+        caps.button_count,
+        &snapshot.button_defs,
+    );
 
     let actions = assignable_actions()
         .iter()
@@ -741,7 +772,7 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
         gshift_buttons,
         spots,
         photo_url: snapshot.photo_url.clone(),
-        visual: visual_view(snapshot.visual.as_ref()),
+        visual,
         actions,
         audio,
         keyboard,
@@ -780,11 +811,7 @@ fn audio_view(snapshot: &DeviceSnapshot) -> AudioView {
         output_muted: snapshot.output_muted,
         surround_enabled: snapshot.surround_enabled,
         sinks: snapshot.audio_sinks.iter().map(audio_node_view).collect(),
-        sources: snapshot
-            .audio_sources
-            .iter()
-            .map(audio_node_view)
-            .collect(),
+        sources: snapshot.audio_sources.iter().map(audio_node_view).collect(),
         selected_sink: snapshot.selected_sink.clone(),
         selected_source: snapshot.selected_source.clone(),
         node_error: snapshot.node_error.clone(),
@@ -812,7 +839,9 @@ fn eq_profile_views(snapshot: &DeviceSnapshot, bands: u8) -> Vec<AudioProfileVie
         .iter()
         .map(|profile| {
             let gains = (0..usize::from(bands))
-                .map(|index| lxhub_core::clamp_eq_db(profile.bands.get(index).copied().unwrap_or(0)))
+                .map(|index| {
+                    lxhub_core::clamp_eq_db(profile.bands.get(index).copied().unwrap_or(0))
+                })
                 .collect();
             AudioProfileView {
                 summary: ProfileSummary {
@@ -1094,15 +1123,73 @@ mod tests {
         assert_eq!(view.spots[0].polygon.len(), 4);
         assert_eq!(view.spots[0].polygon[0], [17.0, 5.0]);
         assert_eq!(view.spots[0].badge, Some([31.0, 15.0]));
-        // Declared spot labels flow into the button list; others keep the generic label.
+        // Declared spot labels flow into the button list; others keep a neutral fallback.
         assert_eq!(view.buttons[0].label, "G1");
-        assert_eq!(view.buttons[1].label, "Button 2");
+        assert_eq!(view.buttons[1].label, "Physical button 2");
 
         let json = serde_json::to_value(from_event(Event::Snapshot(snapshot))).unwrap();
         assert_eq!(json["photoUrl"], "https://example.test/mouse.png");
         assert_eq!(json["spots"][0]["side"], "left");
         assert_eq!(json["spots"][0]["polygon"][0][0], 17.0);
         assert_eq!(json["spots"][0]["badge"][0], 31.0);
+    }
+
+    #[test]
+    fn descriptor_physical_labels_override_generic_metadata_labels() {
+        let mut snapshot = test_snapshot();
+        snapshot.capabilities.button_count = 11;
+        snapshot.button_defs = vec![
+            lxhub_devices::ButtonDef {
+                button: 1,
+                label: "Left Click".into(),
+                side: lxhub_devices::SpotSide::Left,
+            },
+            lxhub_devices::ButtonDef {
+                button: 6,
+                label: "Forward".into(),
+                side: lxhub_devices::SpotSide::Left,
+            },
+            lxhub_devices::ButtonDef {
+                button: 10,
+                label: "DPI Up".into(),
+                side: lxhub_devices::SpotSide::Left,
+            },
+        ];
+        snapshot.spots = vec![ButtonSpotDef {
+            button: 6,
+            label: "Button 6".into(),
+            x: 10.0,
+            y: 20.0,
+            side: lxhub_devices::SpotSide::Left,
+            polygon: Vec::new(),
+            badge: None,
+        }];
+        snapshot.buttons = vec![
+            ButtonAssignment::new(
+                6,
+                ButtonAction::Keyboard(lxhub_core::KeyboardBinding::new(
+                    lxhub_core::KeyModifiers::NONE,
+                    lxhub_core::Key::Raw(0x57),
+                )),
+            ),
+            ButtonAssignment::new(
+                10,
+                ButtonAction::Keyboard(lxhub_core::KeyboardBinding::new(
+                    lxhub_core::KeyModifiers::NONE,
+                    lxhub_core::Key::Raw(0x56),
+                )),
+            ),
+        ];
+        let view = snapshot_view(&snapshot);
+        let button6 = view.buttons.iter().find(|b| b.button == 6).unwrap();
+        assert_eq!(button6.label, "Forward");
+        assert_eq!(button6.action, "Keypad +");
+        let button10 = view.buttons.iter().find(|b| b.button == 10).unwrap();
+        assert_eq!(button10.label, "DPI Up");
+        assert_eq!(button10.action, "Keypad -");
+        assert!(view.buttons.iter().all(|b| !b.action.contains("Raw(")));
+        let spot = view.spots.iter().find(|s| s.button == 6).unwrap();
+        assert_eq!(spot.label, "Forward");
     }
 
     #[test]
@@ -1498,7 +1585,9 @@ mod tests {
 
     #[test]
     fn automation_event_projects_rules_and_runtime_status() {
-        use crate::automation::{AutomationSnapshot, GsiRuntimeStatus, LiveLightingMode, RuleTarget};
+        use crate::automation::{
+            AutomationSnapshot, GsiRuntimeStatus, LiveLightingMode, RuleTarget,
+        };
         use lxhub_daemon::AppMatcher;
 
         let snapshot = AutomationSnapshot {
@@ -1601,8 +1690,9 @@ mod tests {
                 let file = Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("frontend/public")
                     .join(photo.trim_start_matches('/'));
-                let bytes = fs::read(&file)
-                    .unwrap_or_else(|err| panic!("{} missing {}: {err}", descriptor.id, file.display()));
+                let bytes = fs::read(&file).unwrap_or_else(|err| {
+                    panic!("{} missing {}: {err}", descriptor.id, file.display())
+                });
                 let mut content_hash = DefaultHasher::new();
                 bytes.hash(&mut content_hash);
                 assert!(
@@ -1624,7 +1714,12 @@ mod tests {
                     let mask = Path::new(env!("CARGO_MANIFEST_DIR"))
                         .join("frontend/public")
                         .join(zone.mask.trim_start_matches('/'));
-                    assert!(mask.is_file(), "{} mask missing {}", descriptor.id, mask.display());
+                    assert!(
+                        mask.is_file(),
+                        "{} mask missing {}",
+                        descriptor.id,
+                        mask.display()
+                    );
                 }
 
                 assert_eq!(visual.spots.len(), count, "{} spot count", descriptor.id);
@@ -1632,7 +1727,12 @@ mod tests {
                 let mut buttons = HashSet::new();
                 for spot in &visual.spots {
                     assert!(spot.button >= 1 && usize::from(spot.button) <= count);
-                    assert!(buttons.insert(spot.button), "{} duplicate button {}", descriptor.id, spot.button);
+                    assert!(
+                        buttons.insert(spot.button),
+                        "{} duplicate button {}",
+                        descriptor.id,
+                        spot.button
+                    );
                     assert!((0.0..=100.0).contains(&spot.x) && (0.0..=100.0).contains(&spot.y));
                     assert!(
                         !is_generic_placeholder(&spot.label),
@@ -1648,7 +1748,12 @@ mod tests {
                         spot.label
                     );
                 }
-                assert_eq!(buttons.len(), count, "{} buttons 1..={count}", descriptor.id);
+                assert_eq!(
+                    buttons.len(),
+                    count,
+                    "{} buttons 1..={count}",
+                    descriptor.id
+                );
             } else {
                 assert_eq!(visual.status, lxhub_devices::VisualStatus::NeedsAsset);
                 assert!(visual.zones.is_empty() && visual.spots.is_empty());
@@ -1676,7 +1781,10 @@ mod tests {
             let view = snapshot_view(&snapshot);
             assert_eq!(view.buttons.len(), count);
             if visual.has_photo() {
-                assert!(matches!(view.visual.status.as_str(), "partial" | "verified"));
+                assert!(matches!(
+                    view.visual.status.as_str(),
+                    "partial" | "verified"
+                ));
             } else {
                 assert_eq!(view.visual.status, "needs_asset");
             }

@@ -24,24 +24,76 @@ pub const CATEGORY_MEDIA: &str = "Media";
 pub const CATEGORY_SPECIAL: &str = "Special / Disabled";
 
 const ASSIGNABLE: &[ActionOption] = &[
-    ActionOption { token: "mouse.left", label: "Left Click", category: CATEGORY_MOUSE },
-    ActionOption { token: "mouse.right", label: "Right Click", category: CATEGORY_MOUSE },
-    ActionOption { token: "mouse.middle", label: "Middle Click", category: CATEGORY_MOUSE },
-    ActionOption { token: "mouse.back", label: "Back", category: CATEGORY_MOUSE },
-    ActionOption { token: "mouse.forward", label: "Forward", category: CATEGORY_MOUSE },
-    ActionOption { token: "mouse.scroll_up", label: "Scroll Up", category: CATEGORY_MOUSE },
-    ActionOption { token: "mouse.scroll_down", label: "Scroll Down", category: CATEGORY_MOUSE },
-    ActionOption { token: "mouse.scroll_left", label: "Scroll Left", category: CATEGORY_MOUSE },
-    ActionOption { token: "mouse.scroll_right", label: "Scroll Right", category: CATEGORY_MOUSE },
+    ActionOption {
+        token: "mouse.left",
+        label: "Left Click",
+        category: CATEGORY_MOUSE,
+    },
+    ActionOption {
+        token: "mouse.right",
+        label: "Right Click",
+        category: CATEGORY_MOUSE,
+    },
+    ActionOption {
+        token: "mouse.middle",
+        label: "Middle Click",
+        category: CATEGORY_MOUSE,
+    },
+    ActionOption {
+        token: "mouse.back",
+        label: "Back",
+        category: CATEGORY_MOUSE,
+    },
+    ActionOption {
+        token: "mouse.forward",
+        label: "Forward",
+        category: CATEGORY_MOUSE,
+    },
+    ActionOption {
+        token: "mouse.scroll_up",
+        label: "Scroll Up",
+        category: CATEGORY_MOUSE,
+    },
+    ActionOption {
+        token: "mouse.scroll_down",
+        label: "Scroll Down",
+        category: CATEGORY_MOUSE,
+    },
+    ActionOption {
+        token: "mouse.scroll_left",
+        label: "Scroll Left",
+        category: CATEGORY_MOUSE,
+    },
+    ActionOption {
+        token: "mouse.scroll_right",
+        label: "Scroll Right",
+        category: CATEGORY_MOUSE,
+    },
     ActionOption {
         token: "mouse.scroll_mode_toggle",
         label: "Scroll Mode Toggle",
         category: CATEGORY_MOUSE,
     },
-    ActionOption { token: "mouse.dpi_up", label: "DPI Up", category: CATEGORY_DPI_PROFILES },
-    ActionOption { token: "mouse.dpi_down", label: "DPI Down", category: CATEGORY_DPI_PROFILES },
-    ActionOption { token: "mouse.dpi_cycle", label: "DPI Cycle", category: CATEGORY_DPI_PROFILES },
-    ActionOption { token: "mouse.dpi_shift", label: "DPI Shift", category: CATEGORY_DPI_PROFILES },
+    ActionOption {
+        token: "mouse.dpi_up",
+        label: "DPI Up",
+        category: CATEGORY_DPI_PROFILES,
+    },
+    ActionOption {
+        token: "mouse.dpi_down",
+        label: "DPI Down",
+        category: CATEGORY_DPI_PROFILES,
+    },
+    ActionOption {
+        token: "mouse.dpi_cycle",
+        label: "DPI Cycle",
+        category: CATEGORY_DPI_PROFILES,
+    },
+    ActionOption {
+        token: "mouse.dpi_shift",
+        label: "DPI Shift",
+        category: CATEGORY_DPI_PROFILES,
+    },
     ActionOption {
         token: "mouse.profile_cycle_up",
         label: "Next Profile",
@@ -52,15 +104,51 @@ const ASSIGNABLE: &[ActionOption] = &[
         label: "Previous Profile",
         category: CATEGORY_DPI_PROFILES,
     },
-    ActionOption { token: "media.play_pause", label: "Play / Pause", category: CATEGORY_MEDIA },
-    ActionOption { token: "media.stop", label: "Stop", category: CATEGORY_MEDIA },
-    ActionOption { token: "media.next", label: "Next Track", category: CATEGORY_MEDIA },
-    ActionOption { token: "media.previous", label: "Previous Track", category: CATEGORY_MEDIA },
-    ActionOption { token: "media.volume_up", label: "Volume Up", category: CATEGORY_MEDIA },
-    ActionOption { token: "media.volume_down", label: "Volume Down", category: CATEGORY_MEDIA },
-    ActionOption { token: "media.mute", label: "Mute", category: CATEGORY_MEDIA },
-    ActionOption { token: "gshift", label: "G-Shift", category: CATEGORY_SPECIAL },
-    ActionOption { token: "disabled", label: "Disabled", category: CATEGORY_SPECIAL },
+    ActionOption {
+        token: "media.play_pause",
+        label: "Play / Pause",
+        category: CATEGORY_MEDIA,
+    },
+    ActionOption {
+        token: "media.stop",
+        label: "Stop",
+        category: CATEGORY_MEDIA,
+    },
+    ActionOption {
+        token: "media.next",
+        label: "Next Track",
+        category: CATEGORY_MEDIA,
+    },
+    ActionOption {
+        token: "media.previous",
+        label: "Previous Track",
+        category: CATEGORY_MEDIA,
+    },
+    ActionOption {
+        token: "media.volume_up",
+        label: "Volume Up",
+        category: CATEGORY_MEDIA,
+    },
+    ActionOption {
+        token: "media.volume_down",
+        label: "Volume Down",
+        category: CATEGORY_MEDIA,
+    },
+    ActionOption {
+        token: "media.mute",
+        label: "Mute",
+        category: CATEGORY_MEDIA,
+    },
+    ActionOption {
+        token: "gshift",
+        label: "G-Shift",
+        category: CATEGORY_SPECIAL,
+    },
+    ActionOption {
+        token: "disabled",
+        label: "Disabled",
+        category: CATEGORY_SPECIAL,
+    },
 ];
 
 /// Every action the assignments picker can bind, in display order.
@@ -187,6 +275,66 @@ fn keyboard_label(binding: &KeyboardBinding) -> String {
 
 fn key_name(key: Key) -> String {
     match key {
+        Key::A => "A".into(),
+        Key::B => "B".into(),
+        Key::C => "C".into(),
+        Key::D => "D".into(),
+        Key::E => "E".into(),
+        Key::F => "F".into(),
+        Key::G => "G".into(),
+        Key::H => "H".into(),
+        Key::I => "I".into(),
+        Key::J => "J".into(),
+        Key::K => "K".into(),
+        Key::L => "L".into(),
+        Key::M => "M".into(),
+        Key::N => "N".into(),
+        Key::O => "O".into(),
+        Key::P => "P".into(),
+        Key::Q => "Q".into(),
+        Key::R => "R".into(),
+        Key::S => "S".into(),
+        Key::T => "T".into(),
+        Key::U => "U".into(),
+        Key::V => "V".into(),
+        Key::W => "W".into(),
+        Key::X => "X".into(),
+        Key::Y => "Y".into(),
+        Key::Z => "Z".into(),
+        Key::Num0 => "0".into(),
+        Key::Num1 => "1".into(),
+        Key::Num2 => "2".into(),
+        Key::Num3 => "3".into(),
+        Key::Num4 => "4".into(),
+        Key::Num5 => "5".into(),
+        Key::Num6 => "6".into(),
+        Key::Num7 => "7".into(),
+        Key::Num8 => "8".into(),
+        Key::Num9 => "9".into(),
+        Key::F1 => "F1".into(),
+        Key::F2 => "F2".into(),
+        Key::F3 => "F3".into(),
+        Key::F4 => "F4".into(),
+        Key::F5 => "F5".into(),
+        Key::F6 => "F6".into(),
+        Key::F7 => "F7".into(),
+        Key::F8 => "F8".into(),
+        Key::F9 => "F9".into(),
+        Key::F10 => "F10".into(),
+        Key::F11 => "F11".into(),
+        Key::F12 => "F12".into(),
+        Key::F13 => "F13".into(),
+        Key::F14 => "F14".into(),
+        Key::F15 => "F15".into(),
+        Key::F16 => "F16".into(),
+        Key::F17 => "F17".into(),
+        Key::F18 => "F18".into(),
+        Key::F19 => "F19".into(),
+        Key::F20 => "F20".into(),
+        Key::F21 => "F21".into(),
+        Key::F22 => "F22".into(),
+        Key::F23 => "F23".into(),
+        Key::F24 => "F24".into(),
         Key::Space => "Space".into(),
         Key::Enter => "Enter".into(),
         Key::Backspace => "Backspace".into(),
@@ -205,8 +353,61 @@ fn key_name(key: Key) -> String {
         Key::ArrowDown => "Down".into(),
         Key::ArrowLeft => "Left".into(),
         Key::ArrowRight => "Right".into(),
-        other => format!("{other:?}"),
+        Key::Home => "Home".into(),
+        Key::End => "End".into(),
+        Key::PageUp => "Page Up".into(),
+        Key::PageDown => "Page Down".into(),
+        Key::Insert => "Insert".into(),
+        Key::Delete => "Delete".into(),
+        Key::PrintScreen => "Print Screen".into(),
+        Key::ScrollLock => "Scroll Lock".into(),
+        Key::Pause => "Pause".into(),
+        Key::Raw(code) => raw_key_name(code),
     }
+}
+
+/// Human-readable USB HID keyboard usage name for bindings stored on the
+/// device as a raw usage byte (keypad keys, punctuation and ISO keys included).
+/// Never expose the Rust debug form (`Raw(87)`) in the UI.
+fn raw_key_name(code: u16) -> String {
+    let name = match code {
+        0x2D => "Minus",
+        0x2E => "Equal",
+        0x2F => "Left Bracket",
+        0x30 => "Right Bracket",
+        0x31 => "Backslash",
+        0x32 => "Non-US #",
+        0x33 => "Semicolon",
+        0x34 => "Quote",
+        0x35 => "Grave",
+        0x36 => "Comma",
+        0x37 => "Period",
+        0x38 => "Slash",
+        0x53 => "Num Lock",
+        0x54 => "Keypad /",
+        0x55 => "Keypad *",
+        0x56 => "Keypad -",
+        0x57 => "Keypad +",
+        0x58 => "Keypad Enter",
+        0x59 => "Keypad 1",
+        0x5A => "Keypad 2",
+        0x5B => "Keypad 3",
+        0x5C => "Keypad 4",
+        0x5D => "Keypad 5",
+        0x5E => "Keypad 6",
+        0x5F => "Keypad 7",
+        0x60 => "Keypad 8",
+        0x61 => "Keypad 9",
+        0x62 => "Keypad 0",
+        0x63 => "Keypad .",
+        0x64 => "Non-US \\",
+        0x65 => "Application",
+        0x66 => "Power",
+        0x67 => "Keypad =",
+        0x68..=0x73 => return key_name(Key::F1).replace("F1", &format!("F{}", code - 0x68 + 13)),
+        _ => return format!("HID key 0x{code:02X}"),
+    };
+    name.into()
 }
 
 /// A clickable hotspot on the vector mouse diagram (viewbox 300 x 420).
@@ -247,7 +448,14 @@ pub fn button_spots(button_count: u8, has_gshift: bool) -> Vec<Hotspot> {
             break;
         }
         let label = BASE_LABELS[index].to_string();
-        spots.push(Hotspot { button, x, y, w, h, label });
+        spots.push(Hotspot {
+            button,
+            x,
+            y,
+            w,
+            h,
+            label,
+        });
     }
     if button_count >= 6 {
         let extra = button_count - 5;
@@ -256,9 +464,20 @@ pub fn button_spots(button_count: u8, has_gshift: bool) -> Vec<Hotspot> {
             let col = i / 4;
             let row = i % 4;
             let x = 244.0 - col as f32 * 44.0;
-            let y = if has_gshift { 150.0 + row as f32 * 44.0 } else { 168.0 + row as f32 * 44.0 };
+            let y = if has_gshift {
+                150.0 + row as f32 * 44.0
+            } else {
+                168.0 + row as f32 * 44.0
+            };
             let label = format!("Button {n}");
-            spots.push(Hotspot { button: n, x, y, w: 34.0, h: 38.0, label });
+            spots.push(Hotspot {
+                button: n,
+                x,
+                y,
+                w: 34.0,
+                h: 38.0,
+                label,
+            });
         }
     }
     spots
@@ -273,7 +492,11 @@ mod tests {
         for option in assignable_actions() {
             let action = token_to_action(option.token)
                 .unwrap_or_else(|| panic!("token {} failed to parse", option.token));
-            assert!(!action_label(&action).is_empty(), "empty label for {}", option.token);
+            assert!(
+                !action_label(&action).is_empty(),
+                "empty label for {}",
+                option.token
+            );
         }
         assert_eq!(token_to_action("disabled"), Some(ButtonAction::Disabled));
         assert_eq!(
@@ -289,14 +512,22 @@ mod tests {
     #[test]
     fn every_option_has_a_category() {
         for option in assignable_actions() {
-            assert!(!option.category.is_empty(), "missing category for {}", option.token);
+            assert!(
+                !option.category.is_empty(),
+                "missing category for {}",
+                option.token
+            );
         }
-        assert!(assignable_actions()
-            .iter()
-            .any(|option| option.token == "mouse.profile_cycle_up"));
-        assert!(assignable_actions()
-            .iter()
-            .any(|option| option.token == "mouse.profile_cycle_down"));
+        assert!(
+            assignable_actions()
+                .iter()
+                .any(|option| option.token == "mouse.profile_cycle_up")
+        );
+        assert!(
+            assignable_actions()
+                .iter()
+                .any(|option| option.token == "mouse.profile_cycle_down")
+        );
     }
 
     #[test]
@@ -329,6 +560,22 @@ mod tests {
             Key::ArrowUp,
         );
         assert_eq!(keyboard_label(&binding), "Ctrl+Shift+Up");
+    }
+
+    #[test]
+    fn raw_hid_key_bindings_use_human_key_names() {
+        let plus = KeyboardBinding::new(lxhub_core::KeyModifiers::NONE, Key::Raw(0x57));
+        let minus = KeyboardBinding::new(lxhub_core::KeyModifiers::NONE, Key::Raw(0x56));
+        let unknown = KeyboardBinding::new(lxhub_core::KeyModifiers::NONE, Key::Raw(0x7E));
+        assert_eq!(keyboard_label(&plus), "Keypad +");
+        assert_eq!(keyboard_label(&minus), "Keypad -");
+        assert_eq!(keyboard_label(&unknown), "HID key 0x7E");
+        assert_eq!(
+            action_label(&ButtonAction::Keyboard(minus)),
+            "Keypad -",
+            "raw(86) must never be exposed as a debug value"
+        );
+        assert!(!action_label(&ButtonAction::Keyboard(plus)).contains("Raw("));
     }
 
     #[test]

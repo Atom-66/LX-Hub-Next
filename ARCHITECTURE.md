@@ -1,4 +1,4 @@
-# LX-Hub Next Architecture (Rust + Tauri v2)
+# LX-Hub-Next Architecture (Rust + Tauri v2)
 
 ## Workspace Crates
 

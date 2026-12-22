@@ -67,6 +67,7 @@ jobs:
             rpm \
             file \
             xz-utils \
+            squashfs-tools \
             build-essential \
             curl
 
@@ -102,7 +103,12 @@ jobs:
         run: npm --prefix crates/lxhub-gui/frontend test
 
       - name: Validate AppStream metadata
-        run: xmllint --noout packaging/pl.atomicmc.lxhub.metainfo.xml
+        run: |
+          xmllint --noout packaging/pl.atomicmc.lxhub.metainfo.xml
+          grep -q '<launchable type="desktop-id">lxhub-gui.desktop</launchable>' packaging/pl.atomicmc.lxhub.metainfo.xml
+          grep -qx 'Name=LX-Hub-Next' packaging/lxhub-gui.desktop
+          grep -qx 'Icon=lxhub-gui' packaging/lxhub-gui.desktop
+          grep -qx 'StartupWMClass=lxhub-gui' packaging/lxhub-gui.desktop
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets
@@ -120,6 +126,15 @@ jobs:
         working-directory: crates/lxhub-gui
         run: tauri build --bundles deb,rpm,appimage --ci
 
+      - name: Normalize AppImage desktop entry
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          python3 scripts/normalize-appimage.py \
+            "target/release/bundle/appimage/LX-Hub-Next_${VERSION}_amd64.AppImage" \
+            packaging/lxhub-gui.desktop
+
       - name: Collect release assets
         id: assets
         shell: bash
@@ -129,12 +144,12 @@ jobs:
           OUT="$PWD/release-assets"
           rm -rf "$OUT"
           mkdir -p "$OUT"
-          cp "target/release/bundle/deb/LX-Hub_${VERSION}_amd64.deb" "$OUT/"
-          cp "target/release/bundle/rpm/LX-Hub-${VERSION}-1.x86_64.rpm" "$OUT/"
-          cp "target/release/bundle/appimage/LX-Hub_${VERSION}_amd64.AppImage" "$OUT/"
-          chmod 0755 "$OUT/LX-Hub_${VERSION}_amd64.AppImage"
+          cp "target/release/bundle/deb/LX-Hub-Next_${VERSION}_amd64.deb" "$OUT/"
+          cp "target/release/bundle/rpm/LX-Hub-Next-${VERSION}-1.x86_64.rpm" "$OUT/"
+          cp "target/release/bundle/appimage/LX-Hub-Next_${VERSION}_amd64.AppImage" "$OUT/"
+          chmod 0755 "$OUT/LX-Hub-Next_${VERSION}_amd64.AppImage"
           git archive --format=tar.gz --prefix="LX-Hub-Next-${VERSION}/" \
-            -o "$OUT/lx-hub-${VERSION}-src.tar.gz" HEAD
+            -o "$OUT/lx-hub-next-${VERSION}-src.tar.gz" HEAD
           cp LICENSE NOTICE.md "$OUT/"
           ls -lh "$OUT"
           echo "out=$OUT" >> "$GITHUB_OUTPUT"
@@ -145,17 +160,45 @@ jobs:
           set -euo pipefail
           VERSION="${{ steps.meta.outputs.version }}"
           OUT="$PWD/release-assets"
-          EXPECT="LX-Hub ${VERSION}"
+          EXPECT="LX-Hub-Next ${VERSION}"
+          check_desktop() {
+            local root="$1"
+            test -f "$root/usr/share/applications/lxhub-gui.desktop"
+            test ! -e "$root/usr/share/applications/pl.atomicmc.lxhub.desktop"
+            test ! -e "$root/usr/share/applications/LX-Hub.desktop"
+            grep -qx 'Name=LX-Hub-Next' "$root/usr/share/applications/lxhub-gui.desktop"
+            grep -qx 'Exec=lxhub-gui' "$root/usr/share/applications/lxhub-gui.desktop"
+            grep -qx 'Icon=lxhub-gui' "$root/usr/share/applications/lxhub-gui.desktop"
+            grep -qx 'StartupWMClass=lxhub-gui' "$root/usr/share/applications/lxhub-gui.desktop"
+            test -f "$root/usr/share/icons/hicolor/512x512/apps/lxhub-gui.png"
+            cmp "$root/usr/share/icons/hicolor/512x512/apps/lxhub-gui.png" crates/lxhub-gui/icons/icon.png
+            if [ -f "$root/usr/share/applications/LX-Hub-Next.desktop" ]; then
+              grep -q '^NoDisplay=true' "$root/usr/share/applications/LX-Hub-Next.desktop"
+              grep -q '^Hidden=true' "$root/usr/share/applications/LX-Hub-Next.desktop"
+            fi
+          }
 
           echo "== AppImage =="
-          APPIMAGE_VER=$(APPIMAGE_EXTRACT_AND_RUN=1 "$OUT/LX-Hub_${VERSION}_amd64.AppImage" --version)
+          APPIMAGE="$OUT/LX-Hub-Next_${VERSION}_amd64.AppImage"
+          APPIMAGE_VER=$(APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGE" --version)
           echo "$APPIMAGE_VER"
           [[ "$APPIMAGE_VER" == "$EXPECT" ]]
+          APP_DIR=$(mktemp -d)
+          (cd "$APP_DIR" && "$APPIMAGE" --appimage-extract >/dev/null)
+          test -f "$APP_DIR/squashfs-root/lxhub-gui.desktop"
+          test ! -e "$APP_DIR/squashfs-root/LX-Hub-Next.desktop"
+          test ! -e "$APP_DIR/squashfs-root/pl.atomicmc.lxhub.desktop"
+          grep -qx 'Name=LX-Hub-Next' "$APP_DIR/squashfs-root/lxhub-gui.desktop"
+          grep -qx 'Icon=lxhub-gui' "$APP_DIR/squashfs-root/lxhub-gui.desktop"
+          grep -qx 'StartupWMClass=lxhub-gui' "$APP_DIR/squashfs-root/lxhub-gui.desktop"
+          cmp "$APP_DIR/squashfs-root/lxhub-gui.png" crates/lxhub-gui/icons/icon.png
+          rm -rf "$APP_DIR"
 
           echo "== deb =="
+          DEB="$OUT/LX-Hub-Next_${VERSION}_amd64.deb"
           DEB_DIR=$(mktemp -d)
-          dpkg-deb -x "$OUT/LX-Hub_${VERSION}_amd64.deb" "$DEB_DIR"
-          dpkg-deb -f "$OUT/LX-Hub_${VERSION}_amd64.deb" Package Version Architecture
+          dpkg-deb -x "$DEB" "$DEB_DIR"
+          dpkg-deb -f "$DEB" Package Version Architecture
           DEB_VER=$("$DEB_DIR/usr/bin/lxhub-gui" --version)
           echo "$DEB_VER"
           [[ "$DEB_VER" == "$EXPECT" ]]
@@ -163,13 +206,16 @@ jobs:
           [[ "$("$DEB_DIR/usr/bin/lxhub" --version)" == "lxhub ${VERSION}" ]]
           test -f "$DEB_DIR/usr/lib/udev/rules.d/70-lx-hub.rules"
           test -f "$DEB_DIR/usr/share/metainfo/pl.atomicmc.lxhub.metainfo.xml"
+          grep -q "<launchable type=\"desktop-id\">lxhub-gui.desktop</launchable>" "$DEB_DIR/usr/share/metainfo/pl.atomicmc.lxhub.metainfo.xml"
+          check_desktop "$DEB_DIR"
 
           echo "== rpm =="
+          RPM="$OUT/LX-Hub-Next-${VERSION}-1.x86_64.rpm"
           RPM_DIR=$(mktemp -d)
           set +e
-          (cd "$RPM_DIR" && rpm2cpio "$OUT/LX-Hub-${VERSION}-1.x86_64.rpm" | cpio -idm --quiet)
+          (cd "$RPM_DIR" && rpm2cpio "$RPM" | cpio -idm --quiet)
           RPM_EXTRACT_RC=$?
-          RPM_META=$(rpm -qp --qf '%{NAME} %{VERSION} %{ARCH}' "$OUT/LX-Hub-${VERSION}-1.x86_64.rpm" 2>/dev/null)
+          RPM_META=$(rpm -qp --qf '%{NAME} %{VERSION} %{ARCH}' "$RPM" 2>/dev/null)
           RPM_META_RC=$?
           RPM_OUT=$("$RPM_DIR/usr/bin/lxhub-gui" --version 2>&1)
           RPM_RC=$?
@@ -181,17 +227,18 @@ jobs:
           ls -l "$RPM_DIR/usr/bin/"
           file "$RPM_DIR/usr/bin/lxhub-gui"
           [[ $RPM_META_RC -eq 0 ]]
-          [[ "$RPM_META" == "lx-hub ${VERSION} x86_64" ]]
+          [[ "$RPM_META" == "lx-hub-next ${VERSION} x86_64" ]]
           [[ $RPM_RC -eq 0 ]]
           [[ "$RPM_OUT" == "$EXPECT" ]]
           test -x "$RPM_DIR/usr/bin/lxhub"
           [[ "$("$RPM_DIR/usr/bin/lxhub" --version)" == "lxhub ${VERSION}" ]]
           test -f "$RPM_DIR/usr/lib/udev/rules.d/70-lx-hub.rules"
           test -f "$RPM_DIR/usr/share/metainfo/pl.atomicmc.lxhub.metainfo.xml"
+          check_desktop "$RPM_DIR"
 
           echo "== source archive =="
           SRC_DIR=$(mktemp -d)
-          tar -xzf "$OUT/lx-hub-${VERSION}-src.tar.gz" -C "$SRC_DIR"
+          tar -xzf "$OUT/lx-hub-next-${VERSION}-src.tar.gz" -C "$SRC_DIR"
           test -f "$SRC_DIR/LX-Hub-Next-${VERSION}/Cargo.toml"
           grep -q "^version = \"${VERSION}\"" "$SRC_DIR/LX-Hub-Next-${VERSION}/Cargo.toml"
           rm -rf "$DEB_DIR" "$RPM_DIR" "$SRC_DIR"
@@ -207,7 +254,7 @@ jobs:
             --assets-dir "$OUT" \
             --version "$VERSION" \
             --tag "$TAG" \
-            --notes "LX-Hub $VERSION" \
+            --notes "LX-Hub-Next $VERSION" \
             --output "$OUT/update-manifest.json"
 
       - name: Generate checksums
@@ -246,6 +293,6 @@ jobs:
           } > "$NOTES_FILE"
           cat "$NOTES_FILE"
           gh release create "$TAG" release-assets/* \
-            --title "LX-Hub $VERSION" \
+            --title "LX-Hub-Next $VERSION" \
             --notes-file "$NOTES_FILE" \
             --verify-tag

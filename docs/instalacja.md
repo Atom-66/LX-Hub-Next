@@ -12,13 +12,14 @@ Skrypt (`scripts/install-garuda.sh`):
 2. ustala najnowszy opublikowany tag wydania (przez przekierowanie `releases/latest`) i pobiera jego archiwum źródeł z GitHuba do katalogu tymczasowego — **nie klonuje repozytorium** i nie zostawia śmieci (`--ref main` lub `--ref vX.Y.Z` wymusza wybrane źródło),
 3. buduje frontend (`npm ci`, `npm run build`) oraz workspace (`cargo build --release --workspace`),
 4. uruchamia testy jednostkowe (`npm test` oraz `cargo test --workspace`),
-5. instaluje do `/usr`: `bin/lxhub`, `bin/lxhub-gui`, `.desktop`, metainfo, ikony hicolor, regułę udev `70-lx-hub.rules`, licencję/NOTICE oraz kopię instalatora w `/usr/share/lxhub/install-garuda.sh`,
+5. instaluje do `/usr`: `bin/lxhub`, `bin/lxhub-gui`, `share/applications/lxhub-gui.desktop` (nazwa **LX-Hub-Next**, `Icon=lxhub-gui`, `StartupWMClass=lxhub-gui`), metainfo, ikony hicolor jako `lxhub-gui.png`, regułę udev `70-lx-hub.rules`, licencję/NOTICE oraz kopię instalatora w `/usr/share/lxhub/install-garuda.sh`; usuwa stare wpisy `pl.atomicmc.lxhub.desktop`/`LX-Hub.desktop`, ikony i kopie z `/usr/local`, aby nie przykrywały nowej wersji,
 6. zapisuje listę zainstalowanych plików w `/var/lib/lxhub/files.txt`,
-7. przeładowuje reguły udev i pobiera realne grafiki urządzeń G HUB do cache (`lxhub-gui --assets-sync`), żeby od razu działały podglądy.
+7. odświeża cache ikon i menu KDE/GNOME (bez utraty konfiguracji, profili ani pamięci urządzenia),
+8. przeładowuje reguły udev i pobiera realne grafiki urządzeń G HUB do cache (`lxhub-gui --assets-sync`), żeby od razu działały podglądy; jeśli aplikacja była uruchomiona, instalator zatrzymuje ją przed podmianą binarki i uruchamia ponownie po instalacji.
 
-Aktualizacja to ponowne uruchomienie tej samej komendy (nadpisuje pliki z manifestu).
+Aktualizacja to ponowne uruchomienie tej samej komendy (nadpisuje pliki z manifestu). Po aktualizacji ze starszego wydania KDE może chwilę odświeżać wpis w menu; skróty pulpitu należy przypiąć ponownie, jeśli wcześniej wskazywały stary plik `LX-Hub.desktop`.
 
-Opcje: `--ref main` / `--ref v0.5.1`, `--no-deps`, `--no-assets`, `--help`. Po instalacji w menu aplikacji pojawi się **LX-Hub**.
+Opcje: `--ref main` / `--ref v0.6.0`, `--no-deps`, `--no-assets`, `--help`. Po instalacji w menu aplikacji pojawi się **LX-Hub-Next** z zatwierdzonym cyjanowym monogramem LX.
 
 ## Odinstalowanie
 

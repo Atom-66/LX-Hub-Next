@@ -1,4 +1,4 @@
-//! `lxhub` command-line interface for LX-Hub.
+//! `lxhub` command-line interface for LX-Hub-Next.
 
 use std::path::PathBuf;
 
@@ -11,7 +11,11 @@ mod diagnose;
 
 /// Command-line control for Logitech HID++ mice.
 #[derive(Debug, Parser)]
-#[command(name = "lxhub", version, about = "LX-Hub command-line control for Logitech HID++ mice")]
+#[command(
+    name = "lxhub",
+    version,
+    about = "LX-Hub-Next command-line control for Logitech HID++ mice"
+)]
 pub struct Cli {
     /// Path to a hidraw device node (defaults to auto-detecting a Logitech HID++ node).
     #[arg(long, global = true, value_name = "PATH")]
@@ -74,7 +78,11 @@ fn main() -> std::process::ExitCode {
         Command::Diagnose => diagnose::run(device),
         Command::Info => commands::info(device),
         Command::Profiles { sector, raw } => commands::profiles(device, sector, raw),
-        Command::Dpi { value, sensor, list } => commands::dpi(device, value, sensor, list),
+        Command::Dpi {
+            value,
+            sensor,
+            list,
+        } => commands::dpi(device, value, sensor, list),
         Command::Rate { hz } => commands::rate(device, hz),
         Command::Backup { path } => backup::backup(device, &path),
         Command::Restore { path } => backup::restore(device, &path),

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the update-manifest.json published with each LX-Hub GitHub Release.
+"""Build the update-manifest.json published with each LX-Hub-Next GitHub Release.
 
 The manifest is consumed by the in-app updater (artifact selection + SHA-256
 verification) and by the Atom-66 release monitor.

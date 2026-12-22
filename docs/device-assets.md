@@ -33,6 +33,33 @@ Runtime visuals are merged into `SnapshotView.visual` / `spots` so every page
 (`AssignmentsPage`, `MacrosPage`, `LightingPage`, `KeyboardLighting`,
 `DeviceVisual`, `MouseSvg`) consumes them without per-model code.
 
+Auto-load and marker coverage:
+
+- The GUI worker requests a full device replay after its event listener is
+  registered (`RefreshDevices`), so startup discovery/snapshot/profile events
+  are never lost to a WebView boot race. Periodic discovery retries an
+  accessible but not-yet-ready device with 2→30 s backoff and no toast spam;
+  disconnects and reconnects re-sync the view and automation state.
+- When a resolved model has no usable runtime pack, the worker starts one
+  background `assets::sync` for that model (`--if-missing` semantics, cached
+  index friendly), then recomputes `visual`, `photo_url`, `spots`, `button_defs`
+  and emits an updated snapshot. User settings and device RAM profiles are
+  never written during discovery or asset sync.
+- G HUB button assignments map `gN` slots directly to physical G-numbers and
+  map named MX control slots (`slotName`/`c82` middle, `c196` mode shift,
+  `c86` forward, `c83` back, `c195` gesture, `c253` DPI) by matching the
+  descriptor's declared physical labels (never guessed geometry/depends on
+  glyph aliases). G604 `scroll1`/`scroll2` map to buttons 15/14.
+- Physical button labels come from descriptor `[[buttons]]` and override any
+  generic metadata label; raw HID key bindings are rendered as human names
+  (`Keypad +`, `Keypad -`, …) instead of `Raw(87)`/`Raw(86)`.
+
+Physical verification record: `lxhub-gui --diagnose-device` gives a read-only
+hardware probe (model IDs, DPI, polling rate, profiles, physical button →
+action list, visual/hotspot status) for attaching to bug reports. Demo/Xvfb
+runs and unit tests are simulated and do not replace a physical G502 X check;
+the blocked hardware verification card tracks that remaining gate.
+
 **Matching:** descriptor `usb_pids` / `wireless_pids` are compared with the
 G HUB index `modelIds` (hex, leading zeros ignored), supplemented by normalized
 depot/display-name matching and verified variant aliases:
@@ -48,7 +75,7 @@ downloads `index.json` from `https://assets.openlogi.org` (override
 the index, resolves `device_image`/`device_side`/`image_metadata` through the
 depot manifest, validates PNG/WebP/JPEG headers and dimensions (≤ 8192 px),
 stores `provenance.json` with source URL, depot, matched modelIds, file hashes
-and the notice that cached Logitech assets are NOT part of LX-Hub and remain
+and the notice that cached Logitech assets are NOT part of LX-Hub-Next and remain
 subject to Logitech's terms. Packs install atomically (staging dir + rename).
 The cached `index.json` is used as an offline fallback; already cached packs
 are served without network (`--if-missing`).
@@ -115,14 +142,15 @@ for all RGB keyboards (zone and per-key modes).
     Proteus Spectrum, G903 HERO, G305, GPX, GPX 2, G203, G403, G703.
   - `g-pro-wireless`: 7/8 markers — button 6 lives on `device_bottom`
     (underside view not rendered) → partial, task open.
-  - `g604-lightspeed`: 13/15 markers — buttons 14/15 have no G HUB marker →
-    partial, task open.
-  - MX family (`mx-anywhere-3s`, `mx-master-3`, `mx-vertical`): G HUB metadata
-    uses control slot ids (`c82`, `c196`, `thumb_wheel_adapter`, gesture pad)
-    rather than G-numbers, so no hotspots are generated (no guessed positions);
-    the real render is still shown with button names from `[[buttons]]`.
-    `mx-master-3s` uses its bundled CC BY 4.0 photo with 7 calibrated hotspots.
-    → tasks open.
+  - `g604-lightspeed`: 15/15 coverage after mapping `scroll1`/`scroll2` to
+    buttons 15/14 from `device_image` (physical verification still pending).
+  - MX family (`mx-anywhere-3s`, `mx-master-3`, `mx-vertical`): named control
+    slots are mapped to physical buttons via descriptor labels (middle/mode
+    shift/forward/back/gesture/DPI); scroll/thumb-wheel assignments are not
+    physical button hotspots. Left/right primary buttons remain without G HUB
+    metadata markers (shown in the button list instead of invented hotspots);
+    `mx-master-3s` continues to use its bundled CC BY 4.0 photo with 7
+    calibrated hotspots. → partial, tasks open.
 - **Visual verification performed on the running app (Xvfb, real binary,
   1600×1000):** G502 HERO (LEDs + logo aligned after mask refinement), G502 X,
   G502 X LIGHTSPEED, G502 X PLUS (front+side hotspots, all labels semantic,
@@ -134,10 +162,11 @@ for all RGB keyboards (zone and per-key modes).
   1180×760) showed masks/hotspots staying registered.
 - **Remaining open items (also Kanban `lx-hub-next`, left open — not marked
   complete):**
-  1. MX-family physical button → HID++ button mapping (map G HUB `c…`/gesture
-     slots to our button ids; needs hardware/event verification).
-  2. GPW bottom-button hotspot (needs bottom view support) and G604 buttons
-     14/15 marker mapping.
+  1. Physical G502 X verification of startup detection, reconnects, 11 button
+     labels/assignments and icon in KDE (blocked: no physical device attached
+     in this environment; use `--diagnose-device` output and the blocked card).
+  2. MX-family left/right primary-button G HUB markers and GPW bottom-button
+     hotspot (needs bottom view support).
   3. Hardware-in-the-loop verification of mask coordinates/zone order on
      physical devices (no physical Logitech hardware attached to this
      environment): G502 X PLUS segment spacing, G203 contour halves, keyboard

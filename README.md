@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="website/logo.svg" width="140" alt="LX-Hub logo" />
+<img src="website/logo.svg" width="140" alt="LX-Hub-Next logo" />
 
-# LX-Hub
+# LX-Hub-Next
 
 **A native, clean-room Logitech G HUB alternative for Linux — Rust + Tauri v2.**
 
@@ -12,7 +12,7 @@
 
 </div>
 
-LX-Hub controls supported Logitech HID++ 2.0 / 4.2 mice, audio devices (headsets and microphones through PipeWire with a managed filter-chain EQ graph), and G-series keyboards directly on Linux — no proprietary daemon, no cloud account and no background telemetry. It ships a fast CLI (`lxhub`) and a native **Tauri v2** desktop app (`lxhub-gui`) with a 3-pane hardware-studio layout.
+LX-Hub-Next controls supported Logitech HID++ 2.0 / 4.2 mice, audio devices (headsets and microphones through PipeWire with a managed filter-chain EQ graph), and G-series keyboards directly on Linux — no proprietary daemon, no cloud account and no background telemetry. It ships a fast CLI (`lxhub`) and a native **Tauri v2** desktop app (`lxhub-gui`) with a 3-pane hardware-studio layout.
 
 ## Instalacja jedną komendą (Garuda Linux / Arch)
 
@@ -39,14 +39,14 @@ Polska instrukcja krok po kroku: [`docs/instalacja.md`](docs/instalacja.md). Pak
 - **DPI ruler** — interactive sensitivity-stage editor with draggable glowing nodes across the sensor's full range, default and sniper markers, numeric steppers, and per-stage add/remove/reset controls.
 - **Polling rate** — read and set supported rates through `AdjustableReportRate` (`0x8060`) and extended report rate (`0x8061`), from 125 Hz up to 1000 Hz on most gaming mice and up to 2000 Hz where the descriptor/device supports it.
 - **Assignments & G-Shift** — editable Primary and G-Shift layers covering mouse buttons/clicks, media keys, keyboard combos and hardware DPI/profile actions. Macro action tokens can be stored, but macro playback is not wired yet.
-- **Onboard profiles** — read, decode, copy, export, import, auto-initialize empty slots, back up, restore and encode profile formats 2, 3 and 4 (CRC-16/CCITT-FALSE, sector read/write). Exported profiles use a native LX-Hub file, with `.g502profile` import support.
+- **Onboard profiles** — read, decode, copy, export, import, auto-initialize empty slots, back up, restore and encode profile formats 2, 3 and 4 (CRC-16/CCITT-FALSE, sector read/write). Exported profiles use a native LX-Hub-Next file, with `.g502profile` import support.
 - **Audio & PipeWire** — 5-band equalizer matching Logitech G HUB's curve (`80 / 240 / 750 / 2200 / 6600 Hz`, bipolar `-12` to `+12 dB`) applied through a managed per-device PipeWire filter-chain graph. Explicit sink/source routing, playback volume/mute, sidetone, microphone gain/mute and supported auto-sleep controls are available; a `pactl` PipeWire/PulseAudio mixer fallback covers controls not exposed over HID++ and devices without a HID++ interface.
 - **G-series keyboards** — HID++ Game Mode (`0x4522`), G-Keys (`0x8010`), M-Keys (`0x8020`), brightness/effects through `ColorLedEffects` (`0x8070`) and basic per-key RGB through `0x8081`, shown only when the device exposes the capability. Protocol handlers are covered by mock-transport tests; physical-hardware verification varies by model.
 - **Strict capability-driven UI** — unsupported controls are hidden instead of being faked. Lighting is hidden when neither RGB zones nor per-key RGB are exposed, battery when `!has_battery`, G-Shift when `!has_gshift`, and keyboard/audio controls follow live or descriptor capabilities.
 - **Universal device asset manager & live lighting preview** — real Logitech G HUB device renders, button marker metadata and model-specific RGB zone masks drive every visual surface. The app fetches packs at the user's request from the OpenLogi asset mirror (`https://assets.openlogi.org`, validated by size/SHA-256 and image dimensions) into a per-user cache (`$XDG_DATA_HOME/lxhub/assets`) or imports them from a local G HUB installation, serves them offline through a restricted `lxasset://` protocol, and never redistributes them in source or release artifacts. Each RGB zone has an original mask aligned to the physical light guide; the preview paints per-zone colour, brightness, effect and period (off, static, breathing, cycle, wave) at a throttled 30 fps loop, clicking a lit area selects that zone, and SVG/PNG masks scale with the device box so window resizing never drifts. Button pages show real front + side renders with clickable hotspots taken from Logitech's button metadata; keyboards use the same engine on their Lighting page. Devices without physical lighting never show the tab. Settings → Device visuals offers **Refresh asset packs** and **Import** from a local G HUB depot/extracted folder; proxy/offline use is supported after the first sync. Models whose markers or lighting zones still need hardware verification keep `partial` status and are tracked in [`docs/device-assets.md`](docs/device-assets.md).
 - **Localization** — English is the default interface language; Polish is available from a persistent switcher (saved under `lxhub.language`).
 - **Automation & live lighting** — animated effects driven by color wave, DPI state, PipeWire screen/audio sampling and a Valve GSI HTTP server on `127.0.0.1`. Rules can match the GSI game name to switch onboard profiles or lighting; focused-window detection is not wired yet, so process and Steam app ID triggers are schema-only and disabled in the UI.
-- **Macro library, recorder & Button Spy** — local macro library, step editor, key/mouse binding storage, passive input recording and physical-button Button Spy. **Macro playback and input grabbing are not implemented yet**; saved macros and button bindings are not executed by LX-Hub, and uinput injection is not wired to a playback engine.
+- **Macro library, recorder & Button Spy** — local macro library, step editor, key/mouse binding storage, passive input recording and physical-button Button Spy. **Macro playback and input grabbing are not implemented yet**; saved macros and button bindings are not executed by LX-Hub-Next, and uinput injection is not wired to a playback engine.
 - **Updates & notifications** — an opt-in button checks GitHub Releases only when clicked; no background update polling. It reports precise errors, shows the release notes, selects the package for the system architecture and installation type, updates AppImage installs in place after SHA-256 verification, and prints the correct package-manager command for deb, RPM, AUR and source installs. Optional freedesktop desktop notifications via D-Bus announce profile and DPI stage changes.
 - **Diagnostics** — privacy-safe hardware / HID++ / udev report with one-click copy; no serial numbers or raw descriptor dumps.
 - **Modular TOML descriptors** — devices live in `devices/*.toml` (mice), `devices/audio/*.toml` (audio) and `devices/keyboards/*.toml` (keyboards); add a supported model without touching core code.
@@ -87,7 +87,7 @@ All descriptors use Logitech vendor ID `0x046d`. Polling rates come from each fi
 | Logitech MX Anywhere 3S | `devices/mx-anywhere-3s.toml` | — | `0xb037` / `0xc548` | 6 | 200–8,000 | 1 | — | Yes | SmartShift |
 | Logitech MX Vertical | `devices/mx-vertical.toml` | `0xc08a` | `0x407b` / `0xc52b` | 4 | 200–4,000 | 1 | — | Yes | — |
 
-> Multi-interface mice expose several hidraw nodes; LX-Hub parses each `device/report_descriptor` and only binds the node that carries the HID++ vendor usage page (`0xFF00`, reports `0x10`/`0x11`).
+> Multi-interface mice expose several hidraw nodes; LX-Hub-Next parses each `device/report_descriptor` and only binds the node that carries the HID++ vendor usage page (`0xFF00`, reports `0x10`/`0x11`).
 
 ### Audio
 
@@ -102,7 +102,7 @@ The five headsets expose a 5-band equalizer (`80 / 240 / 750 / 2200 / 6600 Hz`, 
 | Logitech G733 LIGHTSPEED | `devices/audio/g733-lightspeed.toml` | Headset | `0x0ab5` | Yes | 5-band | Yes | Yes | Yes | No |
 | Logitech G935 Wireless | `devices/audio/g935-wireless.toml` | Headset | `0x0a87` | Yes | 5-band | Yes | Yes | Yes | No |
 
-> G PRO X 2 LIGHTSPEED battery, sidetone and auto-sleep live behind Logitech's 64-byte Centurion bridge protocol (`0x51`), which LX-Hub does not speak; only the PipeWire-backed equalizer and mixer microphone controls are advertised.
+> G PRO X 2 LIGHTSPEED battery, sidetone and auto-sleep live behind Logitech's 64-byte Centurion bridge protocol (`0x51`), which LX-Hub-Next does not speak; only the PipeWire-backed equalizer and mixer microphone controls are advertised.
 
 ### Keyboards
 
@@ -144,18 +144,18 @@ See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the full breakdown.
 
 ### Prebuilt packages (GitHub Releases)
 
-Every tagged release publishes `LX-Hub_<version>_amd64.AppImage`, a Debian
-package, an RPM package, a source archive, `SHA256SUMS.txt` and
+Every tagged release publishes `LX-Hub-Next_<version>_amd64.AppImage`, a Debian
+package, an RPM package, a source archive (`lx-hub-next-<version>-src.tar.gz`), `SHA256SUMS.txt` and
 `update-manifest.json` on the
 [Releases page](https://github.com/Atom-66/LX-Hub-Next/releases):
 
 ```bash
-# Debian / Ubuntu
-sudo apt install ./LX-Hub_0.2.1_amd64.deb
+# Debian / Ubuntu (package name: lx-hub-next; installed desktop entry: lxhub-gui.desktop)
+sudo apt install ./LX-Hub-Next_0.6.0_amd64.deb
 # Fedora / openSUSE
-sudo dnf install ./LX-Hub-0.2.1-1.x86_64.rpm
+sudo dnf install ./LX-Hub-Next-0.6.0-1.x86_64.rpm
 # Portable AppImage (supports verified in-app updates)
-chmod +x LX-Hub_0.2.1_amd64.AppImage && ./LX-Hub_0.2.1_amd64.AppImage
+chmod +x LX-Hub-Next_0.6.0_amd64.AppImage && ./LX-Hub-Next_0.6.0_amd64.AppImage
 ```
 
 ### Arch Linux (AUR)
@@ -204,6 +204,12 @@ AppImage installs are downloaded to a temporary file, verified against the
 published SHA-256 and ELF header, and swapped in atomically before a restart;
 deb, RPM, AUR and source installs show the exact package-manager command.
 Configuration, profiles and other user data stay outside the replaced package.
+The deb/rpm/AppImage packages also ship the canonical `lxhub-gui.desktop` entry
+(Name=LX-Hub-Next, Icon=lxhub-gui, StartupWMClass=lxhub-gui, matching the GTK
+Wayland app id and X11 WM_CLASS); one-command installers remove legacy
+`pl.atomicmc.lxhub.desktop`/`LX-Hub.desktop` files and stale `/usr/local` copies,
+refresh desktop/icon/KDE caches and preserve user settings, profiles, autostart
+choice and asset cache.
 Errors are reported precisely (offline, GitHub unavailable, API rate limit,
 invalid repository, no releases, TLS certificate, invalid API response,
 missing compatible package, download/install failure) and logged without
@@ -269,10 +275,10 @@ The GUI also includes a development-only visual calibration overlay for mouse ho
 
 ## Privacy
 
-LX-Hub has **zero telemetry and zero analytics** and never contacts a network service for device control. Device visuals are resolved locally: bundled assets are limited to redistribution-compatible photographs and original masks (public domain/CC0, CC BY, CC BY-SA, credit recorded in the descriptor), while Logitech G HUB renders and button metadata are downloaded only when the user asks (Settings → Device visuals → Refresh asset packs, or CLI `--assets-sync`) or imported from a local G HUB installation (`--assets-import`), stored in the per-user cache and served offline from there. They are not shipped in git or release artifacts and remain subject to Logitech's terms. Runtime visuals require no network; the manual update checker contacts GitHub Releases and asset refresh contacts the asset mirror only on explicit user action. Optional desktop notifications use the local freedesktop D-Bus service, the Valve GSI server binds to `127.0.0.1` only, and audio/lighting integrations operate through local PipeWire on the same machine. See [`NOTICE.md`](NOTICE.md).
+LX-Hub-Next has **zero telemetry and zero analytics** and never contacts a network service for device control. Device visuals are resolved locally: bundled assets are limited to redistribution-compatible photographs and original masks (public domain/CC0, CC BY, CC BY-SA, credit recorded in the descriptor), while Logitech G HUB renders and button metadata are downloaded only when the user asks (Settings → Device visuals → Refresh asset packs, or CLI `--assets-sync`) or imported from a local G HUB installation (`--assets-import`), stored in the per-user cache and served offline from there. They are not shipped in git or release artifacts and remain subject to Logitech's terms. Runtime visuals require no network; the manual update checker contacts GitHub Releases and asset refresh contacts the asset mirror only on explicit user action. Optional desktop notifications use the local freedesktop D-Bus service, the Valve GSI server binds to `127.0.0.1` only, and audio/lighting integrations operate through local PipeWire on the same machine. See [`NOTICE.md`](NOTICE.md).
 
 ## License & non-affiliation
 
-LX-Hub is free software licensed under **GPL-3.0-or-later** (see [`LICENSE`](LICENSE)).
+LX-Hub-Next is free software licensed under **GPL-3.0-or-later** (see [`LICENSE`](LICENSE)).
 
-LX-Hub is an independent project by **ATOM (Atom-66)** and is **not affiliated with, endorsed by, or sponsored by Logitech** or **Valve**. "Logitech", "G", "LIGHTSPEED", "G502" and "G HUB" are trademarks of their respective owners; "Steam" is a trademark of Valve Corporation. See [`NOTICE.md`](NOTICE.md) for details.
+LX-Hub-Next is an independent project by **ATOM (Atom-66)** and is **not affiliated with, endorsed by, or sponsored by Logitech** or **Valve**. "Logitech", "G", "LIGHTSPEED", "G502" and "G HUB" are trademarks of their respective owners; "Steam" is a trademark of Valve Corporation. See [`NOTICE.md`](NOTICE.md) for details.

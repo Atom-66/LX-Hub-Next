@@ -1,4 +1,4 @@
-//! XDG Autostart support for "Start LX-Hub at login".
+//! XDG Autostart support for "Start LX-Hub-Next at login".
 //!
 //! On Linux this writes/removes `~/.config/autostart/pl.atomicmc.lxhub.desktop`.
 //! The entry launches the current executable with `--hidden`, so the window
@@ -86,7 +86,7 @@ Terminal=false\n\
 Categories=Utility;\n\
 X-GNOME-Autostart-enabled=true\n",
         name = lxhub_core::APP_NAME,
-        icon = lxhub_core::APP_ID,
+        icon = lxhub_core::APP_ICON,
     )
 }
 
@@ -96,8 +96,8 @@ mod tests {
     use std::fs;
 
     fn temp_home(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir()
-            .join(format!("lxhub-autostart-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("lxhub-autostart-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir
     }

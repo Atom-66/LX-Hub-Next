@@ -53,11 +53,14 @@ fn nonempty(value: &str) -> &str {
 /// Renders the diagnostics report as plain text.
 pub fn build_report(input: &ReportInput) -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "LX-Hub Next diagnostics v{}", input.app_version);
+    let _ = writeln!(out, "LX-Hub-Next diagnostics v{}", input.app_version);
     let _ = writeln!(out, "hidraw nodes discovered : {}", input.total_nodes);
     let _ = writeln!(out, "Logitech HID++ nodes    : {}", input.hidpp_nodes);
-    let _ = writeln!(out, "Device descriptors      : {} loaded", input.registry_count);
-
+    let _ = writeln!(
+        out,
+        "Device descriptors      : {} loaded",
+        input.registry_count
+    );
     match input.device {
         Some(dev) => write_device(&mut out, dev, input),
         None => {
@@ -84,7 +87,11 @@ fn write_device(out: &mut String, dev: &DeviceSnapshot, input: &ReportInput) {
         nonempty(&dev.model_id),
         nonempty(&dev.device_name)
     );
-    let _ = writeln!(out, "Connection              : {}", nonempty(&dev.connection));
+    let _ = writeln!(
+        out,
+        "Connection              : {}",
+        nonempty(&dev.connection)
+    );
     let _ = writeln!(out, "Firmware                : {}", nonempty(&dev.firmware));
     let _ = writeln!(
         out,
@@ -117,9 +124,17 @@ fn write_device(out: &mut String, dev: &DeviceSnapshot, input: &ReportInput) {
         dev.current_dpi,
         dev.active_stage + 1
     );
-    let _ = writeln!(out, "Polling rate            : {} Hz", dev.current_rate.as_hz());
+    let _ = writeln!(
+        out,
+        "Polling rate            : {} Hz",
+        dev.current_rate.as_hz()
+    );
     if caps.has_battery {
-        let _ = writeln!(out, "Battery                 : {}", nonempty(&dev.battery_text));
+        let _ = writeln!(
+            out,
+            "Battery                 : {}",
+            nonempty(&dev.battery_text)
+        );
     } else {
         let _ = writeln!(out, "Battery                 : not advertised");
     }
@@ -163,7 +178,11 @@ mod tests {
             hidpp_nodes: 1,
             registry_count: 1,
             device: snapshot,
-            features: vec![FeatureLine { id: 0x0005, name: "DeviceName", present: true }],
+            features: vec![FeatureLine {
+                id: 0x0005,
+                name: "DeviceName",
+                present: true,
+            }],
             profile_sectors: vec![0x0001, 0x0002],
             onboard_format: Some((4, 255, 5)),
         }
@@ -186,7 +205,7 @@ mod tests {
         snapshot.capabilities.has_battery = true;
 
         let report = build_report(&input_with(Some(&snapshot)));
-        assert!(report.contains("LX-Hub Next diagnostics v9.9.9"));
+        assert!(report.contains("LX-Hub-Next diagnostics v9.9.9"));
         assert!(report.contains("g502x-plus (Logitech G502 X PLUS)"));
         assert!(report.contains("Current DPI             : 1600"));
         assert!(report.contains("Polling rate            : 1000 Hz"));

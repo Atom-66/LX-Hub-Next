@@ -1,6 +1,6 @@
-# Contributing to LX-Hub Next
+# Contributing to LX-Hub-Next
 
-LX-Hub Next is a native Logitech HID++ control panel for Linux, written in Rust with a Tauri v2 desktop app. Contributions are welcome in English: code, comments, commit messages, and documentation.
+LX-Hub-Next is a native Logitech HID++ control panel for Linux, written in Rust with a Tauri v2 desktop app. Contributions are welcome in English: code, comments, commit messages, and documentation.
 
 ## Prerequisites
 

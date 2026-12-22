@@ -1,4 +1,4 @@
-# LX-Hub website design system
+# LX-Hub-Next website design system
 
 The site is a static, self-contained `website/` directory (no build step, no package manifest).
 It follows the shared **Atomic Visual System v3 — "Matte Technical"** language: flat matte

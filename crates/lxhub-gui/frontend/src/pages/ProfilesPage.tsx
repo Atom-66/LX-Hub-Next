@@ -256,7 +256,7 @@ export function ProfilesPage() {
             <div className="border-t border-line pt-4">
               <div className="text-xs font-medium text-ink">{t("Import profile")}</div>
               <p className="mt-0.5 text-[11px] text-inkFaint">
-                {t("Accepts LX-Hub JSON or compatible .g502profile summary files.")}
+                {t("Accepts LX-Hub-Next JSON or compatible .g502profile summary files.")}
               </p>
               <select
                 aria-label={t("Import target slot")}

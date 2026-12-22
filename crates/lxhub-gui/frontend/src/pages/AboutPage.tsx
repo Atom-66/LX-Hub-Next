@@ -11,7 +11,7 @@ export function AboutPage() {
   const info = state.bootstrap;
 
   const rows: Array<{ label: string; value: string }> = [
-    { label: t("Application"), value: info?.appName ?? "LX-Hub" },
+    { label: t("Application"), value: info?.appName ?? "LX-Hub-Next" },
     { label: t("Version"), value: info?.appVersion ?? "0.1.0" },
     { label: t("App ID"), value: info?.appId ?? "pl.atomicmc.lxhub" },
     { label: t("Maintainer"), value: info?.maintainer ?? "ATOM (Atom-66)" },
@@ -42,7 +42,7 @@ export function AboutPage() {
         <Card>
           <SectionTitle icon={<ShieldCheck size={16} />} title={t("Clean-room")} />
           <p className="text-[11px] leading-relaxed text-inkMuted">
-            {t("Every line of LX-Hub is written from scratch. Public HID++ 2.0/4.2 wire-format notes, USB VID/PID tables and onboard-memory layouts are used only for interoperability.")}
+            {t("Every line of LX-Hub-Next is written from scratch. Public HID++ 2.0/4.2 wire-format notes, USB VID/PID tables and onboard-memory layouts are used only for interoperability.")}
           </p>
         </Card>
       </LeftPanel>
@@ -50,11 +50,11 @@ export function AboutPage() {
       <Stage>
         <div className="flex flex-1 flex-col items-center justify-center gap-6 px-10 py-10 text-center">
           <div className="grid h-20 w-20 place-items-center rounded-[28px] border border-accent/30 bg-accent/10 shadow-glow">
-            <img src="/logo.svg" alt="LX-Hub" className="h-12 w-auto" />
+            <img src="/logo.svg" alt="LX-Hub-Next" className="h-12 w-auto" />
           </div>
           <div>
             <h1 className="text-3xl font-bold tracking-tight text-ink">
-              {info?.appName ?? "LX-Hub"}
+              {info?.appName ?? "LX-Hub-Next"}
             </h1>
             <p className="mt-1 font-mono text-xs text-inkFaint">
               v{info?.appVersion ?? "0.1.0"} · {info?.appId ?? "pl.atomicmc.lxhub"}

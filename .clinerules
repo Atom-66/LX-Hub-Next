@@ -1,4 +1,4 @@
-# LX-Hub Next — Engineering Workflow Rules
+# LX-Hub-Next — Engineering Workflow Rules
 
 ## Clean-room & Licensing
 - All Rust and frontend (Tauri v2 / TypeScript / CSS) source code in this workspace is written from scratch. Never copy/paste source code from external repositories.

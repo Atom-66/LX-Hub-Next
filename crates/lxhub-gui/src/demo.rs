@@ -12,9 +12,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use lxhub_core::{
-    BatteryReading, BatteryStatus, ButtonAction, ButtonAssignment, DpiLevel,
-    KeyboardBinding, Key, KeyModifiers, LightingConfig, LightingEffect, MediaKey, MouseAction,
-    PollingRate, Profile,
+    BatteryReading, BatteryStatus, ButtonAction, ButtonAssignment, DpiLevel, Key, KeyModifiers,
+    KeyboardBinding, LightingConfig, LightingEffect, MediaKey, MouseAction, PollingRate, Profile,
 };
 use lxhub_devices::DeviceRegistry;
 
@@ -44,7 +43,6 @@ struct DemoWorker {
     emitter: Emitter,
     model_id: String,
     opened: bool,
-    announced: bool,
     snapshot: DeviceSnapshot,
     profiles: Vec<Profile>,
     active: u8,
@@ -55,7 +53,11 @@ struct DemoWorker {
 impl DemoWorker {
     fn new(emitter: Emitter, model: String) -> Self {
         let registry = DeviceRegistry::load_default().ok();
-        let requested = if model.is_empty() { DEFAULT_MODEL.to_string() } else { model };
+        let requested = if model.is_empty() {
+            DEFAULT_MODEL.to_string()
+        } else {
+            model
+        };
         let find_mouse = |id: &str| {
             registry
                 .as_ref()
@@ -79,8 +81,14 @@ impl DemoWorker {
             .as_ref()
             .and_then(|d| d.capabilities().ok())
             .unwrap_or_default();
-        let model_id = descriptor.as_ref().map(|d| d.id.clone()).unwrap_or_else(|| "demo-mouse".into());
-        let model_name = descriptor.as_ref().map(|d| d.name.clone()).unwrap_or_else(|| "Demo Mouse".into());
+        let model_id = descriptor
+            .as_ref()
+            .map(|d| d.id.clone())
+            .unwrap_or_else(|| "demo-mouse".into());
+        let model_name = descriptor
+            .as_ref()
+            .map(|d| d.name.clone())
+            .unwrap_or_else(|| "Demo Mouse".into());
         let visual = descriptor
             .as_ref()
             .and_then(crate::assets::effective_visual);
@@ -118,14 +126,21 @@ impl DemoWorker {
         }
         let max_profiles = capabilities.onboard_profiles.max(1);
         let connection = match descriptor.as_ref() {
-            Some(d) if !d.wireless_pids.is_empty() || !d.receiver_pids.is_empty() => "LIGHTSPEED · demo",
+            Some(d) if !d.wireless_pids.is_empty() || !d.receiver_pids.is_empty() => {
+                "LIGHTSPEED · demo"
+            }
             Some(_) => "USB · demo",
             None => "demo",
         }
         .to_string();
 
         let profile_spots = profile_spots(&spots, &button_defs);
-        let profiles = default_profiles(&model_id, &profile_spots, capabilities.has_gshift, max_profiles);
+        let profiles = default_profiles(
+            &model_id,
+            &profile_spots,
+            capabilities.has_gshift,
+            max_profiles,
+        );
         let active = 0u8;
 
         let snapshot = DeviceSnapshot {
@@ -136,7 +151,10 @@ impl DemoWorker {
             connection,
             firmware: "43.01.0007 · 14.02.0000".into(),
             capabilities,
-            battery: Some(BatteryReading { percent: Some(78), status: BatteryStatus::Discharging }),
+            battery: Some(BatteryReading {
+                percent: Some(78),
+                status: BatteryStatus::Discharging,
+            }),
             battery_text: "78% · discharging".into(),
             photo_url,
             spots,
@@ -157,7 +175,6 @@ impl DemoWorker {
             emitter,
             model_id,
             opened: false,
-            announced: false,
             snapshot,
             profiles,
             active,
@@ -173,7 +190,10 @@ impl DemoWorker {
     }
 
     fn toast(&self, message: impl Into<String>, error: bool) {
-        self.emit(Event::Toast { message: message.into(), error });
+        self.emit(Event::Toast {
+            message: message.into(),
+            error,
+        });
     }
 
     fn run(mut self, rx: Receiver<Command>) {
@@ -194,16 +214,13 @@ impl DemoWorker {
     }
 
     fn refresh_devices(&mut self) {
-        if !self.announced {
-            self.announced = true;
-            self.emit(Event::Devices(vec![DeviceEntry {
-                path: DEMO_PATH.into(),
-                short: self.model_id.clone(),
-                label: format!("{DEMO_PATH} · demo · {}", self.snapshot.model_name),
-                accessible: true,
-                supported: true,
-            }]));
-        }
+        self.emit(Event::Devices(vec![DeviceEntry {
+            path: DEMO_PATH.into(),
+            short: self.model_id.clone(),
+            label: format!("{DEMO_PATH} · demo · {}", self.snapshot.model_name),
+            accessible: true,
+            supported: true,
+        }]));
         if !self.opened {
             self.open();
         }
@@ -214,7 +231,10 @@ impl DemoWorker {
         self.emit(Event::Busy(true));
         self.apply_active_profile();
         self.emit(Event::Snapshot(self.snapshot.clone()));
-        self.emit(Event::Profiles { profiles: self.profiles.clone(), active: self.active });
+        self.emit(Event::Profiles {
+            profiles: self.profiles.clone(),
+            active: self.active,
+        });
         self.emit(Event::Busy(false));
     }
 
@@ -229,7 +249,9 @@ impl DemoWorker {
 
     /// Mirrors the active profile into the snapshot (stages, bindings, rate).
     fn apply_active_profile(&mut self) {
-        let Some(profile) = self.active_profile().cloned() else { return };
+        let Some(profile) = self.active_profile().cloned() else {
+            return;
+        };
         self.snapshot.active_profile_slot = self.active;
         self.snapshot.active_profile_name = profile.name.clone();
         self.snapshot.active_stage = profile.active_dpi;
@@ -244,7 +266,10 @@ impl DemoWorker {
 
     fn publish_profiles(&mut self) {
         self.apply_active_profile();
-        self.emit(Event::Profiles { profiles: self.profiles.clone(), active: self.active });
+        self.emit(Event::Profiles {
+            profiles: self.profiles.clone(),
+            active: self.active,
+        });
     }
 
     fn publish_both(&mut self) {
@@ -261,18 +286,22 @@ impl DemoWorker {
             Command::Shutdown => {}
             Command::RefreshDevices | Command::SelectDevice(_) => {
                 // The UI sends RefreshDevices on startup (and after device
-                // switches); re-publish the demo device every time so a late
-                // listener always receives the full snapshot + profile list.
+                // switches); re-publish the full demo device state every time
+                // so a late listener always receives devices, snapshot and
+                // profiles in a deterministic order.
                 self.opened = false;
                 self.refresh_devices();
             }
+            Command::AssetsReady { .. } => {}
             Command::SetDpi(dpi) => {
                 let dpi = clamp_dpi(self.snapshot.capabilities.dpi, dpi);
                 self.snapshot.current_dpi = dpi;
                 self.emit(Event::Snapshot(self.snapshot.clone()));
             }
             Command::SetActiveStage(index) => {
-                let Some(profile) = self.active_profile_mut() else { return };
+                let Some(profile) = self.active_profile_mut() else {
+                    return;
+                };
                 if usize::from(index) < profile.dpi_levels.len() {
                     profile.active_dpi = index;
                 }
@@ -280,7 +309,9 @@ impl DemoWorker {
             }
             Command::EditStageDpi { stage, dpi } => {
                 let dpi = clamp_dpi(self.snapshot.capabilities.dpi, dpi);
-                let Some(profile) = self.active_profile_mut() else { return };
+                let Some(profile) = self.active_profile_mut() else {
+                    return;
+                };
                 if let Some(level) = profile.dpi_levels.get_mut(usize::from(stage)) {
                     level.x = dpi;
                     level.y = dpi;
@@ -344,14 +375,22 @@ impl DemoWorker {
                 self.publish_profiles();
                 self.emit(Event::Snapshot(self.snapshot.clone()));
             }
-            Command::AssignAction { button, layer, token } => {
+            Command::AssignAction {
+                button,
+                layer,
+                token,
+            } => {
                 let Some(action) = token_to_action(&token) else {
                     self.toast(format!("Unknown action token: {token}"), true);
                     return;
                 };
                 self.assign(button, layer, action);
             }
-            Command::AssignKeybind { button, layer, binding } => {
+            Command::AssignKeybind {
+                button,
+                layer,
+                binding,
+            } => {
                 self.assign(button, layer, ButtonAction::Keyboard(binding));
             }
             Command::ActivateProfile(slot) => {
@@ -361,11 +400,17 @@ impl DemoWorker {
                 }
             }
             Command::CreateProfile(name) => {
-                if let Some(slot) = (0..self.max_profiles).find(|slot| !self.profiles.iter().any(|p| p.index == *slot)) {
+                if let Some(slot) = (0..self.max_profiles)
+                    .find(|slot| !self.profiles.iter().any(|p| p.index == *slot))
+                {
                     let base = self.default_profiles();
                     let mut profile = base.first().cloned().unwrap_or_default();
                     profile.index = slot;
-                    profile.name = if name.trim().is_empty() { format!("Profile {}", slot + 1) } else { name.trim().to_string() };
+                    profile.name = if name.trim().is_empty() {
+                        format!("Profile {}", slot + 1)
+                    } else {
+                        name.trim().to_string()
+                    };
                     profile.active_dpi = 0;
                     self.profiles.push(profile);
                     self.profiles.sort_by_key(|p| p.index);
@@ -389,7 +434,8 @@ impl DemoWorker {
                 self.toast("Profile deleted", false);
             }
             Command::CopyProfile { source, target } => {
-                let Some(mut copy) = self.profiles.iter().find(|p| p.index == source).cloned() else {
+                let Some(mut copy) = self.profiles.iter().find(|p| p.index == source).cloned()
+                else {
                     return;
                 };
                 copy.index = target;
@@ -421,7 +467,10 @@ impl DemoWorker {
                 self.toast("Default profiles restored", false);
             }
             Command::RefreshProfiles => self.publish_profiles(),
-            Command::Backup(_) | Command::Restore(_) | Command::ExportProfile { .. } | Command::ImportProfile { .. } => {
+            Command::Backup(_)
+            | Command::Restore(_)
+            | Command::ExportProfile { .. }
+            | Command::ImportProfile { .. } => {
                 self.toast("Profile files are not written by the demo device", false);
             }
             Command::SetSmartShift { mode, threshold } => {
@@ -438,7 +487,10 @@ impl DemoWorker {
                 if self.snapshot.capabilities.rgb_zones == 0 {
                     self.toast("this model has no RGB lighting", true);
                 } else if zone >= self.snapshot.capabilities.rgb_zones {
-                    self.toast(format!("zone {} is not present on this model", zone + 1), true);
+                    self.toast(
+                        format!("zone {} is not present on this model", zone + 1),
+                        true,
+                    );
                 } else {
                     // Lighting is applied immediately on the virtual device; the UI keeps
                     // its own managed colour/effect selection, so a short confirmation is enough.
@@ -448,7 +500,7 @@ impl DemoWorker {
             Command::RefreshAudio => self.emit(Event::Snapshot(self.snapshot.clone())),
             Command::BuildDiagnostics => {
                 let text = format!(
-                    "LX-Hub demo device report\nmodel: {} ({})\nconnection: virtual demo transport\nfirmware: {}\nprofiles: {} / {} slots\nDPI stages: {}\npolling rates: {}\n",
+                    "LX-Hub-Next demo device report\nmodel: {} ({})\nconnection: virtual demo transport\nfirmware: {}\nprofiles: {} / {} slots\nDPI stages: {}\npolling rates: {}\n",
                     self.snapshot.model_name,
                     self.model_id,
                     self.snapshot.firmware,
@@ -475,7 +527,11 @@ impl DemoWorker {
         let Some(profile) = self.profiles.iter_mut().find(|p| p.index == active) else {
             return;
         };
-        let list = if layer == 1 { &mut profile.gshift_buttons } else { &mut profile.buttons };
+        let list = if layer == 1 {
+            &mut profile.gshift_buttons
+        } else {
+            &mut profile.buttons
+        };
         if let Some(existing) = list.iter_mut().find(|b| b.button == button) {
             existing.action = action;
         } else {
@@ -564,7 +620,9 @@ fn default_profiles(
             }
             "DPI Up" => ButtonAction::Mouse(MouseAction::DpiUp),
             "DPI Down" => ButtonAction::Mouse(MouseAction::DpiDown),
-            "DPI Button" | "DPI Cycle" | "Speed Switch" => ButtonAction::Mouse(MouseAction::DpiCycle),
+            "DPI Button" | "DPI Cycle" | "Speed Switch" => {
+                ButtonAction::Mouse(MouseAction::DpiCycle)
+            }
             "Profile Cycle" => ButtonAction::Mouse(MouseAction::ProfileCycleUp),
             "Tilt Left" | "Scroll Left" => ButtonAction::Mouse(MouseAction::ScrollLeft),
             "Tilt Right" | "Scroll Right" => ButtonAction::Mouse(MouseAction::ScrollRight),
@@ -582,9 +640,7 @@ fn default_profiles(
         };
         primary.push(ButtonAssignment::new(button, action));
         let shifted_action = match spot.label.as_str() {
-            "Wheel Click" | "Wheel" | "Middle Click" => {
-                ButtonAction::Media(MediaKey::PlayPause)
-            }
+            "Wheel Click" | "Wheel" | "Middle Click" => ButtonAction::Media(MediaKey::PlayPause),
             "Back" | "Right Back" => ButtonAction::Media(MediaKey::Previous),
             "Forward" | "Right Front" => ButtonAction::Media(MediaKey::Next),
             "DPI Up" | "Profile Cycle" => ButtonAction::Mouse(MouseAction::ProfileCycleUp),
@@ -600,13 +656,21 @@ fn default_profiles(
         // Mice without a dedicated "DPI Shift" label still expose G-Shift on the
         // auxiliary DPI/speed button; never overwrite the primary left click.
         if let Some(index) = spots.iter().position(|spot| {
-            matches!(spot.label.as_str(), "DPI Button" | "DPI Cycle" | "Speed Switch")
+            matches!(
+                spot.label.as_str(),
+                "DPI Button" | "DPI Cycle" | "Speed Switch"
+            )
         }) {
             primary[index].action = ButtonAction::GShift;
         }
     }
 
-    let profile = |index: u8, name: &str, stages: Vec<DpiLevel>, rate: PollingRate, buttons: Vec<ButtonAssignment>, gshift: Vec<ButtonAssignment>| Profile {
+    let profile = |index: u8,
+                   name: &str,
+                   stages: Vec<DpiLevel>,
+                   rate: PollingRate,
+                   buttons: Vec<ButtonAssignment>,
+                   gshift: Vec<ButtonAssignment>| Profile {
         index,
         name: name.into(),
         dpi_levels: stages,
@@ -614,7 +678,10 @@ fn default_profiles(
         polling_rate: rate,
         buttons,
         gshift_buttons: gshift,
-        lighting: LightingConfig { brightness: 100, effect: LightingEffect::Off },
+        lighting: LightingConfig {
+            brightness: 100,
+            effect: LightingEffect::Off,
+        },
     };
 
     let profiles = [
@@ -635,7 +702,11 @@ fn default_profiles(
         profile(
             1,
             "Productivity",
-            vec![dpi_default(1000).with_default(), dpi_default(2000), dpi_default(4000)],
+            vec![
+                dpi_default(1000).with_default(),
+                dpi_default(2000),
+                dpi_default(4000),
+            ],
             PollingRate::Hz500,
             primary.clone(),
             shifted.clone(),
@@ -643,7 +714,11 @@ fn default_profiles(
         profile(
             2,
             "Editing",
-            vec![dpi_default(1200), dpi_default(2400).with_default(), dpi_default(4800)],
+            vec![
+                dpi_default(1200),
+                dpi_default(2400).with_default(),
+                dpi_default(4800),
+            ],
             PollingRate::Hz500,
             primary,
             shifted,
@@ -677,8 +752,17 @@ mod tests {
     #[test]
     fn demo_profiles_cover_real_slots_stages_and_layers() {
         let labels = [
-            "Left Click", "Right Click", "Wheel Click", "Back", "DPI Shift", "Forward",
-            "Tilt Left", "Tilt Right", "Profile Cycle", "DPI Up", "DPI Down",
+            "Left Click",
+            "Right Click",
+            "Wheel Click",
+            "Back",
+            "DPI Shift",
+            "Forward",
+            "Tilt Left",
+            "Tilt Right",
+            "Profile Cycle",
+            "DPI Up",
+            "DPI Down",
         ];
         let profiles = default_profiles("g502x", &test_spots(&labels), true, 5);
         assert_eq!(profiles.len(), 3);
@@ -690,7 +774,12 @@ mod tests {
         assert_eq!(first.dpi_levels.len(), 5);
         assert!(first.dpi_levels[0].is_default);
         assert!(first.dpi_levels.iter().any(|level| level.is_sniper));
-        assert!(first.buttons.iter().any(|b| b.action == ButtonAction::GShift));
+        assert!(
+            first
+                .buttons
+                .iter()
+                .any(|b| b.action == ButtonAction::GShift)
+        );
         assert!(!first.gshift_buttons.is_empty());
         for profile in &profiles {
             assert!(profile.dpi_levels.iter().all(|level| level.x == level.y));
@@ -700,17 +789,45 @@ mod tests {
 
     #[test]
     fn demo_profiles_follow_each_models_button_count() {
-        let labels5 = ["Left Click", "Right Click", "Wheel Click", "Back", "Forward"];
+        let labels5 = [
+            "Left Click",
+            "Right Click",
+            "Wheel Click",
+            "Back",
+            "Forward",
+        ];
         let profiles = default_profiles("g-pro-x-superlight", &test_spots(&labels5), false, 1);
         assert_eq!(profiles.len(), 1);
         assert_eq!(profiles[0].buttons.len(), 5);
-        assert!(profiles[0].buttons.iter().all(|b| b.action != ButtonAction::GShift));
-        assert!(profiles[0].buttons.iter().any(|b| b.action == ButtonAction::Mouse(MouseAction::Back)));
-        let labels6 = ["Left Click", "Right Click", "Wheel Click", "Back", "Forward", "DPI Button"];
+        assert!(
+            profiles[0]
+                .buttons
+                .iter()
+                .all(|b| b.action != ButtonAction::GShift)
+        );
+        assert!(
+            profiles[0]
+                .buttons
+                .iter()
+                .any(|b| b.action == ButtonAction::Mouse(MouseAction::Back))
+        );
+        let labels6 = [
+            "Left Click",
+            "Right Click",
+            "Wheel Click",
+            "Back",
+            "Forward",
+            "DPI Button",
+        ];
         let profiles = default_profiles("g203-lightsync", &test_spots(&labels6), false, 1);
         assert_eq!(profiles.len(), 1);
         assert_eq!(profiles[0].buttons.len(), 6);
-        assert!(profiles[0].buttons.iter().any(|b| b.action == ButtonAction::Mouse(MouseAction::DpiCycle)));
+        assert!(
+            profiles[0]
+                .buttons
+                .iter()
+                .any(|b| b.action == ButtonAction::Mouse(MouseAction::DpiCycle))
+        );
 
         // A DPI-only mouse with G-Shift keeps its left click intact and moves the
         // G-Shift layer onto the auxiliary DPI button instead.
@@ -739,7 +856,11 @@ mod tests {
         assert_eq!(worker.snapshot.capabilities.onboard_profiles, 5);
         assert_eq!(worker.profiles.len(), 3);
         assert_eq!(worker.snapshot.buttons.len(), 11);
-        let visual = worker.snapshot.visual.as_ref().expect("descriptor visual metadata");
+        let visual = worker
+            .snapshot
+            .visual
+            .as_ref()
+            .expect("descriptor visual metadata");
         assert_eq!(worker.snapshot.photo_url.is_some(), visual.has_photo());
         if let Some(photo) = worker.snapshot.photo_url.as_deref() {
             if photo.starts_with("lxasset://localhost/g502x-plus/front.") {
@@ -752,6 +873,34 @@ mod tests {
             }
         } else {
             assert_eq!(visual.status, lxhub_devices::VisualStatus::NeedsAsset);
+        }
+    }
+
+    #[test]
+    fn repeated_refresh_replays_devices_snapshot_and_profiles() {
+        use std::sync::{Arc, Mutex};
+        let counts = Arc::new(Mutex::new([0usize; 3]));
+        let captured = counts.clone();
+        let mut worker = DemoWorker::new(
+            Box::new(move |event| {
+                let mut counts = captured.lock().unwrap();
+                match event {
+                    Event::Devices(devices) if !devices.is_empty() => counts[0] += 1,
+                    Event::Snapshot(_) => counts[1] += 1,
+                    Event::Profiles { .. } => counts[2] += 1,
+                    _ => {}
+                }
+            }),
+            String::new(),
+        );
+        for round in 1..=2 {
+            worker.handle(Command::RefreshDevices);
+            let counts = counts.lock().unwrap();
+            assert_eq!(
+                *counts,
+                [round, round, round],
+                "RefreshDevices must replay devices, snapshot and profiles after listener subscription"
+            );
         }
     }
 
