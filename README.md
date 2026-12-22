@@ -14,6 +14,25 @@
 
 LX-Hub controls supported Logitech HID++ 2.0 / 4.2 mice, audio devices (headsets and microphones through PipeWire with a managed filter-chain EQ graph), and G-series keyboards directly on Linux — no proprietary daemon, no cloud account and no background telemetry. It ships a fast CLI (`lxhub`) and a native **Tauri v2** desktop app (`lxhub-gui`) with a 3-pane hardware-studio layout.
 
+## Instalacja jedną komendą (Garuda Linux / Arch)
+
+Bez klonowania repozytorium i bez ręcznego budowania:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Atom-66/LX-Hub-Next/main/scripts/install-garuda.sh | bash
+```
+
+Skrypt instaluje brakujące zależności pacmana, pobiera archiwum źródeł z GitHuba, buduje frontend i workspace w katalogu tymczasowym, uruchamia testy jednostkowe, instaluje `lxhub`/`lxhub-gui` do `/usr`, ikony, plik `.desktop`, regułę udev, licencję i zapisuje manifest w `/var/lib/lxhub/files.txt`, a następnie pobiera realne grafiki urządzeń do lokalnego cache. Aktualizacja = ponowne uruchomienie tej samej komendy.
+
+```bash
+# odinstalowanie (zostawia konfigurację i dane):
+/usr/share/lxhub/install-garuda.sh --uninstall --yes
+# odinstalowanie z konfiguracją, cache i danymi:
+/usr/share/lxhub/install-garuda.sh --uninstall --purge --yes
+```
+
+Polska instrukcja krok po kroku: [`docs/instalacja.md`](docs/instalacja.md). Pakiet AUR `lxhub-git` (PKGBUILD w `packaging/aur/`) pozostaje alternatywą.
+
 ## Features
 
 - **HID++ 2.0 / 4.2 transport** — clean-room short (7-byte) and long (20-byte) framing with `IRoot` / `IFeatureSet` discovery and request/response matching.
