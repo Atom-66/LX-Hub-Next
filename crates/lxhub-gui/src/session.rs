@@ -50,8 +50,19 @@ pub struct Session {
 impl Session {
     /// Opens a hidraw node, performs category-appropriate discovery, and probes
     /// capabilities.
+    #[allow(dead_code)]
     pub fn open(path: &str, registry: Option<&DeviceRegistry>) -> Result<Self, String> {
-        let mut session = Self::open_device(path, registry)?;
+        Self::open_with_audio(path, registry, &mut None)
+    }
+
+    /// Like [`Session::open`], but reattaches a preserved background audio
+    /// controller for this device path instead of recreating/restarting it.
+    pub fn open_with_audio(
+        path: &str,
+        registry: Option<&DeviceRegistry>,
+        preserved_audio: &mut Option<AudioControl>,
+    ) -> Result<Self, String> {
+        let mut session = Self::open_device(path, registry, preserved_audio)?;
         session.refresh_battery();
         Ok(session)
     }
@@ -82,7 +93,11 @@ impl Session {
         true
     }
 
-    fn open_device(path: &str, registry: Option<&DeviceRegistry>) -> Result<Self, String> {
+    fn open_device(
+        path: &str,
+        registry: Option<&DeviceRegistry>,
+        preserved_audio: &mut Option<AudioControl>,
+    ) -> Result<Self, String> {
         let info = discover_devices()
             .into_iter()
             .find(|node| node.path.display().to_string() == path);
@@ -152,6 +167,7 @@ impl Session {
                 connection,
                 model_id,
                 model_name,
+                preserved_audio,
             ));
         }
         if category.is_keyboard() {

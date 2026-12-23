@@ -32,6 +32,7 @@ use lxhub_audio::runtime::{
 use lxhub_audio::{AudioError, PactlMixer};
 use lxhub_core::{AudioCapabilities, EqPreset};
 use lxhub_hidpp::{HidppDevice, HidrawTransport};
+use serde::{Deserialize, Serialize};
 
 use crate::messages::DeviceSnapshot;
 
@@ -187,6 +188,24 @@ fn json_list_args(kind: &str) -> Vec<String> {
     ]
 }
 
+const EQ_STATE_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct StoredEqState {
+    #[serde(default)]
+    version: u32,
+    #[serde(default)]
+    gains: Vec<i8>,
+    #[serde(default = "default_auto_preamp")]
+    auto_preamp: bool,
+    #[serde(default)]
+    preamp_db: f32,
+}
+
+fn default_auto_preamp() -> bool {
+    true
+}
+
 /// Live audio state for one headset or microphone session.
 pub struct AudioControl {
     pid: u16,
@@ -214,6 +233,7 @@ pub struct AudioControl {
     pub selected_source: Option<String>,
     pub node_error: Option<String>,
     pub eq_error: Option<String>,
+    model_id: String,
     identity: Option<DeviceIdentity>,
     graph_helper: Option<PwCliHelper>,
     graph_node_id: Option<u32>,
@@ -257,6 +277,7 @@ impl AudioControl {
             selected_source: None,
             node_error: None,
             eq_error: None,
+            model_id: String::new(),
             identity: None,
             graph_helper: None,
             graph_node_id: None,
@@ -287,13 +308,26 @@ impl AudioControl {
             self.profile_key = sanitize_key(&format!("{model_id}-audio-eq"));
             self.graph_key = eq_key(&format!("{model_id}-{:04x}", self.pid));
         }
+        self.model_id = model_id.to_string();
         let Some(path) = self.profile_path() else {
             return;
         };
         match EqProfileStore::load_file(&path, self.eq.bands()) {
             Ok(store) => {
                 self.profiles = store;
-                if let Err(err) = self.sync_active_curve() {
+                let restored = match self.load_eq_state() {
+                    Ok(restored) => restored,
+                    Err(err) => {
+                        self.eq_error = Some(err);
+                        false
+                    }
+                };
+                let result = if restored {
+                    self.persist_eq()
+                } else {
+                    self.sync_active_curve()
+                };
+                if let Err(err) = result {
                     self.eq_error = Some(err);
                 }
             }
@@ -301,6 +335,11 @@ impl AudioControl {
                 self.eq_error = Some(format!("failed to load equalizer profiles: {err}"));
             }
         }
+    }
+
+    /// Whether this control was loaded for the given descriptor model id.
+    pub(crate) fn matches_model(&self, model_id: &str) -> bool {
+        self.model_id == model_id
     }
 
     /// Rediscovers PipeWire nodes and refreshes the matching sink/source lists.
@@ -407,6 +446,19 @@ impl AudioControl {
     /// Whether the live filter-chain graph is loaded and linked to a sink.
     pub fn eq_active(&self) -> bool {
         self.graph_active() && self.graph_link_ok
+    }
+
+    /// Test hook: simulate a loaded, linked filter-chain without PipeWire.
+    #[cfg(test)]
+    pub(crate) fn mark_graph_active_for_test(&mut self, node_id: u32) {
+        self.graph_node_id = Some(node_id);
+        self.graph_sink_name = "lxhub_eq_sink_test".to_string();
+        self.graph_out_name = "lxhub_eq_out_test".to_string();
+        self.graph_target = Some("sink0".to_string());
+        self.graph_link_ok = true;
+        self.runner = Some(Box::new(|_| {
+            Err(AudioError::Mixer("test runner disabled".into()))
+        }));
     }
 
     fn bind_mixer(&mut self) {
@@ -760,12 +812,64 @@ impl AudioControl {
     /// Persists the equalizer curve (diagnostic snapshot under the app config
     /// directory) and keeps the live PipeWire graph in sync.
     fn persist_eq(&mut self) -> Result<(), String> {
-        let result = self.try_persist_eq();
+        let result = self.save_eq_state().and_then(|()| self.try_persist_eq());
         match &result {
             Ok(()) => self.eq_error = None,
             Err(err) => self.eq_error = Some(err.clone()),
         }
         result
+    }
+
+    fn eq_state_path(&self) -> Option<PathBuf> {
+        self.config_dir.as_ref().map(|dir| {
+            dir.join("profiles")
+                .join(format!("{}-state.json", self.profile_key))
+        })
+    }
+
+    /// Persists the live EQ curve and preamp mode independently from the
+    /// selected profile so restarts restore the exact active settings.
+    fn save_eq_state(&self) -> Result<(), String> {
+        let Some(path) = self.eq_state_path() else {
+            return Ok(());
+        };
+        if self.eq.bands() == 0 {
+            return Ok(());
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| format!("failed to create equalizer state directory: {err}"))?;
+        }
+        let stored = StoredEqState {
+            version: EQ_STATE_VERSION,
+            gains: self.eq.gains().to_vec(),
+            auto_preamp: self.eq.auto_preamp(),
+            preamp_db: self.eq.manual_preamp_db(),
+        };
+        let json = serde_json::to_string_pretty(&stored)
+            .map_err(|err| format!("failed to encode equalizer state: {err}"))?;
+        fs::write(&path, json)
+            .map_err(|err| format!("failed to write equalizer state: {err}"))?;
+        Ok(())
+    }
+
+    /// Restores persisted live EQ state. Returns `false` when no usable state
+    /// file exists so callers can fall back to the active profile curve.
+    fn load_eq_state(&mut self) -> Result<bool, String> {
+        let Some(path) = self.eq_state_path() else {
+            return Ok(false);
+        };
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(err) => return Err(format!("failed to read equalizer state: {err}")),
+        };
+        let stored: StoredEqState = serde_json::from_str(&text)
+            .map_err(|err| format!("invalid equalizer state file: {err}"))?;
+        self.eq.apply_gains(&stored.gains);
+        self.eq.set_auto_preamp(stored.auto_preamp);
+        self.eq.set_preamp_db(stored.preamp_db);
+        Ok(true)
     }
 
     fn try_persist_eq(&mut self) -> Result<(), String> {
@@ -1327,6 +1431,40 @@ mod tests {
         check.config_dir = Some(dir.clone());
         check.load_profiles("");
         assert_eq!(check.profiles.profiles().len(), 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn live_eq_curve_and_preamp_persist_and_restore_after_restart() {
+        let dir = temp_config("live-state");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut control = AudioControl::new(0x0aaa, caps(), true);
+        control.config_dir = Some(dir.clone());
+        control.load_profiles("g-pro-x-headset");
+        let id = control
+            .save_eq_profile("BetterSoundv1", &[4, -2, 3, 0, -1])
+            .unwrap();
+        control.set_eq_preamp(-3.5, false).unwrap();
+        control.set_eq_band(4, 1).unwrap();
+        assert!(dir
+            .join("profiles")
+            .join("g-pro-x-headset-audio-eq-state.json")
+            .exists());
+
+        let mut reloaded = AudioControl::new(0x0aaa, caps(), true);
+        reloaded.config_dir = Some(dir.clone());
+        reloaded.load_profiles("g-pro-x-headset");
+        assert_eq!(reloaded.profiles.active_id(), id);
+        assert_eq!(reloaded.eq.gains(), &[4, -2, 3, 0, 1]);
+        assert!(!reloaded.eq.auto_preamp());
+        assert!((reloaded.eq.effective_preamp_db() + 3.5).abs() < 0.01);
+
+        reloaded.set_eq_preamp(0.0, true).unwrap();
+        let mut auto_reloaded = AudioControl::new(0x0aaa, caps(), true);
+        auto_reloaded.config_dir = Some(dir.clone());
+        auto_reloaded.load_profiles("g-pro-x-headset");
+        assert!(auto_reloaded.eq.auto_preamp());
+        assert_eq!(auto_reloaded.eq.gains(), &[4, -2, 3, 0, 1]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

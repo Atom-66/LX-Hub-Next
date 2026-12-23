@@ -1,15 +1,17 @@
 //! The dedicated HID++ worker thread. It owns the device session and is the
 //! only code that ever performs blocking I/O; the UI thread never waits on it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use lxhub_core::DeviceCategory;
+use lxhub_audio::DeviceIdentity;
 use lxhub_devices::DeviceRegistry;
 use lxhub_hidpp::{HidrawDeviceInfo, LOGITECH_VID, discover_devices};
 
+use crate::audio::AudioControl;
 use crate::automation::{AutomationManager, DeviceState, LightingFrame};
 use crate::backup;
 use crate::messages::{Command, DeviceEntry, Event};
@@ -50,6 +52,10 @@ struct Worker {
     emitter: Emitter,
     registry: Option<DeviceRegistry>,
     session: Option<Session>,
+    /// Live audio controllers parked when the UI selects a non-audio device.
+    /// They keep running in the background so the PipeWire equalizer graph,
+    /// routing and active preset never depend on the selected HID device/tab.
+    background_audio: HashMap<String, AudioControl>,
     automation: AutomationManager,
     automation_lighting_driven: bool,
     last_devices: Option<Vec<DeviceEntry>>,
@@ -67,6 +73,7 @@ impl Worker {
             emitter,
             registry: DeviceRegistry::load_default().ok(),
             session: None,
+            background_audio: HashMap::new(),
             automation,
             automation_lighting_driven: false,
             last_devices: None,
@@ -123,6 +130,7 @@ impl Worker {
                     next_discovery = Instant::now() + discovery_interval;
                 }
                 Ok(Command::SelectDevice(path)) => {
+                    self.park_session_audio();
                     self.session = None;
                     self.open_device(&path, false);
                     next_discovery = Instant::now() + discovery_interval;
@@ -153,9 +161,120 @@ impl Worker {
             .session
             .as_mut()
             .is_some_and(|session| session.tick_audio());
+        for audio in self.background_audio.values_mut() {
+            let _ = audio.refresh_audio_nodes();
+        }
         if changed && let Some(session) = self.session.as_ref() {
             let snapshot = session.snapshot.clone();
             self.emit(Event::Snapshot(snapshot));
+        }
+    }
+
+    /// Moves the current session's audio controller into the background map
+    /// without dropping it, so its PipeWire filter-chain stays loaded while
+    /// another device/tab is selected.
+    fn park_session_audio(&mut self) {
+        if let Some(session) = self.session.as_mut()
+            && let Some(audio) = session.audio.take()
+        {
+            let path = session.snapshot.path.clone();
+            self.background_audio.insert(path, audio);
+        }
+    }
+
+    /// Re-attaches a parked controller when its audio device is selected again.
+    fn take_parked_audio(&mut self, path: &str) -> Option<AudioControl> {
+        self.background_audio.remove(path)
+    }
+
+    fn path_is_audio(&self, path: &str) -> bool {
+        let Some(registry) = self.registry.as_ref() else {
+            return false;
+        };
+        let Some(info) = discover_devices()
+            .into_iter()
+            .find(|node| node.path.display().to_string() == path)
+        else {
+            return false;
+        };
+        registry
+            .lookup(info.vendor_id, info.product_id)
+            .iter()
+            .any(|lookup| lookup.device.category.is_audio())
+    }
+
+    /// Opens background audio controllers for connected audio devices with an
+    /// equalizer so their persisted preset is restored at startup even while
+    /// the UI is showing a mouse/keyboard or another selected device.
+    fn ensure_background_audio(&mut self, entries: &[DeviceEntry]) {
+        let active_audio_path = self
+            .session
+            .as_ref()
+            .filter(|session| session.audio.is_some())
+            .map(|session| session.snapshot.path.clone());
+        let discovered = discover_devices();
+        let mut pending = Vec::new();
+        for entry in entries {
+            if !entry.accessible || !entry.supported {
+                continue;
+            }
+            if active_audio_path.as_deref() == Some(entry.path.as_str())
+                || self.background_audio.contains_key(&entry.path)
+            {
+                continue;
+            }
+            let Some(info) = discovered
+                .iter()
+                .find(|node| node.path.display().to_string() == entry.path)
+            else {
+                continue;
+            };
+            let descriptor = self
+                .registry
+                .as_ref()
+                .and_then(|registry| {
+                    let candidates = registry.lookup(info.vendor_id, info.product_id);
+                    (candidates.len() == 1).then(|| candidates[0].device.clone())
+                })
+                .filter(|descriptor| descriptor.category.is_audio());
+            let Some(descriptor) = descriptor else {
+                continue;
+            };
+            let Ok(capabilities) = descriptor.capabilities() else {
+                continue;
+            };
+            let audio_caps = capabilities.audio().copied().unwrap_or_default();
+            if !audio_caps.supports_eq() {
+                continue;
+            }
+            pending.push((
+                entry.path.clone(),
+                info.vendor_id,
+                info.product_id,
+                descriptor.id.clone(),
+                descriptor.name.clone(),
+                descriptor.usb_pids.clone(),
+                audio_caps,
+                capabilities.has_battery,
+            ));
+        }
+        for (path, vendor, pid, model_id, model_name, usb_pids, audio_caps, has_battery) in pending {
+            if self.background_audio.contains_key(&path)
+                || self
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| session.audio.is_some() && session.snapshot.path == path)
+            {
+                continue;
+            }
+            let mut audio = AudioControl::new(pid, audio_caps, has_battery);
+            audio.set_identity(
+                DeviceIdentity::new(Some(vendor), Some(pid), vec![model_name.clone(), model_name])
+                    .with_product_ids(usb_pids),
+            );
+            let _ = audio.refresh_audio_nodes();
+            audio.load_profiles(&model_id);
+            self.background_audio.insert(path, audio);
         }
     }
 
@@ -163,6 +282,7 @@ impl Worker {
         match command {
             Command::RefreshDevices => self.refresh_devices(true),
             Command::SelectDevice(path) => {
+                self.park_session_audio();
                 self.session = None;
                 self.open_device(&path, false);
             }
@@ -678,6 +798,7 @@ impl Worker {
             .as_ref()
             .is_some_and(|s| !entries.iter().any(|e| e.path == s.snapshot.path))
         {
+            self.park_session_audio();
             self.session = None;
             self.sync_automation_device();
             self.emit(Event::Disconnected);
@@ -703,6 +824,8 @@ impl Worker {
                 self.last_devices.clone().unwrap_or_default(),
             ));
         }
+
+        self.ensure_background_audio(&self.last_devices.clone().unwrap_or_default());
 
         if let Some(path) = auto {
             self.open_device(&path, !announce);
@@ -807,10 +930,19 @@ impl Worker {
     }
 
     fn open_device(&mut self, path: &str, quiet: bool) {
+        self.park_session_audio();
         self.emit(Event::Busy(true));
-        let opened = Session::open(path, self.registry.as_ref());
+        let mut preserved = if self.path_is_audio(path) {
+            self.take_parked_audio(path)
+        } else {
+            None
+        };
+        let opened = Session::open_with_audio(path, self.registry.as_ref(), &mut preserved);
         match opened {
             Ok(session) => {
+                if let Some(audio) = preserved {
+                    self.background_audio.insert(path.to_string(), audio);
+                }
                 let snapshot = session.snapshot.clone();
                 let name = snapshot.device_name.clone();
                 self.session = Some(session);
@@ -825,6 +957,9 @@ impl Worker {
                 self.ensure_visual_asset();
             }
             Err(err) => {
+                if let Some(audio) = preserved {
+                    self.background_audio.insert(path.to_string(), audio);
+                }
                 self.session = None;
                 self.retry_delay = (self.retry_delay * 2).min(Duration::from_secs(30));
                 self.next_retry = Instant::now() + self.retry_delay;
@@ -1059,5 +1194,77 @@ mod tests {
     fn unmatched_non_hidpp_node_is_excluded() {
         let entries = collect_device_entries(vec![node("hidraw7", 0xbeef, false, true)], None);
         assert!(entries.is_empty());
+    }
+
+    fn eq_caps() -> AudioCapabilities {
+        AudioCapabilities {
+            has_eq: true,
+            eq_bands: 5,
+            has_sidetone: true,
+            has_mic_gain: true,
+            has_mic_mute: true,
+            has_auto_sleep: true,
+            has_surround: false,
+        }
+    }
+
+    fn session_with(path: &str, audio: Option<AudioControl>) -> Session {
+        use crate::messages::DeviceSnapshot;
+        Session {
+            device: None,
+            battery_caps: None,
+            snapshot: DeviceSnapshot {
+                path: path.to_string(),
+                ..DeviceSnapshot::default()
+            },
+            profile_format: 0,
+            sector_size: 0,
+            profile_count: 0,
+            sectors: Vec::new(),
+            directory: Vec::new(),
+            factory_directory: Vec::new(),
+            active_sector: None,
+            active_profile: None,
+            active_read_only: false,
+            profiles: Vec::new(),
+            audio,
+        }
+    }
+
+    #[test]
+    fn switching_from_headset_to_mouse_keeps_equalizer_and_live_graph() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut worker = Worker::new(Box::new(|_| {}), tx);
+        let mut audio = AudioControl::new(0x0aaa, eq_caps(), false);
+        audio.config_dir = None;
+        audio.apply_preset("bass").unwrap();
+        audio.set_eq_preamp(-4.0, false).unwrap();
+        audio.set_eq_band(2, 6).unwrap();
+        audio.mark_graph_active_for_test(7);
+        assert!(audio.eq_active());
+        let expected_gains = audio.eq.gains().to_vec();
+
+        worker.session = Some(session_with("/dev/hidraw0", Some(audio)));
+        worker.park_session_audio();
+        worker.session = Some(session_with("/dev/hidraw1", None));
+        worker.tick_audio();
+
+        let parked = worker
+            .background_audio
+            .get("/dev/hidraw0")
+            .expect("headset audio parked in background");
+        assert!(parked.eq_active(), "live filter-chain must stay loaded");
+        assert_eq!(parked.eq.gains(), expected_gains.as_slice());
+        assert_eq!(parked.profiles.active_id(), "bass");
+        assert!(!parked.eq.auto_preamp());
+        assert!((parked.eq.effective_preamp_db() + 4.0).abs() < 0.01);
+
+        let mut preserved = worker.take_parked_audio("/dev/hidraw0");
+        let reattached = preserved.take().expect("parked controller returned");
+        assert!(reattached.eq_active());
+        assert_eq!(reattached.eq.gains(), expected_gains.as_slice());
+        assert_eq!(reattached.profiles.active_id(), "bass");
+        assert!(!reattached.eq.auto_preamp());
+        worker.session = Some(session_with("/dev/hidraw0", Some(reattached)));
     }
 }

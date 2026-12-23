@@ -27,6 +27,15 @@ All notable changes to LX-Hub-Next are documented here. The format follows
     scrollbar appears or disappears.
   - The profile toolbar reserves the "Unsaved changes" badge height so the
     sidebar list keeps its position.
+- Equalizer engine now runs continuously and independently of the selected UI
+  device or tab: switching from a headset to a mouse/keyboard (or another
+  non-audio device) and back parks the live audio controller in the worker
+  instead of dropping it, so the active PipeWire `filter-chain`, preset, band
+  gains and Preamp mode stay loaded without reset or reload. Live EQ state
+  (gains, Auto/Manual preamp) is persisted to `profiles/<device>-eq-state.json`
+  and restored on startup in the background even when a non-audio device is
+  shown first; the Equalizer page draft only resyncs on real device/curve
+  changes instead of on every unrelated snapshot.
 
 ### Added
 - Full Polish (`pl/`) website translation with PL/EN language switcher, `hreflang` metadata, localized legal page, and persistent language preference.

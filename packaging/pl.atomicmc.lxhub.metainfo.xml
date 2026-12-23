@@ -46,7 +46,7 @@
   <releases>
     <release version="0.8.3" date="2026-12-23">
       <description>
-        <p>Equalizer UI stability fix: the Equalizer page no longer shifts while dragging any EQ band or preamp slider, toggling Auto/Manual preamp mode, or switching presets. Status and profile pills, the unsaved-changes badge, Preamp readouts and the Auto/Manual row now keep constant dimensions; dB readouts use fixed-width tabular figures; the response chart, stage panel and sidebar scrollbars reserve a stable gutter so no element moves by even a pixel.</p>
+        <p>Equalizer UI stability and background persistence fix: the Equalizer page no longer shifts while dragging any EQ band or preamp slider, toggling Auto/Manual preamp mode, or switching presets; status and profile pills, the unsaved-changes badge, Preamp readouts and the Auto/Manual row keep constant dimensions with tabular dB figures and stable scrollbar gutters. The live PipeWire filter-chain, active preset, band gains and Preamp mode now stay running independently of the selected device or tab (switching to a mouse/keyboard and back no longer stops or resets them), live EQ state is persisted and restored automatically in the background at startup.</p>
       </description>
     </release>
     <release version="0.8.2" date="2026-12-23">

@@ -47,32 +47,45 @@ pub(crate) fn open_audio(
     connection: String,
     model_id: String,
     model_name: String,
+    preserved: &mut Option<AudioControl>,
 ) -> Session {
     let device_name = descriptor
         .map(|d| d.name.clone())
         .or_else(|| info.map(|node| node.device_name.clone()))
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "Unknown audio device".into());
-    let mut audio = AudioControl::new(
-        pid,
-        capabilities.audio().copied().unwrap_or_default(),
-        capabilities.has_battery,
-    );
-    audio.set_identity(
-        lxhub_audio::DeviceIdentity::new(
-            info.map(|node| node.vendor_id),
-            (pid != 0).then_some(pid),
-            vec![model_name.clone(), device_name.clone()],
-        )
-        .with_product_ids(
-            descriptor
-                .map(|descriptor| descriptor.usb_pids.clone())
-                .unwrap_or_default(),
-        ),
-    );
-    let _ = audio.refresh_audio_nodes();
-    audio.load_profiles(&model_id);
-    crate::audio::restore_profile_metadata(&mut audio, device.as_mut());
+    // Reuse an already-running controller when returning to this device: the
+    // live PipeWire filter-chain stays loaded and its EQ curve/preamp/profile
+    // state is not reset or reloaded.
+    let mut audio = match preserved.take().filter(|control| control.matches_model(&model_id)) {
+        Some(mut control) => {
+            let _ = control.refresh_audio_nodes();
+            control
+        }
+        None => {
+            let mut audio = AudioControl::new(
+                pid,
+                capabilities.audio().copied().unwrap_or_default(),
+                capabilities.has_battery,
+            );
+            audio.set_identity(
+                lxhub_audio::DeviceIdentity::new(
+                    info.map(|node| node.vendor_id),
+                    (pid != 0).then_some(pid),
+                    vec![model_name.clone(), device_name.clone()],
+                )
+                .with_product_ids(
+                    descriptor
+                        .map(|descriptor| descriptor.usb_pids.clone())
+                        .unwrap_or_default(),
+                ),
+            );
+            let _ = audio.refresh_audio_nodes();
+            audio.load_profiles(&model_id);
+            crate::audio::restore_profile_metadata(&mut audio, device.as_mut());
+            audio
+        }
+    };
     if let Some(dev) = device.as_mut() {
         audio.probe_battery(dev);
     }
@@ -103,5 +116,56 @@ pub(crate) fn open_audio(
         active_read_only: false,
         profiles: Vec::new(),
         audio: Some(audio),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_audio_reuses_preserved_controller_without_resetting_eq() {
+        let registry = lxhub_devices::DeviceRegistry::load_default().expect("descriptor registry");
+        let descriptor = registry
+            .get("g-pro-x-headset")
+            .expect("G PRO X headset descriptor")
+            .clone();
+        let capabilities = descriptor.capabilities().expect("headset capabilities");
+        let mut control = AudioControl::new(
+            descriptor.usb_pids[0],
+            capabilities.audio().copied().unwrap_or_default(),
+            false,
+        );
+        control.config_dir = None;
+        control.load_profiles(&descriptor.id);
+        control.apply_preset("bass").unwrap();
+        control.set_eq_preamp(-3.0, false).unwrap();
+        control.set_eq_band(2, 6).unwrap();
+        control.mark_graph_active_for_test(3);
+        let expected_gains = control.eq.gains().to_vec();
+        let mut preserved = Some(control);
+
+        let session = open_audio(
+            "/dev/hidraw0",
+            descriptor.usb_pids[0],
+            None,
+            capabilities,
+            Some(&descriptor),
+            None,
+            "USB".into(),
+            descriptor.id.clone(),
+            descriptor.name.clone(),
+            &mut preserved,
+        );
+        assert!(preserved.is_none(), "preserved controller must be consumed");
+        let audio = session.audio.as_ref().expect("audio session");
+        assert!(audio.eq_active(), "live graph must stay active");
+        assert_eq!(audio.eq.gains(), expected_gains.as_slice());
+        assert_eq!(audio.profiles.active_id(), "bass");
+        assert!(!audio.eq.auto_preamp());
+        assert!((audio.eq.effective_preamp_db() + 3.0).abs() < 0.01);
+        assert_eq!(session.snapshot.eq_gains, expected_gains);
+        assert_eq!(session.snapshot.eq_active_profile_id, "bass");
+        assert!(session.snapshot.eq_active);
     }
 }
