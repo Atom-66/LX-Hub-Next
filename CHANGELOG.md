@@ -4,6 +4,11 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Full Polish (`pl/`) website translation with PL/EN language switcher, `hreflang` metadata, localized legal page, and persistent language preference.
+
 ## [0.8.2] - 2026-12-23
 
 ### Fixed

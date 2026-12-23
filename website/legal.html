@@ -8,6 +8,9 @@
 <meta name="color-scheme" content="dark" />
 <meta name="theme-color" content="#101214" />
 <link rel="canonical" href="https://lxhub.atomicmc.pl/legal.html" />
+<link rel="alternate" hreflang="en" href="https://lxhub.atomicmc.pl/legal.html" />
+<link rel="alternate" hreflang="pl" href="https://lxhub.atomicmc.pl/pl/legal.html" />
+<link rel="alternate" hreflang="x-default" href="https://lxhub.atomicmc.pl/legal.html" />
 <meta property="og:title" content="Legal &amp; Privacy — LX-Hub-Next" />
 <meta property="og:description" content="Legal notices, trademarks and privacy statement for LX-Hub-Next." />
 <meta property="og:type" content="website" />
@@ -150,6 +153,11 @@ li::marker{color:var(--color-accent)}
   html{scroll-behavior:auto}
   *,*::before,*::after{transition-duration:.01ms !important; animation-duration:.01ms !important}
 }
+.nav-actions{display:inline-flex; align-items:center; gap:10px}
+.lang-switch{display:inline-flex; align-items:center; gap:2px; padding-left:10px; border-left:1px solid var(--color-border)}
+.lang-switch a{display:inline-flex; align-items:center; justify-content:center; min-width:34px; min-height:32px; padding:6px 8px; border-radius:var(--radius-sm); font-family:var(--font-mono); font-size:12px; font-weight:600; line-height:1; text-decoration:none; color:var(--color-text-muted); letter-spacing:.04em}
+.lang-switch a:hover{color:var(--color-text); background:var(--color-surface)}
+.lang-switch [aria-current="true"]{color:var(--color-on-accent); background:var(--color-accent)}
 </style>
 </head>
 <body>
@@ -160,7 +168,7 @@ li::marker{color:var(--color-accent)}
       <img src="logo.svg?v=2" width="43" height="30" alt="" />
       LX-Hub-Next
     </a>
-    <nav aria-label="Secondary"><a class="nav-back" href="index.html">← Back to home</a></nav>
+    <div class="nav-actions"><nav aria-label="Secondary"><a class="nav-back" href="index.html">← Back to home</a></nav><div class="lang-switch" role="group" aria-label="Language"><a href="legal.html" lang="en" hreflang="en" aria-current="true">EN</a><a href="pl/legal.html" lang="pl" hreflang="pl">PL</a></div></div>
   </div>
 </header>
 <main id="main" class="wrap legal">
