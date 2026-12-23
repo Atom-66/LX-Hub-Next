@@ -22,6 +22,7 @@ use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
@@ -245,6 +246,9 @@ pub type UpdateCheckView = UpdateStatus;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InstallMethod {
     AppImage(PathBuf),
+    /// Official native Arch package (`lx-hub-next` .pkg.tar.zst) installed by
+    /// the curl installer / pacman.
+    Arch,
     Deb,
     Rpm,
     Aur,
@@ -257,6 +261,7 @@ impl InstallMethod {
     pub fn label(&self) -> &'static str {
         match self {
             Self::AppImage(_) => "appimage",
+            Self::Arch => "arch",
             Self::Deb => "deb",
             Self::Rpm => "rpm",
             Self::Aur => "aur",
@@ -269,6 +274,7 @@ impl InstallMethod {
     fn asset_variant(&self) -> Option<&'static str> {
         match self {
             Self::AppImage(_) => Some("linux_appimage"),
+            Self::Arch => Some("linux_arch"),
             Self::Deb => Some("linux_deb"),
             Self::Rpm => Some("linux_rpm"),
             Self::SourceInstaller | Self::DevBuild => Some("source"),
@@ -277,7 +283,13 @@ impl InstallMethod {
     }
 
     fn can_self_install(&self) -> bool {
-        matches!(self, Self::AppImage(_))
+        matches!(self, Self::AppImage(_) | Self::Arch | Self::Deb | Self::Rpm)
+    }
+
+    /// Whether the update is installed through the system package manager
+    /// from a verified release package downloaded into the user cache.
+    fn is_native_package(&self) -> bool {
+        matches!(self, Self::Arch | Self::Deb | Self::Rpm)
     }
 }
 
@@ -600,6 +612,7 @@ fn detect_install_method() -> InstallMethod {
         match override_method.trim() {
             "deb" => return InstallMethod::Deb,
             "rpm" => return InstallMethod::Rpm,
+            "arch" | "pacman" | "pkg" => return InstallMethod::Arch,
             "aur" => return InstallMethod::Aur,
             "source" => return InstallMethod::SourceInstaller,
             "dev" => return InstallMethod::DevBuild,
@@ -626,11 +639,23 @@ fn detect_install_method() -> InstallMethod {
     }
     if exe_str.starts_with("/usr/bin/") {
         if let Ok(entries) = fs::read_dir("/var/lib/pacman/local") {
+            let mut aur_installed = false;
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_string();
-                if name.starts_with("lxhub") || name.starts_with("lx-hub") {
-                    return InstallMethod::Aur;
+                // The official release package installed by `install.sh`
+                // (`pacman -U lx-hub-next-<ver>-1-x86_64.pkg.tar.zst`).
+                if name.starts_with("lx-hub-next-") {
+                    return InstallMethod::Arch;
                 }
+                if name.starts_with("lxhub-git-")
+                    || name.starts_with("lxhub-")
+                    || name.starts_with("lx-hub-")
+                {
+                    aur_installed = true;
+                }
+            }
+            if aur_installed {
+                return InstallMethod::Aur;
             }
         }
         for pkg in [
@@ -654,6 +679,10 @@ fn detect_install_method() -> InstallMethod {
 fn update_command_for(method: &InstallMethod, asset_name: Option<&str>) -> Option<String> {
     match method {
         InstallMethod::AppImage(_) => None,
+        InstallMethod::Arch => Some(match asset_name {
+            Some(name) => format!("sudo pacman -U ./{name}"),
+            None => "sudo pacman -U ./lx-hub-next-<version>-1-x86_64.pkg.tar.zst".into(),
+        }),
         InstallMethod::Deb => Some(match asset_name {
             Some(name) => format!("sudo apt install ./{name}"),
             None => "sudo apt install ./LX-Hub-Next_<version>_amd64.deb".into(),
@@ -1163,6 +1192,7 @@ struct SelectedInstall {
     latest_json_url: Option<String>,
     asset_name: Option<String>,
     asset_sha256: Option<String>,
+    asset: Option<SelectedAsset>,
     notes: Option<String>,
     release_url: Option<String>,
     release_name: Option<String>,
@@ -1280,13 +1310,24 @@ async fn check_detailed(
                 entry.name == format!("{name}.sig") && !entry.download_url().trim().is_empty()
             })
         });
-        let can_install = method.can_self_install()
-            && asset
-                .as_ref()
-                .and_then(|asset| asset.sha256.as_ref())
-                .is_some()
-            && latest_json_url.is_some()
-            && has_signature_asset;
+        let has_sha256 = asset
+            .as_ref()
+            .and_then(|asset| asset.sha256.as_ref())
+            .is_some();
+        // AppImage updates are verified through the signed latest.json +
+        // minisign signature. Native packages installed by the curl installer
+        // (Arch .pkg.tar.zst, .deb, .rpm) are verified by SHA-256 from the
+        // release update-manifest/SHA256SUMS and installed through pkexec.
+        let can_install = match method {
+            InstallMethod::AppImage(_) => {
+                has_sha256 && latest_json_url.is_some() && has_signature_asset
+            }
+            InstallMethod::Arch | InstallMethod::Deb | InstallMethod::Rpm => has_sha256,
+            InstallMethod::Aur
+            | InstallMethod::SourceInstaller
+            | InstallMethod::DevBuild
+            | InstallMethod::Unknown => false,
+        };
         let mut view = empty_view("available", current, method, prefs);
         view.latest_version = Some(latest.clone());
         view.release_url = release_url.clone();
@@ -1303,6 +1344,7 @@ async fn check_detailed(
             latest_json_url,
             asset_name: asset_name.clone(),
             asset_sha256: asset.as_ref().and_then(|a| a.sha256.clone()),
+            asset: asset.clone(),
             notes: view.release_notes.clone(),
             release_url: release_url.clone(),
             release_name: release_name.clone(),
@@ -1606,8 +1648,8 @@ pub fn preferences_path() -> Option<PathBuf> {
 
 /// Parses and validates update preferences JSON.
 pub fn parse_preferences(text: &str) -> Result<UpdatePreferences, String> {
-    let prefs: UpdatePreferences = serde_json::from_str(text)
-        .map_err(|err| format!("invalid update settings: {err}"))?;
+    let prefs: UpdatePreferences =
+        serde_json::from_str(text).map_err(|err| format!("invalid update settings: {err}"))?;
     Ok(prefs)
 }
 
@@ -1778,7 +1820,10 @@ fn refresh_rollback_fields(status: &mut UpdateStatus, method: &InstallMethod) {
 }
 
 /// Copies the currently running AppImage to its versioned sibling backup.
-pub fn create_appimage_backup(target: &Path, current_version: &str) -> Result<PathBuf, UpdateError> {
+pub fn create_appimage_backup(
+    target: &Path,
+    current_version: &str,
+) -> Result<PathBuf, UpdateError> {
     let target = normalized_appimage_path(target);
     if !target.is_file() {
         return Err(UpdateError::InstallFailed(format!(
@@ -1893,10 +1938,12 @@ pub fn rollback_appimage(target: &Path) -> Result<(PathBuf, String), UpdateError
                         tmp.display()
                     ))
                 })?;
-            file.write_all(&bytes)
-                .map_err(|err| UpdateError::InstallFailed(format!("cannot write rollback: {err}")))?;
-            file.sync_all()
-                .map_err(|err| UpdateError::InstallFailed(format!("cannot flush rollback: {err}")))?;
+            file.write_all(&bytes).map_err(|err| {
+                UpdateError::InstallFailed(format!("cannot write rollback: {err}"))
+            })?;
+            file.sync_all().map_err(|err| {
+                UpdateError::InstallFailed(format!("cannot flush rollback: {err}"))
+            })?;
         }
         #[cfg(unix)]
         {
@@ -1956,15 +2003,13 @@ pub fn verify_minisign_signature(
     pubkey_b64: &str,
     expected_version: &str,
 ) -> Result<(), UpdateError> {
-    let key_text = String::from_utf8(base64_decode_compact(pubkey_b64)?).map_err(|_| {
-        UpdateError::SignatureInvalid("public key is not valid UTF-8".into())
+    let key_text = String::from_utf8(base64_decode_compact(pubkey_b64)?)
+        .map_err(|_| UpdateError::SignatureInvalid("public key is not valid UTF-8".into()))?;
+    let public_key = PublicKey::decode(&key_text).map_err(|err| {
+        UpdateError::SignatureInvalid(format!("invalid updater public key: {err}"))
     })?;
-    let public_key = PublicKey::decode(&key_text)
-        .map_err(|err| UpdateError::SignatureInvalid(format!("invalid updater public key: {err}")))?;
-    let signature_text =
-        String::from_utf8(base64_decode_compact(signature_b64)?).map_err(|_| {
-            UpdateError::SignatureInvalid("signature is not valid UTF-8".into())
-        })?;
+    let signature_text = String::from_utf8(base64_decode_compact(signature_b64)?)
+        .map_err(|_| UpdateError::SignatureInvalid("signature is not valid UTF-8".into()))?;
     let signature = Signature::decode(&signature_text).map_err(|err| {
         UpdateError::SignatureInvalid(format!("invalid minisign signature: {err}"))
     })?;
@@ -2086,8 +2131,9 @@ fn write_cache_entry(
         fs::rename(&pkg_tmp, &package).map_err(|err| {
             UpdateError::InstallFailed(format!("cannot finalize cached update: {err}"))
         })?;
-        let meta_json = serde_json::to_vec_pretty(meta)
-            .map_err(|err| UpdateError::InstallFailed(format!("cannot encode cache meta: {err}")))?;
+        let meta_json = serde_json::to_vec_pretty(meta).map_err(|err| {
+            UpdateError::InstallFailed(format!("cannot encode cache meta: {err}"))
+        })?;
         {
             let mut file = OpenOptions::new()
                 .create(true)
@@ -2100,8 +2146,9 @@ fn write_cache_entry(
                 .and_then(|()| file.sync_all())
                 .map_err(|err| UpdateError::InstallFailed(format!("cannot cache meta: {err}")))?;
         }
-        fs::rename(&meta_tmp, &meta_path)
-            .map_err(|err| UpdateError::InstallFailed(format!("cannot finalize cache meta: {err}")))?;
+        fs::rename(&meta_tmp, &meta_path).map_err(|err| {
+            UpdateError::InstallFailed(format!("cannot finalize cache meta: {err}"))
+        })?;
         Ok(())
     })();
     if result.is_err() {
@@ -2166,9 +2213,18 @@ fn apply_cached_status(status: &mut UpdateStatus, meta: &CachedUpdateMeta, size:
     status.phase = "downloaded".into();
     status.latest_version = Some(meta.version.clone());
     status.release_notes = meta.notes.clone().or_else(|| status.release_notes.clone());
-    status.release_url = meta.release_url.clone().or_else(|| status.release_url.clone());
-    status.release_name = meta.release_name.clone().or_else(|| status.release_name.clone());
-    status.published_at = meta.published_at.clone().or_else(|| status.published_at.clone());
+    status.release_url = meta
+        .release_url
+        .clone()
+        .or_else(|| status.release_url.clone());
+    status.release_name = meta
+        .release_name
+        .clone()
+        .or_else(|| status.release_name.clone());
+    status.published_at = meta
+        .published_at
+        .clone()
+        .or_else(|| status.published_at.clone());
     status.asset_name = Some(meta.asset_name.clone());
     status.can_install = true;
     status.error_code = None;
@@ -2180,10 +2236,74 @@ fn apply_cached_status(status: &mut UpdateStatus, meta: &CachedUpdateMeta, size:
 // Headless verified AppImage installer (release metadata + SHA-256 + minisign)
 // ---------------------------------------------------------------------------
 
+/// File-format magic checked before trusting a downloaded update artifact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AssetMagic {
+    Elf,
+    Zstd,
+    Ar,
+    Rpm,
+}
+
+impl AssetMagic {
+    fn for_method(method: &InstallMethod) -> Self {
+        match method {
+            InstallMethod::Arch => Self::Zstd,
+            InstallMethod::Deb => Self::Ar,
+            InstallMethod::Rpm => Self::Rpm,
+            _ => Self::Elf,
+        }
+    }
+
+    fn matches(self, chunk: &[u8]) -> bool {
+        match self {
+            Self::Elf => chunk.len() >= 4 && chunk[..4] == *b"\x7fELF",
+            Self::Zstd => chunk.len() >= 4 && chunk[..4] == [0x28, 0xb5, 0x2f, 0xfd],
+            Self::Ar => chunk.len() >= 8 && chunk[..8] == *b"!<arch>\n",
+            Self::Rpm => chunk.len() >= 4 && chunk[..4] == [0xed, 0xab, 0xee, 0xdb],
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Elf => "ELF/AppImage binary",
+            Self::Zstd => "Arch package (.pkg.tar.zst)",
+            Self::Ar => "Debian package (.deb)",
+            Self::Rpm => "RPM package (.rpm)",
+        }
+    }
+}
+
 async fn download_asset_to_temp(
     client: &reqwest::Client,
     asset: &SelectedAsset,
     staging_dir: &Path,
+) -> Result<PathBuf, UpdateError> {
+    download_asset_with_magic(client, asset, staging_dir, AssetMagic::Elf, |_, _| {}).await
+}
+
+async fn download_package_to_temp(
+    client: &reqwest::Client,
+    asset: &SelectedAsset,
+    staging_dir: &Path,
+    method: &InstallMethod,
+) -> Result<PathBuf, UpdateError> {
+    download_asset_with_magic(
+        client,
+        asset,
+        staging_dir,
+        AssetMagic::for_method(method),
+        |_, _| {},
+    )
+    .await
+}
+
+async fn download_asset_with_magic(
+    client: &reqwest::Client,
+    asset: &SelectedAsset,
+    staging_dir: &Path,
+    magic: AssetMagic,
+    mut on_progress: impl FnMut(u64, Option<u64>) + Send,
 ) -> Result<PathBuf, UpdateError> {
     let expected_sha = asset.sha256.as_deref().ok_or_else(|| {
         UpdateError::InstallFailed(format!(
@@ -2259,6 +2379,7 @@ async fn download_asset_to_temp(
         let mut hasher = Sha256::new();
         let mut written: u64 = 0;
         let mut first_chunk = true;
+        let total_size = asset.size.or_else(|| response.content_length());
         loop {
             let chunk = response.chunk().await.map_err(|err| {
                 let mut message = err.to_string();
@@ -2278,10 +2399,11 @@ async fn download_asset_to_temp(
             }
             if first_chunk {
                 first_chunk = false;
-                if chunk.len() < 4 || &chunk[..4] != b"\x7fELF" {
-                    return Err(UpdateError::DownloadFailed(
-                        "downloaded file is not an ELF/AppImage binary".into(),
-                    ));
+                if !magic.matches(&chunk) {
+                    return Err(UpdateError::DownloadFailed(format!(
+                        "downloaded file is not a valid {}",
+                        magic.label()
+                    )));
                 }
             }
             written += chunk.len() as u64;
@@ -2294,6 +2416,7 @@ async fn download_asset_to_temp(
             file.write_all(&chunk).map_err(|err| {
                 UpdateError::InstallFailed(format!("cannot write update file: {err}"))
             })?;
+            on_progress(written, total_size);
         }
         file.sync_all().map_err(|err| {
             UpdateError::InstallFailed(format!("cannot flush update file: {err}"))
@@ -2341,10 +2464,7 @@ async fn download_asset_to_temp(
     }
 }
 
-async fn fetch_latest_json(
-    client: &reqwest::Client,
-    url: &str,
-) -> Result<LatestJson, UpdateError> {
+async fn fetch_latest_json(client: &reqwest::Client, url: &str) -> Result<LatestJson, UpdateError> {
     let (_, _, body) = fetch_bytes(client, url, 512 * 1024).await.map_err(|err| {
         if matches!(err, UpdateError::NoCompatiblePackage(_)) {
             UpdateError::NoUpdaterManifest(err.detail().to_string())
@@ -2352,12 +2472,192 @@ async fn fetch_latest_json(
             err
         }
     })?;
-    let text = String::from_utf8(body).map_err(|_| {
-        UpdateError::InvalidResponse("latest.json is not valid UTF-8".into())
-    })?;
+    let text = String::from_utf8(body)
+        .map_err(|_| UpdateError::InvalidResponse("latest.json is not valid UTF-8".into()))?;
     serde_json::from_str(&text).map_err(|err| {
         UpdateError::InvalidResponse(format!("invalid latest.json updater manifest: {err}"))
     })
+}
+
+/// Builds the elevated package-manager invocation used to install a verified
+/// native release package (Arch `.pkg.tar.zst`, Debian `.deb`, RPM `.rpm`).
+fn package_install_invocation(
+    method: &InstallMethod,
+    path: &Path,
+) -> Result<(String, Vec<String>), UpdateError> {
+    if !method.is_native_package() {
+        return Err(UpdateError::InstallFailed(format!(
+            "automatic package installation is not available for '{}' installations",
+            method.label()
+        )));
+    }
+    let pkg = path.to_string_lossy().to_string();
+    let args = match method {
+        InstallMethod::Arch => vec![
+            "pacman".to_string(),
+            "-U".to_string(),
+            "--noconfirm".to_string(),
+            pkg,
+        ],
+        InstallMethod::Deb => vec![
+            "apt-get".to_string(),
+            "install".to_string(),
+            "-y".to_string(),
+            pkg,
+        ],
+        InstallMethod::Rpm => vec![
+            "dnf".to_string(),
+            "install".to_string(),
+            "-y".to_string(),
+            pkg,
+        ],
+        _ => unreachable!("checked is_native_package above"),
+    };
+    Ok(("pkexec".to_string(), args))
+}
+
+fn run_package_installer(program: &str, args: &[String]) -> Result<(), UpdateError> {
+    let output = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err| {
+            UpdateError::InstallFailed(format!(
+                "cannot start {program}: {err} (install the downloaded package manually)"
+            ))
+        })?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let raw = if stderr.trim().is_empty() {
+        stdout
+    } else {
+        stderr
+    };
+    let lines: Vec<&str> = raw.lines().filter(|line| !line.trim().is_empty()).collect();
+    let tail = lines[lines.len().saturating_sub(4)..].join(" | ");
+    let detail = sanitize_detail(&tail);
+    let hint = match output.status.code() {
+        Some(126) | Some(127) => {
+            " (authorization cancelled or pkexec/package manager unavailable; install the downloaded package manually)"
+        }
+        _ => "",
+    };
+    Err(UpdateError::InstallFailed(format!(
+        "{program} exited with {}{hint}: {}",
+        output.status,
+        if detail.is_empty() {
+            "no output"
+        } else {
+            &detail
+        }
+    )))
+}
+
+async fn install_native_package_headless(
+    client: &reqwest::Client,
+    current: &str,
+    prefs: &UpdatePreferences,
+    method: &InstallMethod,
+    api_base: &str,
+) -> UpdateStatus {
+    let result: Result<UpdateStatus, UpdateError> = async {
+        let current_version = semver::Version::parse(current).map_err(|err| {
+            UpdateError::InvalidResponse(format!(
+                "installed version '{current}' is not valid SemVer: {err}"
+            ))
+        })?;
+        let releases = fetch_releases(client, lxhub_core::REPO_URL, api_base).await?;
+        let selected = select_release(&current_version, releases, prefs.channel)?;
+        if selected.version.cmp(&current_version) != Ordering::Greater {
+            let mut view = empty_view("up_to_date", current, method, prefs);
+            view.latest_version = Some(selected.version.to_string());
+            view.release_url = (!selected.release.html_url.trim().is_empty())
+                .then(|| selected.release.html_url.clone());
+            return Ok(view);
+        }
+        let latest = selected.version.to_string();
+        let release = selected.release;
+        let manifest = fetch_manifest(client, &release).await?;
+        if let Some(manifest) = manifest.as_ref()
+            && manifest.version != latest
+        {
+            return Err(UpdateError::InvalidResponse(format!(
+                "update manifest version {} does not match release {latest}",
+                manifest.version
+            )));
+        }
+        let asset =
+            resolve_asset(client, method, current_arch(), &release, manifest.as_ref()).await?;
+        let root = cache_root().ok_or_else(|| {
+            UpdateError::InstallFailed("cannot locate the update cache directory".into())
+        })?;
+        fs::create_dir_all(&root).map_err(|err| {
+            UpdateError::InstallFailed(format!("cannot create update cache: {err}"))
+        })?;
+        let temp = download_package_to_temp(client, &asset, &root, method).await?;
+        let pkg_path = root.join(safe_asset_name(&asset.name));
+        let prepare = fs::rename(&temp, &pkg_path).map_err(|err| {
+            let _ = fs::remove_file(&temp);
+            UpdateError::InstallFailed(format!(
+                "cannot stage verified package at {}: {err}",
+                pkg_path.display()
+            ))
+        });
+        if let Err(error) = prepare {
+            return Err(error);
+        }
+        let invocation = package_install_invocation(method, &pkg_path);
+        let (program, args) = match invocation {
+            Ok(pair) => pair,
+            Err(error) => {
+                let _ = fs::remove_file(&pkg_path);
+                return Err(error);
+            }
+        };
+        let installed = run_package_installer(&program, &args);
+        let _ = fs::remove_file(&pkg_path);
+        installed?;
+        let mut view = empty_view("installed_restart_required", current, method, prefs);
+        view.latest_version = Some(latest.clone());
+        view.release_url = (!release.html_url.trim().is_empty()).then(|| release.html_url.clone());
+        view.release_name = release
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        view.release_notes = truncate_notes(release.body.as_deref().unwrap_or(""))
+            .or_else(|| manifest.as_ref().and_then(|m| m.notes.clone()));
+        view.published_at = release.published_at.clone();
+        view.asset_name = Some(asset.name.clone());
+        view.can_restart = true;
+        view.progress = UpdateProgress::new(asset.size.unwrap_or(0), asset.size);
+        refresh_rollback_fields(&mut view, method);
+        log_update(&format!(
+            "installed native package update {} -> {} ({}, sha256 {})",
+            method.label(),
+            latest,
+            asset.name,
+            asset.sha256.as_deref().unwrap_or("-")
+        ));
+        Ok(view)
+    }
+    .await;
+
+    match result {
+        Ok(view) => view,
+        Err(error) => {
+            log_update(&format!(
+                "install failed [{}]: {}",
+                error.log_label(),
+                error.detail()
+            ));
+            failed_view(current, method, prefs, &error)
+        }
+    }
 }
 
 async fn install_update_with(
@@ -2368,6 +2668,9 @@ async fn install_update_with(
     api_base: &str,
     pubkey_b64: &str,
 ) -> UpdateStatus {
+    if method.is_native_package() {
+        return install_native_package_headless(client, current, prefs, method, api_base).await;
+    }
     let current_version = match semver::Version::parse(current) {
         Ok(version) => version,
         Err(err) => {
@@ -2417,7 +2720,8 @@ async fn install_update_with(
                 manifest.version
             )));
         }
-        let asset = resolve_asset(client, method, current_arch(), &release, manifest.as_ref()).await?;
+        let asset =
+            resolve_asset(client, method, current_arch(), &release, manifest.as_ref()).await?;
         let latest_json_url = release
             .assets
             .iter()
@@ -2443,9 +2747,7 @@ async fn install_update_with(
             )));
         }
         let platform = latest_json.platforms.get(PLUGIN_TARGET).ok_or_else(|| {
-            UpdateError::NoUpdaterManifest(format!(
-                "latest.json has no entry for {PLUGIN_TARGET}"
-            ))
+            UpdateError::NoUpdaterManifest(format!("latest.json has no entry for {PLUGIN_TARGET}"))
         })?;
         if platform.signature.trim().is_empty() || platform.url.trim().is_empty() {
             return Err(UpdateError::NoUpdaterManifest(
@@ -2508,8 +2810,8 @@ async fn install_update_with(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
-        view.release_notes = truncate_notes(release.body.as_deref().unwrap_or(""))
-            .or(latest_json.notes);
+        view.release_notes =
+            truncate_notes(release.body.as_deref().unwrap_or("")).or(latest_json.notes);
         view.published_at = latest_json
             .pub_date
             .or_else(|| release.published_at.clone());
@@ -2543,10 +2845,7 @@ async fn install_update_with(
     }
 }
 
-async fn install_update_headless_with(
-    prefs: &UpdatePreferences,
-    pubkey_b64: &str,
-) -> UpdateStatus {
+async fn install_update_headless_with(prefs: &UpdatePreferences, pubkey_b64: &str) -> UpdateStatus {
     let current = env!("CARGO_PKG_VERSION");
     let method = detect_install_method();
     let client = match build_client(current, DOWNLOAD_TIMEOUT) {
@@ -2745,7 +3044,14 @@ impl UpdateManager {
         self.status
             .lock()
             .map(|status| status.clone())
-            .unwrap_or_else(|_| empty_view("failed", env!("CARGO_PKG_VERSION"), &InstallMethod::Unknown, &UpdatePreferences::default()))
+            .unwrap_or_else(|_| {
+                empty_view(
+                    "failed",
+                    env!("CARGO_PKG_VERSION"),
+                    &InstallMethod::Unknown,
+                    &UpdatePreferences::default(),
+                )
+            })
     }
 
     fn preferences(&self) -> UpdatePreferences {
@@ -2912,7 +3218,10 @@ impl UpdateManager {
             });
     }
 
-    pub fn set_preferences(self: &Arc<Self>, prefs: UpdatePreferences) -> Result<UpdateStatus, String> {
+    pub fn set_preferences(
+        self: &Arc<Self>,
+        prefs: UpdatePreferences,
+    ) -> Result<UpdateStatus, String> {
         save_preferences(&prefs)?;
         let status = self.update_status(|status| {
             status.prefs = prefs.clone();
@@ -2961,7 +3270,9 @@ impl UpdateManager {
                     .map(|t| ((downloaded as f64 / t as f64) * 100.0).floor() as u64);
                 let emit = match percent {
                     Some(percent) => {
-                        last_percent != Some(percent) && (percent > last_percent.unwrap_or(0) || last_emit.elapsed() >= Duration::from_millis(100))
+                        last_percent != Some(percent)
+                            && (percent > last_percent.unwrap_or(0)
+                                || last_emit.elapsed() >= Duration::from_millis(100))
                     }
                     None => last_emit.elapsed() >= Duration::from_millis(100),
                 };
@@ -3022,6 +3333,327 @@ impl UpdateManager {
         write_cache_entry(&root, &meta, &bytes)
     }
 
+    /// Downloads a verified native release package (Arch/Deb/Rpm) into the
+    /// update cache with progress, emitting a `downloaded` status when ready.
+    async fn download_native_package(
+        self: &Arc<Self>,
+        client: &reqwest::Client,
+        method: &InstallMethod,
+        selected: &SelectedInstall,
+        prefs: &UpdatePreferences,
+        current: &str,
+    ) -> UpdateStatus {
+        let Some(asset) = selected.asset.clone() else {
+            let error = UpdateError::InstallFailed(
+                "selected release does not include a native package asset".into(),
+            );
+            let failed = failed_view(current, method, prefs, &error);
+            self.set_status(failed.clone(), None);
+            return failed;
+        };
+        self.update_status(|entry| {
+            entry.phase = "downloading".into();
+            entry.latest_version = Some(selected.version.clone());
+            entry.release_notes = selected.notes.clone();
+            entry.release_url = selected.release_url.clone();
+            entry.release_name = selected.release_name.clone();
+            entry.published_at = selected.published_at.clone();
+            entry.asset_name = selected.asset_name.clone();
+            entry.can_install = true;
+            entry.progress = UpdateProgress::default();
+            entry.error_code = None;
+            entry.error_detail = None;
+        });
+        match self
+            .fetch_native_package(client, method, selected, &asset)
+            .await
+        {
+            Ok((path, size)) => {
+                let mut done = self.snapshot();
+                done.phase = "downloaded".into();
+                done.can_install = true;
+                done.can_restart = false;
+                done.error_code = None;
+                done.error_detail = None;
+                done.progress = UpdateProgress::new(size, Some(size));
+                refresh_rollback_fields(&mut done, method);
+                self.set_status(done.clone(), Some(selected.clone()));
+                log_update(&format!(
+                    "downloaded native package update {} -> {} {} ({} bytes)",
+                    method.label(),
+                    selected.version,
+                    path.display(),
+                    size
+                ));
+                done
+            }
+            Err(error) => {
+                log_update(&format!(
+                    "download failed [{}]: {}",
+                    error.log_label(),
+                    error.detail()
+                ));
+                let mut failed = failed_view(current, method, prefs, &error);
+                failed.latest_version = Some(selected.version.clone());
+                failed.release_notes = selected.notes.clone();
+                failed.release_url = selected.release_url.clone();
+                failed.release_name = selected.release_name.clone();
+                failed.published_at = selected.published_at.clone();
+                failed.asset_name = selected.asset_name.clone();
+                failed.can_install = true;
+                failed.progress = self.snapshot().progress;
+                self.set_status(failed.clone(), Some(selected.clone()));
+                failed
+            }
+        }
+    }
+
+    async fn fetch_native_package(
+        self: &Arc<Self>,
+        client: &reqwest::Client,
+        method: &InstallMethod,
+        selected: &SelectedInstall,
+        asset: &SelectedAsset,
+    ) -> Result<(PathBuf, u64), UpdateError> {
+        let root = cache_root().ok_or_else(|| {
+            UpdateError::InstallFailed("cannot locate the update cache directory".into())
+        })?;
+        fs::create_dir_all(&root).map_err(|err| {
+            UpdateError::InstallFailed(format!("cannot create update cache: {err}"))
+        })?;
+        let expected_sha = asset
+            .sha256
+            .as_deref()
+            .map(|value| value.to_ascii_lowercase())
+            .filter(|value| valid_sha256(value))
+            .ok_or_else(|| {
+                UpdateError::InstallFailed(format!(
+                    "no valid SHA-256 checksum is published for {}",
+                    asset.name
+                ))
+            })?;
+        let progress_manager = self.clone();
+        let mut last_emit = std::time::Instant::now();
+        let mut last_percent: Option<u64> = None;
+        let temp = download_asset_with_magic(
+            client,
+            asset,
+            &root,
+            AssetMagic::for_method(method),
+            move |written, total| {
+                let percent = total
+                    .filter(|t| *t > 0)
+                    .map(|t| ((written as f64 / t as f64) * 100.0).floor() as u64);
+                let emit = match percent {
+                    Some(percent) => {
+                        last_percent != Some(percent)
+                            && (percent > last_percent.unwrap_or(0)
+                                || last_emit.elapsed() >= Duration::from_millis(100))
+                    }
+                    None => last_emit.elapsed() >= Duration::from_millis(100),
+                };
+                if emit {
+                    last_percent = percent;
+                    last_emit = std::time::Instant::now();
+                    progress_manager.report_progress(written, total);
+                }
+            },
+        )
+        .await?;
+        let bytes = match fs::read(&temp) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                let _ = fs::remove_file(&temp);
+                return Err(UpdateError::DownloadFailed(format!(
+                    "cannot read downloaded package: {err}"
+                )));
+            }
+        };
+        let _ = fs::remove_file(&temp);
+        if bytes.len() < 4 {
+            return Err(UpdateError::DownloadFailed(
+                "downloaded package is empty".into(),
+            ));
+        }
+        let actual = sha256_hex(&bytes);
+        if actual != expected_sha {
+            return Err(UpdateError::DownloadFailed(format!(
+                "SHA-256 mismatch for {} (expected {expected_sha}, got {actual})",
+                asset.name
+            )));
+        }
+        let meta = CachedUpdateMeta {
+            version: selected.version.clone(),
+            notes: selected.notes.clone(),
+            release_url: selected.release_url.clone(),
+            release_name: selected.release_name.clone(),
+            published_at: selected.published_at.clone(),
+            asset_name: asset.name.clone(),
+            latest_json_url: None,
+            sha256: Some(expected_sha),
+            signature: None,
+        };
+        let path = write_cache_entry(&root, &meta, &bytes)?;
+        let size = bytes.len() as u64;
+        Ok((path, size))
+    }
+
+    /// Verifies and installs a cached/downloaded native package through
+    /// `pkexec` and the system package manager, then requests a restart.
+    async fn install_native_update(
+        self: &Arc<Self>,
+        client: &reqwest::Client,
+        method: &InstallMethod,
+        selected: &SelectedInstall,
+        prefs: &UpdatePreferences,
+        current: &str,
+    ) -> UpdateStatus {
+        let Some(asset) = selected.asset.clone() else {
+            let error = UpdateError::InstallFailed(
+                "selected release does not include a native package asset".into(),
+            );
+            let failed = failed_view(current, method, prefs, &error);
+            self.set_status(failed.clone(), None);
+            return failed;
+        };
+        let expected_sha = match asset
+            .sha256
+            .as_deref()
+            .map(|value| value.to_ascii_lowercase())
+            .filter(|value| valid_sha256(value))
+        {
+            Some(sha) => sha,
+            None => {
+                let error = UpdateError::InstallFailed(format!(
+                    "no valid SHA-256 checksum is published for {}",
+                    asset.name
+                ));
+                let failed = failed_view(current, method, prefs, &error);
+                self.set_status(failed.clone(), None);
+                return failed;
+            }
+        };
+        let cached = cache_root().and_then(|root| {
+            let (meta, path) = cached_version_for_root(&root, &selected.version)?;
+            if meta.version != selected.version || meta.asset_name != asset.name {
+                return None;
+            }
+            let bytes = fs::read(&path).ok()?;
+            (bytes.len() >= 4 && sha256_hex(&bytes) == expected_sha).then_some(path)
+        });
+        let package_path = match cached {
+            Some(path) => {
+                self.update_status(|entry| {
+                    entry.phase = "downloaded".into();
+                    entry.latest_version = Some(selected.version.clone());
+                    entry.asset_name = selected.asset_name.clone();
+                    entry.can_install = true;
+                    entry.error_code = None;
+                    entry.error_detail = None;
+                });
+                path
+            }
+            None => {
+                self.update_status(|entry| {
+                    entry.phase = "downloading".into();
+                    entry.latest_version = Some(selected.version.clone());
+                    entry.release_notes = selected.notes.clone();
+                    entry.release_url = selected.release_url.clone();
+                    entry.release_name = selected.release_name.clone();
+                    entry.published_at = selected.published_at.clone();
+                    entry.asset_name = selected.asset_name.clone();
+                    entry.can_install = true;
+                    entry.progress = UpdateProgress::default();
+                    entry.error_code = None;
+                    entry.error_detail = None;
+                });
+                match self
+                    .fetch_native_package(client, method, selected, &asset)
+                    .await
+                {
+                    Ok((path, _)) => path,
+                    Err(error) => {
+                        log_update(&format!(
+                            "install download failed [{}]: {}",
+                            error.log_label(),
+                            error.detail()
+                        ));
+                        let mut failed = failed_view(current, method, prefs, &error);
+                        failed.latest_version = Some(selected.version.clone());
+                        failed.release_notes = selected.notes.clone();
+                        failed.release_url = selected.release_url.clone();
+                        failed.release_name = selected.release_name.clone();
+                        failed.published_at = selected.published_at.clone();
+                        failed.asset_name = selected.asset_name.clone();
+                        failed.can_install = true;
+                        failed.progress = self.snapshot().progress;
+                        self.set_status(failed.clone(), Some(selected.clone()));
+                        return failed;
+                    }
+                }
+            }
+        };
+        let size = fs::metadata(&package_path)
+            .map(|meta| meta.len())
+            .unwrap_or(0);
+        self.update_status(|entry| {
+            entry.phase = "verifying".into();
+            entry.progress = UpdateProgress::new(size, Some(size));
+        });
+        self.update_status(|entry| {
+            entry.phase = "installing".into();
+            entry.progress = UpdateProgress::new(size, Some(size));
+        });
+        let result = package_install_invocation(method, &package_path)
+            .and_then(|(program, args)| run_package_installer(&program, &args));
+        if let Some(root) = cache_root() {
+            remove_cache_version(&root, &selected.version);
+        }
+        match result {
+            Ok(()) => {
+                let mut installed =
+                    empty_view("installed_restart_required", current, method, prefs);
+                installed.latest_version = Some(selected.version.clone());
+                installed.release_url = selected.release_url.clone();
+                installed.release_name = selected.release_name.clone();
+                installed.release_notes = selected.notes.clone();
+                installed.published_at = selected.published_at.clone();
+                installed.asset_name = selected.asset_name.clone();
+                installed.can_restart = true;
+                installed.progress = UpdateProgress::new(size, Some(size));
+                refresh_rollback_fields(&mut installed, method);
+                self.set_status(installed.clone(), Some(selected.clone()));
+                log_update(&format!(
+                    "installed native package update {} -> {} ({}, sha256 {})",
+                    method.label(),
+                    selected.version,
+                    asset.name,
+                    expected_sha
+                ));
+                installed
+            }
+            Err(error) => {
+                log_update(&format!(
+                    "install failed [{}]: {}",
+                    error.log_label(),
+                    error.detail()
+                ));
+                let mut failed = failed_view(current, method, prefs, &error);
+                failed.latest_version = Some(selected.version.clone());
+                failed.release_url = selected.release_url.clone();
+                failed.release_name = selected.release_name.clone();
+                failed.release_notes = selected.notes.clone();
+                failed.published_at = selected.published_at.clone();
+                failed.asset_name = selected.asset_name.clone();
+                failed.update_command = update_command_for(method, selected.asset_name.as_deref());
+                failed.can_install = true;
+                failed.progress = UpdateProgress::new(size, Some(size));
+                self.set_status(failed.clone(), Some(selected.clone()));
+                failed
+            }
+        }
+    }
+
     /// Downloads the AppImage update into the persistent cache with progress.
     pub async fn download_update(self: &Arc<Self>) -> UpdateStatus {
         let Some(_guard) = self.try_busy() else {
@@ -3065,9 +3697,15 @@ impl UpdateManager {
             return self.snapshot();
         };
         if !status.can_install {
-            // Package-manager installs report the command and never self-install.
+            // Package-manager installs that cannot self-update report the
+            // package-manager command instead.
             self.set_status(status.clone(), outcome.selected);
             return status;
+        }
+        if method.is_native_package() {
+            return self
+                .download_native_package(&client, &method, &selected, &prefs, current)
+                .await;
         }
         if let Some(root) = cache_root()
             && let Some((meta, path)) = cached_version_for_root(&root, &selected.version)
@@ -3086,9 +3724,8 @@ impl UpdateManager {
             return failed;
         };
         let Some(latest_json_url) = selected.latest_json_url.clone() else {
-            let error = UpdateError::NoUpdaterManifest(
-                "release does not publish latest.json".into(),
-            );
+            let error =
+                UpdateError::NoUpdaterManifest("release does not publish latest.json".into());
             let failed = failed_view(current, &method, &prefs, &error);
             self.set_status(failed.clone(), None);
             return failed;
@@ -3216,6 +3853,11 @@ impl UpdateManager {
             self.set_status(status, outcome.selected);
             return self.snapshot();
         };
+        if method.is_native_package() {
+            return self
+                .install_native_update(&client, &method, &selected, &prefs, current)
+                .await;
+        }
         if !status.can_install {
             let error = UpdateError::NoUpdaterManifest(
                 "release does not publish latest.json and a matching .sig signature".into(),
@@ -3237,26 +3879,26 @@ impl UpdateManager {
         };
         let target = target.clone();
         let Some(latest_json_url) = selected.latest_json_url.clone() else {
-            let error = UpdateError::NoUpdaterManifest(
-                "release does not publish latest.json".into(),
-            );
+            let error =
+                UpdateError::NoUpdaterManifest("release does not publish latest.json".into());
             let failed = failed_view(current, &method, &prefs, &error);
             self.set_status(failed.clone(), None);
             return failed;
         };
-        let update = match plugin_check_update(&app, &latest_json_url, &target, &selected.version).await {
-            Ok(update) => update,
-            Err(error) => {
-                log_update(&format!(
-                    "install failed [{}]: {}",
-                    error.log_label(),
-                    error.detail()
-                ));
-                let failed = failed_view(current, &method, &prefs, &error);
-                self.set_status(failed.clone(), None);
-                return failed;
-            }
-        };
+        let update =
+            match plugin_check_update(&app, &latest_json_url, &target, &selected.version).await {
+                Ok(update) => update,
+                Err(error) => {
+                    log_update(&format!(
+                        "install failed [{}]: {}",
+                        error.log_label(),
+                        error.detail()
+                    ));
+                    let failed = failed_view(current, &method, &prefs, &error);
+                    self.set_status(failed.clone(), None);
+                    return failed;
+                }
+            };
         // Use the cached package when present; otherwise download it now.
         let cache_root = cache_root();
         let cached = cache_root
@@ -3721,9 +4363,26 @@ mod tests {
             InstallMethod::AppImage(PathBuf::from("/x")).asset_variant(),
             Some("linux_appimage")
         );
+        assert_eq!(InstallMethod::Arch.asset_variant(), Some("linux_arch"));
         assert_eq!(InstallMethod::Deb.asset_variant(), Some("linux_deb"));
         assert_eq!(InstallMethod::Rpm.asset_variant(), Some("linux_rpm"));
         assert_eq!(InstallMethod::Aur.asset_variant(), None);
+        assert!(InstallMethod::AppImage(PathBuf::from("/x")).can_self_install());
+        assert!(InstallMethod::Arch.can_self_install());
+        assert!(InstallMethod::Deb.can_self_install());
+        assert!(InstallMethod::Rpm.can_self_install());
+        assert!(!InstallMethod::Aur.can_self_install());
+        assert!(!InstallMethod::SourceInstaller.can_self_install());
+        assert!(!InstallMethod::DevBuild.can_self_install());
+        assert!(!InstallMethod::Unknown.can_self_install());
+        assert!(
+            update_command_for(
+                &InstallMethod::Arch,
+                Some("lx-hub-next-0.1.3-1-x86_64.pkg.tar.zst")
+            )
+            .unwrap()
+            .contains("pacman -U")
+        );
         assert!(
             update_command_for(&InstallMethod::Deb, Some("lx-hub_0.1.3_amd64.deb"))
                 .unwrap()
@@ -3971,12 +4630,7 @@ mod tests {
             "/latest.json" => (
                 200,
                 vec![],
-                latest_json_payload(
-                    base,
-                    "0.1.3",
-                    "LX-Hub-Next_0.1.3_amd64.AppImage",
-                    TEST_SIG,
-                ),
+                latest_json_payload(base, "0.1.3", "LX-Hub-Next_0.1.3_amd64.AppImage", TEST_SIG),
             ),
             "/sums" => (
                 200,
@@ -4423,11 +5077,7 @@ mod tests {
                 vec![],
                 latest_json_payload(base, "0.1.3", asset_name, &signature),
             ),
-            "/sums" => (
-                200,
-                vec![],
-                format!("{sha}  {asset_name}\n").into_bytes(),
-            ),
+            "/sums" => (200, vec![], format!("{sha}  {asset_name}\n").into_bytes()),
             p if p.starts_with("/asset/") && p.ends_with(".sig") => {
                 (200, vec![], signature.clone().into_bytes())
             }
@@ -4459,7 +5109,11 @@ mod tests {
             &server.base,
             TEST_PUBKEY,
         ));
-        assert_eq!(status.phase, "installed_restart_required", "{:?}", status.error_detail);
+        assert_eq!(
+            status.phase, "installed_restart_required",
+            "{:?}",
+            status.error_detail
+        );
         assert!(status.can_restart);
         assert!(status.rollback_available);
         assert_eq!(status.rollback_version.as_deref(), Some("0.1.1"));
@@ -4523,13 +5177,17 @@ mod tests {
         };
         let staging = unique_temp_dir("staging");
         fs::create_dir_all(&staging).unwrap();
-        let temp = tauri::async_runtime::block_on(download_asset_to_temp(
-            &client, &asset, &staging,
-        ))
-        .expect("download staged");
+        let temp =
+            tauri::async_runtime::block_on(download_asset_to_temp(&client, &asset, &staging))
+                .expect("download staged");
         assert_eq!(temp.parent(), Some(staging.as_path()));
         assert_ne!(temp.parent(), Some(std::env::temp_dir().as_path()));
-        assert!(temp.file_name().unwrap().to_string_lossy().ends_with(".part"));
+        assert!(
+            temp.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .ends_with(".part")
+        );
         let _ = fs::remove_dir_all(&staging);
     }
 
@@ -4562,12 +5220,8 @@ mod tests {
 
         // Server advertises a larger asset than it serves: interrupted/tampered download.
         let sha = sha256_hex(&new);
-        let truncated = mock_install_server(
-            new.clone(),
-            sha,
-            TEST_SIG.into(),
-            (new.len() + 1024) as u64,
-        );
+        let truncated =
+            mock_install_server(new.clone(), sha, TEST_SIG.into(), (new.len() + 1024) as u64);
         let status = tauri::async_runtime::block_on(install_update_with(
             &client,
             "0.1.1",
@@ -4584,11 +5238,11 @@ mod tests {
     }
 
     #[test]
-    fn package_manager_methods_cannot_self_install() {
+    fn package_manager_methods_report_commands_and_native_packages_self_install() {
         let client = build_client("0.1.1", DOWNLOAD_TIMEOUT).unwrap();
+        // AUR/source/dev builds never self-install; they report the command
+        // immediately with an install_failed status.
         for (method, needle) in [
-            (InstallMethod::Deb, "apt install"),
-            (InstallMethod::Rpm, "dnf install"),
             (InstallMethod::Aur, "yay -S"),
             (InstallMethod::SourceInstaller, "install.sh"),
             (InstallMethod::DevBuild, "cargo build"),
@@ -4614,5 +5268,239 @@ mod tests {
                 status.update_command
             );
         }
+        // Official native packages installed by the curl installer now
+        // self-update: they attempt the network fetch and keep the manual
+        // package-manager command visible as a fallback.
+        for (method, needle) in [
+            (InstallMethod::Arch, "pacman -U"),
+            (InstallMethod::Deb, "apt install"),
+            (InstallMethod::Rpm, "dnf install"),
+        ] {
+            let status = tauri::async_runtime::block_on(install_update_with(
+                &client,
+                "0.1.1",
+                &prefs(),
+                &method,
+                "http://127.0.0.1:9",
+                TEST_PUBKEY,
+            ));
+            assert_eq!(status.phase, "failed", "{method:?}");
+            assert_ne!(status.error_code.as_deref(), Some("install_failed"));
+            assert!(
+                status
+                    .update_command
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains(needle),
+                "{method:?}: {:?}",
+                status.update_command
+            );
+        }
+    }
+
+    #[test]
+    fn package_install_invocation_builds_pkexec_commands() {
+        let pkg = Path::new("/cache/lx-hub-next-0.1.3-1-x86_64.pkg.tar.zst");
+        let (program, args) = package_install_invocation(&InstallMethod::Arch, pkg).unwrap();
+        assert_eq!(program, "pkexec");
+        assert_eq!(
+            args,
+            vec![
+                "pacman".to_string(),
+                "-U".to_string(),
+                "--noconfirm".to_string(),
+                pkg.to_string_lossy().to_string(),
+            ]
+        );
+        let (_, deb_args) =
+            package_install_invocation(&InstallMethod::Deb, Path::new("/tmp/x.deb")).unwrap();
+        assert_eq!(deb_args[0], "apt-get");
+        assert_eq!(deb_args[1], "install");
+        let (_, rpm_args) =
+            package_install_invocation(&InstallMethod::Rpm, Path::new("/tmp/x.rpm")).unwrap();
+        assert_eq!(rpm_args[0], "dnf");
+        assert!(package_install_invocation(&InstallMethod::Aur, pkg).is_err());
+        assert!(package_install_invocation(&InstallMethod::Unknown, pkg).is_err());
+    }
+
+    #[test]
+    fn run_package_installer_reports_success_and_auth_failure() {
+        let dir = unique_temp_dir("pkg-runner");
+        fs::create_dir_all(&dir).unwrap();
+        let ok_script = dir.join("ok.sh");
+        fs::write(&ok_script, "#!/bin/sh\nexit 0\n").unwrap();
+        let fail_script = dir.join("deny.sh");
+        fs::write(
+            &fail_script,
+            "#!/bin/sh\necho 'Error executing command as another user' >&2\nexit 126\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&ok_script, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::set_permissions(&fail_script, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        run_package_installer(&ok_script.to_string_lossy(), &[]).unwrap();
+        let err = run_package_installer(&fail_script.to_string_lossy(), &[]).unwrap_err();
+        assert_eq!(err.code(), "install_failed");
+        assert!(err.detail().contains("authorization cancelled"));
+        assert!(err.detail().contains("exited with"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn asset_magic_validates_native_package_formats() {
+        assert!(AssetMagic::for_method(&InstallMethod::Arch).matches(&[0x28, 0xb5, 0x2f, 0xfd, 0]));
+        assert!(AssetMagic::for_method(&InstallMethod::Deb).matches(b"!<arch>\nrest"));
+        assert!(AssetMagic::for_method(&InstallMethod::Rpm).matches(&[0xed, 0xab, 0xee, 0xdb, 0]));
+        assert!(!AssetMagic::for_method(&InstallMethod::Arch).matches(b"!<arch>\n"));
+        assert!(!AssetMagic::for_method(&InstallMethod::Deb).matches(b"\x7fELF"));
+        assert!(!AssetMagic::for_method(&InstallMethod::Rpm).matches(b"PK\x03\x04"));
+    }
+
+    #[test]
+    fn native_arch_check_reports_installable_package() {
+        let pkg: Vec<u8> = {
+            let mut bytes = vec![0u8; 4096];
+            bytes[..4].copy_from_slice(&[0x28, 0xb5, 0x2f, 0xfd]);
+            bytes
+        };
+        let sha = sha256_hex(&pkg);
+        let pkg_for_server = pkg.clone();
+        let sha_for_server = sha.clone();
+        let asset_name = "lx-hub-next-0.1.3-1-x86_64.pkg.tar.zst";
+        let server = start_mock(move |path, base| match path {
+            p if p.starts_with("/repos/Atom-66/LX-Hub-Next/releases") => (
+                200,
+                vec![("Content-Type".into(), "application/json".into())],
+                serde_json::to_vec(&serde_json::json!([{
+                    "tag_name": "v0.1.3",
+                    "name": "LX-Hub-Next 0.1.3",
+                    "body": "- Arch package update",
+                    "html_url": "https://github.com/Atom-66/LX-Hub-Next/releases/tag/v0.1.3",
+                    "draft": false,
+                    "prerelease": false,
+                    "assets": [
+                        {
+                            "name": asset_name,
+                            "size": pkg_for_server.len(),
+                            "url": format!("{base}/asset/{asset_name}"),
+                            "browser_download_url": format!("{base}/asset/{asset_name}")
+                        },
+                        {
+                            "name": "update-manifest.json",
+                            "size": 400,
+                            "url": format!("{base}/manifest"),
+                            "browser_download_url": format!("{base}/manifest")
+                        },
+                        {
+                            "name": "SHA256SUMS.txt",
+                            "size": 100,
+                            "url": format!("{base}/sums"),
+                            "browser_download_url": format!("{base}/sums")
+                        }
+                    ]
+                }]))
+                .unwrap(),
+            ),
+            "/manifest" => (
+                200,
+                vec![],
+                serde_json::to_vec(&serde_json::json!({
+                    "version": "0.1.3",
+                    "tag": "v0.1.3",
+                    "notes": "Arch package update",
+                    "artifacts": [{
+                        "filename": asset_name,
+                        "os": "linux",
+                        "arch": "x86_64",
+                        "variant": "linux_arch",
+                        "sha256": sha_for_server,
+                        "size": pkg_for_server.len()
+                    }]
+                }))
+                .unwrap(),
+            ),
+            "/sums" => (
+                200,
+                vec![],
+                format!("{sha_for_server}  {asset_name}\n").into_bytes(),
+            ),
+            "/bad/not-zstd" => (200, vec![], b"not-zstd".to_vec()),
+            p if p.starts_with("/asset/") => (200, vec![], pkg_for_server.clone()),
+            _ => (404, vec![], b"{\"message\":\"Not Found\"}".to_vec()),
+        });
+        let client = build_client("0.1.1", CHECK_TIMEOUT).unwrap();
+        let view = tauri::async_runtime::block_on(check_with(
+            &client,
+            "0.1.1",
+            REPO,
+            &server.base,
+            &InstallMethod::Arch,
+            &prefs(),
+        ));
+        assert_eq!(view.phase, "available", "{:?}", view.error_detail);
+        assert_eq!(view.latest_version.as_deref(), Some("0.1.3"));
+        assert!(view.can_install);
+        assert_eq!(view.asset_name.as_deref(), Some(asset_name));
+        assert!(
+            view.update_command
+                .as_deref()
+                .unwrap_or_default()
+                .contains("pacman -U")
+        );
+
+        // Download helper verifies SHA-256 and package magic.
+        let dir = unique_temp_dir("arch-download");
+        fs::create_dir_all(&dir).unwrap();
+        let asset = SelectedAsset {
+            name: asset_name.into(),
+            url: format!("{}/asset/{asset_name}", server.base),
+            size: Some(pkg.len() as u64),
+            sha256: Some(sha.clone()),
+        };
+        let path = tauri::async_runtime::block_on(download_package_to_temp(
+            &client,
+            &asset,
+            &dir,
+            &InstallMethod::Arch,
+        ))
+        .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), pkg);
+        let _ = fs::remove_file(&path);
+        let mut bad = asset.clone();
+        bad.sha256 = Some("0".repeat(64));
+        let err = tauri::async_runtime::block_on(download_package_to_temp(
+            &client,
+            &bad,
+            &dir,
+            &InstallMethod::Arch,
+        ))
+        .unwrap_err();
+        assert_eq!(err.code(), "download_failed");
+        let mut wrong_magic = asset.clone();
+        wrong_magic.name = "wrong.pkg.tar.zst".into();
+        wrong_magic.sha256 = Some(sha256_hex(b"not-zstd"));
+        let wrong_asset = SelectedAsset {
+            name: wrong_magic.name.clone(),
+            url: format!("{}/bad/not-zstd", server.base),
+            size: Some(8),
+            sha256: wrong_magic.sha256.clone(),
+        };
+        let err = tauri::async_runtime::block_on(download_package_to_temp(
+            &client,
+            &wrong_asset,
+            &dir,
+            &InstallMethod::Arch,
+        ))
+        .unwrap_err();
+        assert_eq!(err.code(), "download_failed");
+        assert!(
+            err.detail().contains("not a valid Arch package"),
+            "{}",
+            err.detail()
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

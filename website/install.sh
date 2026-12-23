@@ -442,6 +442,7 @@ do_uninstall() {
       "${HOME}/.local/share/lx-hub" "${HOME}/.local/share/pl.atomicmc.lxhub" \
       "${HOME}/.local/share/lxhub" "${HOME}/.cache/pl.atomicmc.lxhub" \
       "${HOME}/.cache/lx-hub" \
+      "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/lxhub.desktop" \
       "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/pl.atomicmc.lxhub.desktop" 2>/dev/null || true
   else
     ok "User configuration and data were preserved (use --purge to delete them)."

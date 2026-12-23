@@ -54,7 +54,7 @@ Skrypt jest publiczny i można go przejrzeć przed uruchomieniem pod adresem
 - **Localization** — English is the default interface language; Polish is available from a persistent switcher (saved under `lxhub.language`).
 - **Automation & live lighting** — animated effects driven by color wave, DPI state, PipeWire screen/audio sampling and a Valve GSI HTTP server on `127.0.0.1`. Rules can match the GSI game name to switch onboard profiles or lighting; focused-window detection is not wired yet, so process and Steam app ID triggers are schema-only and disabled in the UI.
 - **Macro library, recorder & Button Spy** — local macro library, step editor, key/mouse binding storage, passive input recording and physical-button Button Spy. **Macro playback and input grabbing are not implemented yet**; saved macros and button bindings are not executed by LX-Hub-Next, and uinput injection is not wired to a playback engine.
-- **Automatic updates & notifications** — checks GitHub Releases after startup and every 6 hours in the background, with stable and prerelease channels, a discreet in-app banner and a Settings update card showing current/available versions, release notes and download/install progress. Settings control automatic checking, downloading and installing; downloads are cancellable and verified. AppImage installs use the signed Tauri Updater (minisign signatures, cached package, atomic replace, previous-AppImage backup and rollback); deb/RPM/AUR/source installs never bypass the system package manager and show the exact package-manager command instead. Optional freedesktop desktop notifications via D-Bus announce profile and DPI stage changes.
+- **Automatic updates & notifications** — checks GitHub Releases after startup and every 6 hours in the background, with stable and prerelease channels, a discreet in-app banner and a Settings update card showing current/available versions, release notes and download/install progress. Settings control automatic checking, downloading and installing; downloads are cancellable and verified. AppImage installs use the signed Tauri Updater (minisign signatures, cached package, atomic replace, previous-AppImage backup and rollback); official Arch/Deb/RPM packages installed by the one-command installer download the release package, verify its SHA-256 checksum and format, and install it through `pkexec` plus the system package manager (`pacman`/`apt-get`/`dnf`), showing clear progress/errors and the exact manual command; AUR/source installs show the package-manager command instead of bypassing it. Optional freedesktop desktop notifications via D-Bus announce profile and DPI stage changes.
 - **Diagnostics** — privacy-safe hardware / HID++ / udev report with one-click copy; no serial numbers or raw descriptor dumps.
 - **Modular TOML descriptors** — devices live in `devices/*.toml` (mice), `devices/audio/*.toml` (audio) and `devices/keyboards/*.toml` (keyboards); add a supported model without touching core code.
 
@@ -167,9 +167,9 @@ curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall
 curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall --purge
 
 # Manual package links (verified by SHA256SUMS.txt and its Ed25519 signature)
-sudo apt install ./LX-Hub-Next_0.8.3_amd64.deb
-sudo dnf install ./LX-Hub-Next-0.8.3-1.x86_64.rpm
-chmod +x LX-Hub-Next_0.8.3_amd64.AppImage && ./LX-Hub-Next_0.8.3_amd64.AppImage
+sudo apt install ./LX-Hub-Next_0.8.4_amd64.deb
+sudo dnf install ./LX-Hub-Next-0.8.4-1.x86_64.rpm
+chmod +x LX-Hub-Next_0.8.4_amd64.AppImage && ./LX-Hub-Next_0.8.4_amd64.AppImage
 ```
 
 The public installer script is readable before running at
@@ -215,11 +215,19 @@ cancelled; the previous AppImage is backed up beside the running file before an
 atomic replacement so a broken release can be rolled back from the update
 card. User configuration, profiles and device assignments are kept untouched.
 
-For **deb, RPM, AUR/source and other package-manager installs**, the app reports
-the available version and the correct package-manager command, and never
-silently replaces system-managed files. The release workflow publishes deb,
-RPM, AppImage, source archive, signed `latest.json`/AppImage `.sig`, checksums
-and Ed25519-signed `SHA256SUMS.txt` for every stable `v<version>` tag.
+For **official Arch, Debian/Ubuntu and Fedora packages** installed by the
+`curl … | install.sh` one-command installer, the app downloads the matching
+package from the selected GitHub Release, verifies its SHA-256 checksum from the
+release manifest/`SHA256SUMS.txt` and package format (zstd/ar/rpm), then installs
+it through `pkexec` and the system package manager (`pacman -U`, `apt-get`,
+`dnf`) with progress and a restart prompt. Authorization or installation errors
+are shown in the card together with the exact manual command.
+
+For **AUR, source and developer builds**, the app reports the available version
+and the correct command and never silently replaces those installs. The release
+workflow publishes Arch, deb, RPM, AppImage, source archive, signed
+`latest.json`/AppImage `.sig`, `update-manifest.json`, checksums and
+Ed25519-signed `SHA256SUMS.txt` for every stable `v<version>` tag.
 
 Headless verification commands are available for automation:
 `lxhub-gui --update-check`, `--update-install`, `--update-rollback`,

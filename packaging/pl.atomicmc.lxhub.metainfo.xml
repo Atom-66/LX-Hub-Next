@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.8.4" date="2026-12-23">
+      <description>
+        <p>Automatic update support for installations made with the one-command curl installer: official Arch/garuda, Debian/Ubuntu and Fedora packages are detected correctly (no more AUR misclassification), downloaded from GitHub Releases, verified by SHA-256 and package format, and installed via pkexec and the system package manager with clear progress, errors and restart prompts. Preamp mode and manual dB values persist exactly across restarts, the Start at login toggle uses ~/.config/autostart/lxhub.desktop and reads real filesystem state, and duplicated information in the Devices and About tabs was removed.</p>
+      </description>
+    </release>
     <release version="0.8.3" date="2026-12-23">
       <description>
         <p>Equalizer UI stability and background persistence fix: the Equalizer page no longer shifts while dragging any EQ band or preamp slider, toggling Auto/Manual preamp mode, or switching presets; status and profile pills, the unsaved-changes badge, Preamp readouts and the Auto/Manual row keep constant dimensions with tabular dB figures and stable scrollbar gutters. The live PipeWire filter-chain, active preset, band gains and Preamp mode now stay running independently of the selected device or tab (switching to a mouse/keyboard and back no longer stops or resets them), live EQ state is persisted and restored automatically in the background at startup.</p>

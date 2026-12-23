@@ -723,7 +723,7 @@ section + section{border-top:1px solid var(--color-border)}
       <article class="feature">
         <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></div>
         <h3>Automatyczne aktualizacje i powiadomienia</h3>
-        <p>Sprawdzanie w tle po starcie i co 6 godz., kanały stable/prerelease, dyskretny baner aktualizacji oraz karta w Ustawieniach z opisem wydania, postępem pobierania/instalacji, anulowaniem i wycofaniem zmian. Instalacje AppImage korzystają z podpisanego Tauri Updater; pakiety deb/RPM/AUR/źródła pokazują właściwą komendę menedżera pakietów zamiast go omijać. Opcjonalne powiadomienia freedesktop informują o zmianie profilu i progu DPI.</p>
+        <p>Sprawdzanie w tle po starcie i co 6 godz., kanały stable/prerelease, dyskretny baner aktualizacji oraz karta w Ustawieniach z opisem wydania, postępem pobierania/instalacji, anulowaniem i wycofaniem zmian. Instalacje AppImage korzystają z podpisanego Tauri Updater; oficjalne pakiety Arch/Deb/RPM z instalatora curl aktualizują się same po weryfikacji SHA-256 przez menedżer pakietów systemu, a instalacje AUR/źródła pokazują właściwą komendę zamiast go omijać. Opcjonalne powiadomienia freedesktop informują o zmianie profilu i progu DPI.</p>
       </article>
       <article class="feature">
         <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/></svg></div>
@@ -767,10 +767,10 @@ section + section{border-top:1px solid var(--color-border)}
         </div>
         <div class="tab-panel" id="panel-script" role="tabpanel" aria-labelledby="tab-script" tabindex="0" data-panel="script">
           <div class="code-block"><span class="c"># Pakiety do ręcznego pobrania są dostępne w każdym wydaniu na GitHubie</span>
-<span class="c">$</span> sudo apt install ./LX-Hub-Next_0.8.3_amd64.deb      # Debian / Ubuntu
-<span class="c">$</span> sudo dnf install ./LX-Hub-Next-0.8.3-1.x86_64.rpm  # Fedora
-<span class="c">$</span> sudo pacman -U lx-hub-next-0.8.3-1-x86_64.pkg.tar.zst  # Arch / Garuda
-<span class="c">$</span> chmod +x LX-Hub-Next_0.8.3_amd64.AppImage &amp;&amp; ./LX-Hub-Next_0.8.3_amd64.AppImage
+<span class="c">$</span> sudo apt install ./LX-Hub-Next_0.8.4_amd64.deb      # Debian / Ubuntu
+<span class="c">$</span> sudo dnf install ./LX-Hub-Next-0.8.4-1.x86_64.rpm  # Fedora
+<span class="c">$</span> sudo pacman -U lx-hub-next-0.8.4-1-x86_64.pkg.tar.zst  # Arch / Garuda
+<span class="c">$</span> chmod +x LX-Hub-Next_0.8.4_amd64.AppImage &amp;&amp; ./LX-Hub-Next_0.8.4_amd64.AppImage
 
 <span class="c"># Każde wydanie zawiera SHA256SUMS.txt oraz podpis Ed25519 (.sig)</span></div>
         </div>

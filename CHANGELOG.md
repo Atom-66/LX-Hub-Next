@@ -6,6 +6,45 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-23
+
+### Fixed
+
+- Automatic updates now cover apps installed with the one-command
+  `curl … | install.sh` installer:
+  - Arch/Garuda package installs (`lx-hub-next-*.pkg.tar.zst` registered in
+    `/var/lib/pacman/local`) are detected as native Arch packages instead of
+    being misclassified as AUR (`yay -S lxhub-git`).
+  - Official native packages (Arch pacman, Debian/Ubuntu apt, Fedora dnf) are
+    downloaded from the selected GitHub Release, verified against the release
+    SHA-256 checksum and package-format magic (zstd/ar/rpm), then installed
+    through `pkexec` and the system package manager; failures (including
+    cancelled authorization) show a clear error with the exact manual command,
+    and success shows the restart prompt. Progress is emitted in the UI and
+    logged to `update.log`.
+  - `install.sh --purge` also removes the new `~/.config/autostart/lxhub.desktop`
+    entry on uninstall.
+- Persisted and restored the equalizer Preamp mode and manual dB value exactly
+  across restarts: a Manual setting of `-6.0 dB` is saved in
+  `profiles/<device>-audio-eq-state.json`, applied verbatim in the PipeWire
+  `eq_preamp` filter node on startup (never overwritten by Auto-Preamp), and the
+  Equalizer page restores Auto/Manual state after restart.
+- "Start LX-Hub-Next at login" now uses `~/.config/autostart/lxhub.desktop`,
+  reads the real filesystem state each time Settings opens, and migrates or
+  removes the legacy `pl.atomicmc.lxhub.desktop` entry on enable/disable.
+- Removed duplicated information in the Devices and About tabs: the Software
+  updates card now lives only on About, About shows one copy of the application
+  metadata (including website and repository) instead of repeating name,
+  version and app id in the hero, and the duplicated "Current version" line was
+  removed.
+
+### Added
+
+- Unit tests for Preamp Manual persistence (state JSON + restored PipeWire
+  filter-chain args), native package detection/selection/download/install
+  invocation and error reporting, and autostart entry creation, legacy
+  migration and removal.
+
 ## [0.8.3] - 2026-12-23
 
 ### Fixed

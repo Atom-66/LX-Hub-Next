@@ -22,7 +22,6 @@ import {
 import { useApp } from "../store";
 import { categoryLabel, isAudioCategory, isMouseCategory } from "../navigation";
 import { saveDesktopNotifications } from "../preferences";
-import { UpdateChecker } from "../components/UpdateChecker";
 import type { AssetImportResult, AssetSyncResult, AutostartView, CachedPackView } from "../types";
 
 export function SettingsPage() {
@@ -315,8 +314,6 @@ export function SettingsPage() {
             />
           </div>
         </Card>
-
-        <UpdateChecker />
       </LeftPanel>
 
       <Stage>

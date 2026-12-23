@@ -166,7 +166,7 @@ export function UpdateChecker() {
         icon={<Search size={16} />}
         title={t("Software updates")}
         subtitle={t(
-          "Checks GitHub Releases in the background and installs signed AppImage updates.",
+          "Checks GitHub Releases in the background and installs verified AppImage or native package updates.",
         )}
       />
       <div className="flex flex-col gap-2">
@@ -350,10 +350,6 @@ export function UpdateChecker() {
                 })}
               </Button>
             ) : null}
-
-            <p className="mt-2 text-inkFaint">
-              {t("Current version: {version}", { version: currentVersion })}
-            </p>
           </div>
         ) : null}
 
@@ -390,7 +386,7 @@ export function UpdateChecker() {
             <div className="min-w-0">
               <div className="text-xs font-medium text-ink">{t("Install updates automatically")}</div>
               <p className="mt-0.5 text-[11px] leading-relaxed text-inkFaint">
-                {t("Download, verify and install AppImage updates automatically.")}
+                {t("Download, verify and install verified updates automatically.")}
               </p>
             </div>
             <Switch

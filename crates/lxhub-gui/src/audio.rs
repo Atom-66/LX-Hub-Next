@@ -1469,6 +1469,64 @@ mod tests {
     }
 
     #[test]
+    fn manual_preamp_mode_minus_six_db_persists_across_restart_in_filter_chain() {
+        let dir = temp_config("preamp-manual");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut control = AudioControl::new(0x0aaa, caps(), true);
+        control.config_dir = Some(dir.clone());
+        control.load_profiles("g-pro-x-headset");
+        // Persist a custom profile so the audio profile file also exists.
+        control
+            .save_eq_profile("Manual -6 dB", &[0, 0, 0, 0, 0])
+            .unwrap();
+        // Switch Preamp to Manual and set exactly -6.0 dB.
+        control.set_eq_preamp(-6.0, false).unwrap();
+        let state_path = dir
+            .join("profiles")
+            .join("g-pro-x-headset-audio-eq-state.json");
+        let stored: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&state_path).unwrap()).unwrap();
+        assert_eq!(stored["auto_preamp"], serde_json::json!(false));
+        assert!((stored["preamp_db"].as_f64().unwrap() + 6.0).abs() < 0.001);
+        assert!(!control.eq.auto_preamp());
+        assert!((control.eq.effective_preamp_db() + 6.0).abs() < 0.001);
+        let args = control
+            .eq
+            .filter_chain_module_args("sink", "out", "target", "desc");
+        assert!(
+            args.contains(
+                "name = eq_preamp control = { \"Freq\" = 0.0 \"Q\" = 0.7071 \"Gain\" = -6.0 }"
+            ),
+            "{args}"
+        );
+
+        // Simulate an application restart: fresh controller restores Manual -6.0.
+        let mut restarted = AudioControl::new(0x0aaa, caps(), true);
+        restarted.config_dir = Some(dir.clone());
+        restarted.load_profiles("g-pro-x-headset");
+        assert!(!restarted.eq.auto_preamp());
+        assert!((restarted.eq.effective_preamp_db() + 6.0).abs() < 0.001);
+        assert_eq!(restarted.eq.manual_preamp_db(), -6.0);
+        let restarted_args = restarted
+            .eq
+            .filter_chain_module_args("sink2", "out2", "target2", "desc");
+        assert!(
+            restarted_args.contains(
+                "name = eq_preamp control = { \"Freq\" = 0.0 \"Q\" = 0.7071 \"Gain\" = -6.0 }"
+            ),
+            "{restarted_args}"
+        );
+        // Explicitly re-save the same mode, ensuring it is not overwritten by
+        // auto-preamp calculations when the state file is rewritten.
+        restarted.set_eq_band(1, 1).unwrap();
+        let stored_after: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&state_path).unwrap()).unwrap();
+        assert_eq!(stored_after["auto_preamp"], serde_json::json!(false));
+        assert!((stored_after["preamp_db"].as_f64().unwrap() + 6.0).abs() < 0.001);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn delete_and_edit_builtin_eq_profiles_are_rejected() {
         let mut control = AudioControl::new(0x0aaa, caps(), true);
         control.config_dir = None;
