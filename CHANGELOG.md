@@ -6,6 +6,28 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-23
+
+### Fixed
+
+- Eliminated layout shift (0 px) on the Equalizer page while dragging band and
+  preamp sliders, toggling Auto/Manual preamp mode and switching presets:
+  - The page header status/profile pills and the "Unsaved changes" badge now
+    occupy fixed slots (the badge reserves its space while hidden), so the
+    header no longer grows or wraps when a drag starts, a preset is selected or
+    the active curve changes.
+  - The Preamp row keeps a constant height and column widths: the Auto/Manual
+    toggle, the preamp dB readout and the right-hand slot (explanatory note or
+    manual slider) no longer reflow the chart card.
+  - All dB readouts (band labels, preamp values, chart ticks) use
+    `tabular-nums` inside fixed-width containers; the mode hint below the band
+    sliders reserves the height of its longest message.
+  - The EQ page, sidebar and stage scroll containers use
+    `scrollbar-gutter: stable`, preventing horizontal shifts when a vertical
+    scrollbar appears or disappears.
+  - The profile toolbar reserves the "Unsaved changes" badge height so the
+    sidebar list keeps its position.
+
 ### Added
 - Full Polish (`pl/`) website translation with PL/EN language switcher, `hreflang` metadata, localized legal page, and persistent language preference.
 

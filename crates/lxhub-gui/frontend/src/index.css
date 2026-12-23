@@ -61,6 +61,11 @@
     @apply grid h-9 w-9 place-items-center rounded-xl border border-line bg-panel/80 text-accent;
   }
 
+  /* Keep content width constant when a vertical scrollbar appears or hides. */
+  .scrollbar-stable {
+    scrollbar-gutter: stable;
+  }
+
   /* Device lighting preview: zones are clickable light-guide layers. */
   .lx-lighting .rgb-zone {
     transition: filter 120ms ease-out;

@@ -35,27 +35,35 @@ export function EqualizerPage() {
   const { t, deviceText } = useLanguage();
   const { state, call } = useApp();
   const { device } = state;
-  const [draft, setDraft] = useState<number[]>([]);
+  const initialAudio = device?.audio;
+  const [draft, setDraft] = useState<number[]>(() => initialAudio?.eqGains ?? []);
   const [activeBand, setActiveBand] = useState(0);
-  const [autoPreamp, setAutoPreamp] = useState(true);
-  const [manualPreampDraft, setManualPreampDraft] = useState(0);
+  const [autoPreamp, setAutoPreamp] = useState(() => initialAudio?.eqAutoPreamp ?? true);
+  const [manualPreampDraft, setManualPreampDraft] = useState(
+    () => initialAudio?.eqPreampDb ?? 0,
+  );
 
   const devicePath = device?.path;
   const deviceGains = device?.audio.eqGains;
+  const deviceGainsKey = deviceGains?.join(",") ?? "";
   const devicePreampDb = device?.audio.eqPreampDb;
   const deviceAutoPreamp = device?.audio.eqAutoPreamp;
+  // Only resync when the selected device or the stored curve actually changes,
+  // never on unrelated snapshots while a slider or preamp is being edited.
   useEffect(() => {
     setDraft(deviceGains ?? []);
+  }, [devicePath, deviceGainsKey]);
+  useEffect(() => {
     setActiveBand(0);
-  }, [devicePath, deviceGains]);
+  }, [devicePath]);
   useEffect(() => {
     if (typeof deviceAutoPreamp === "boolean") {
       setAutoPreamp(deviceAutoPreamp);
     }
-    if (typeof devicePreampDb === "number" && !deviceAutoPreamp) {
+    if (typeof devicePreampDb === "number" && deviceAutoPreamp === false) {
       setManualPreampDraft(devicePreampDb);
     }
-  }, [devicePath, devicePreampDb, deviceAutoPreamp]);
+  }, [devicePath, deviceAutoPreamp, devicePreampDb]);
 
   const audio = device?.audio;
   const activeProfile = useMemo(() => {
@@ -114,8 +122,8 @@ export function EqualizerPage() {
   const zeroBands = audio.eqLabels.map(() => 0);
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-      <aside className="order-2 flex shrink-0 flex-col gap-3 border-t border-line bg-panel/40 p-3.5 lg:order-1 lg:w-[318px] lg:overflow-y-auto lg:border-l lg:border-r lg:border-t-0 xl:w-[330px] xl:p-4">
+    <div className="scrollbar-stable flex h-full min-h-0 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+      <aside className="scrollbar-stable order-2 flex shrink-0 flex-col gap-3 border-t border-line bg-panel/40 p-3.5 lg:order-1 lg:w-[318px] lg:overflow-y-auto lg:border-l lg:border-r lg:border-t-0 xl:w-[330px] xl:p-4">
         <ProfileToolbar
           dense
           icon={<SlidersHorizontal size={15} />}
@@ -159,10 +167,10 @@ export function EqualizerPage() {
         <AudioRoutingCard />
       </aside>
 
-      <Stage className="order-1 min-w-0 flex-none lg:order-2 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+      <Stage className="scrollbar-stable order-1 min-w-0 flex-none lg:order-2 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
         <div className="flex flex-col gap-4 p-3.5 sm:p-4 lg:min-h-full xl:p-5">
           <header className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex items-start gap-2.5">
+            <div className="flex min-w-0 items-start gap-2.5">
               <div className="icon-tile">
                 <SlidersHorizontal size={17} />
               </div>
@@ -173,13 +181,22 @@ export function EqualizerPage() {
                 </p>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Pill tone={audio.eqActive ? "success" : "default"}>
+            <div className="flex shrink-0 items-center gap-2">
+              <Pill
+                tone={audio.eqActive ? "success" : "default"}
+                className="min-w-[7.5rem] justify-center whitespace-nowrap"
+              >
                 <Activity size={12} />
                 {audio.eqActive ? t("Live") : flat ? t("Bypassed") : t("Inactive")}
               </Pill>
-              <Pill tone="accent">{activeLabel}</Pill>
-              {dirty ? <Pill tone="accent">{t("Unsaved changes")}</Pill> : null}
+              <Pill tone="accent" className="w-[8rem] justify-center">
+                <span className="min-w-0 truncate" title={activeLabel}>
+                  {activeLabel}
+                </span>
+              </Pill>
+              <Pill tone="accent" className={dirty ? undefined : "invisible"} aria-hidden={!dirty}>
+                {t("Unsaved changes")}
+              </Pill>
             </div>
           </header>
 
@@ -210,8 +227,13 @@ export function EqualizerPage() {
               title={t("Frequency response")}
               subtitle={t("Combined response including preamp; 0 dB line marks clipping ceiling.")}
               right={
-                <span className="font-mono text-[11px] text-inkMuted">
-                  {t("Preamp")}: {formatPreamp(effectivePreampDb)} · {audio.eqBands} {t("bands")}
+                <span className="shrink-0 whitespace-nowrap font-mono text-[11px] tabular-nums text-inkMuted">
+                  {t("Preamp")}:{" "}
+                  <span className="inline-block w-[4rem] text-right">
+                    {formatPreamp(effectivePreampDb)}
+                  </span>
+                  {" · "}
+                  {audio.eqBands} {t("bands")}
                 </span>
               }
             />
@@ -221,53 +243,60 @@ export function EqualizerPage() {
               preampDb={effectivePreampDb}
               activeIndex={activeBand}
             />
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-line/60 pt-2.5">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-medium text-ink">{t("Preamp")}</span>
-                <button
-                  type="button"
-                  className={cn(
-                    "rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors",
-                    autoPreamp
-                      ? "border-accent/50 bg-accent/15 text-accent"
-                      : "border-line bg-panel text-inkMuted hover:text-ink",
+            <div className="mt-3 border-t border-line/60 pt-2.5">
+              <div className="flex h-8 items-center justify-between gap-3">
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="text-xs font-medium text-ink">{t("Preamp")}</span>
+                  <button
+                    type="button"
+                    className={cn(
+                      "inline-flex h-6 w-[4.5rem] items-center justify-center rounded-md border px-2 text-[11px] font-medium transition-colors",
+                      autoPreamp
+                        ? "border-accent/50 bg-accent/15 text-accent"
+                        : "border-line bg-panel text-inkMuted hover:text-ink",
+                    )}
+                    onClick={() => {
+                      const nextAuto = !autoPreamp;
+                      const nextPreamp = nextAuto ? effectivePreampDb : effectivePreampDb;
+                      setAutoPreamp(nextAuto);
+                      if (!nextAuto) setManualPreampDraft(nextPreamp);
+                      void call(api.setEqPreamp(nextPreamp, nextAuto));
+                    }}
+                  >
+                    {autoPreamp ? t("Auto") : t("Manual")}
+                  </button>
+                  <span className="inline-block w-[4rem] text-right font-mono text-[11px] tabular-nums text-inkMuted">
+                    {formatPreamp(effectivePreampDb)}
+                  </span>
+                </div>
+                <div className="flex h-8 min-w-0 flex-1 items-center justify-end">
+                  {autoPreamp ? (
+                    <span
+                      className="truncate text-[11px] text-inkMuted"
+                      title={t("Auto-preamp prevents clipping above 0 dBFS")}
+                    >
+                      {t("Auto-preamp prevents clipping above 0 dBFS")}
+                    </span>
+                  ) : (
+                    <input
+                      type="range"
+                      min={EQ_PREAMP_MIN_DB}
+                      max={EQ_PREAMP_MAX_DB}
+                      step={0.5}
+                      value={manualPreampDraft}
+                      aria-label={t("Manual preamp gain (dB)")}
+                      className="h-1.5 w-44 min-w-0 cursor-pointer accent-accent sm:w-56"
+                      onChange={(event) => setManualPreampDraft(Number.parseFloat(event.target.value))}
+                      onPointerUp={(event) =>
+                        void call(api.setEqPreamp(Number.parseFloat(event.currentTarget.value), false))
+                      }
+                      onKeyUp={(event) =>
+                        void call(api.setEqPreamp(Number.parseFloat(event.currentTarget.value), false))
+                      }
+                    />
                   )}
-                  onClick={() => {
-                    const nextAuto = !autoPreamp;
-                    const nextPreamp = nextAuto ? effectivePreampDb : effectivePreampDb;
-                    setAutoPreamp(nextAuto);
-                    if (!nextAuto) setManualPreampDraft(nextPreamp);
-                    void call(api.setEqPreamp(nextPreamp, nextAuto));
-                  }}
-                >
-                  {autoPreamp ? t("Auto") : t("Manual")}
-                </button>
-                <span className="font-mono text-[11px] text-inkMuted">
-                  {formatPreamp(effectivePreampDb)}
-                </span>
+                </div>
               </div>
-              {autoPreamp ? (
-                <span className="text-[11px] text-inkMuted">
-                  {t("Auto-preamp prevents clipping above 0 dBFS")}
-                </span>
-              ) : (
-                <input
-                  type="range"
-                  min={EQ_PREAMP_MIN_DB}
-                  max={EQ_PREAMP_MAX_DB}
-                  step={0.5}
-                  value={manualPreampDraft}
-                  aria-label={t("Manual preamp gain (dB)")}
-                  className="h-1.5 w-44 cursor-pointer accent-accent sm:w-56"
-                  onChange={(event) => setManualPreampDraft(Number.parseFloat(event.target.value))}
-                  onPointerUp={(event) =>
-                    void call(api.setEqPreamp(Number.parseFloat(event.currentTarget.value), false))
-                  }
-                  onKeyUp={(event) =>
-                    void call(api.setEqPreamp(Number.parseFloat(event.currentTarget.value), false))
-                  }
-                />
-              )}
             </div>
           </Card>
 
@@ -286,7 +315,7 @@ export function EqualizerPage() {
                     >
                       <span
                         className={cn(
-                          "h-4 text-center font-mono text-[11px] leading-4",
+                          "block h-4 w-full whitespace-nowrap text-center font-mono text-[11px] leading-4 tabular-nums",
                           value === 0 ? "text-inkMuted" : "text-accent",
                         )}
                       >
@@ -307,7 +336,7 @@ export function EqualizerPage() {
                       />
                       <span
                         className={cn(
-                          "h-4 text-center font-mono text-[10px] leading-4",
+                          "block h-4 w-full whitespace-nowrap text-center font-mono text-[10px] leading-4 tabular-nums",
                           activeBand === index ? "text-ink" : "text-inkMuted",
                         )}
                         title={`${formatFrequency(freq)} Hz`}
@@ -319,13 +348,35 @@ export function EqualizerPage() {
                 })}
               </div>
             </div>
-            <p className="mt-2 text-[11px] leading-relaxed text-inkMuted">
-              {audio.eqActive
-                ? t("Playing audio from the selected output is routed through the live filter chain; the physical device and its volume/mute controls stay unchanged.")
-                : bypassed
-                  ? t("A flat curve bypasses the filter chain and creates no virtual audio device.")
-                  : t("The filter chain starts automatically when a band is moved above or below 0 dB.")}
-            </p>
+            <div className="mt-2 grid text-[11px] leading-relaxed text-inkMuted">
+              <span
+                className={cn(
+                  "col-start-1 row-start-1",
+                  audio.eqActive ? undefined : "invisible",
+                )}
+                aria-hidden={!audio.eqActive}
+              >
+                {t("Playing audio from the selected output is routed through the live filter chain; the physical device and its volume/mute controls stay unchanged.")}
+              </span>
+              <span
+                className={cn(
+                  "col-start-1 row-start-1",
+                  !audio.eqActive && bypassed ? undefined : "invisible",
+                )}
+                aria-hidden={audio.eqActive || !bypassed}
+              >
+                {t("A flat curve bypasses the filter chain and creates no virtual audio device.")}
+              </span>
+              <span
+                className={cn(
+                  "col-start-1 row-start-1",
+                  !audio.eqActive && !bypassed ? undefined : "invisible",
+                )}
+                aria-hidden={audio.eqActive || bypassed}
+              >
+                {t("The filter chain starts automatically when a band is moved above or below 0 dB.")}
+              </span>
+            </div>
           </Card>
         </div>
       </Stage>

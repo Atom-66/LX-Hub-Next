@@ -125,6 +125,7 @@ export function EqCurve({
               fontSize="11"
               fill={db === 0 ? "#cbd5e1" : "#94a3b8"}
               fontFamily="JetBrains Mono, monospace"
+              style={{ fontVariantNumeric: "tabular-nums" }}
             >
               {db > 0 ? `+${db}` : db}
             </text>
@@ -150,6 +151,7 @@ export function EqCurve({
               fontSize="11"
               fill="#94a3b8"
               fontFamily="JetBrains Mono, monospace"
+              style={{ fontVariantNumeric: "tabular-nums" }}
             >
               {formatFrequency(freq)}
             </text>

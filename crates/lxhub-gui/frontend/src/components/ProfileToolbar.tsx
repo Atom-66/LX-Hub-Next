@@ -117,7 +117,11 @@ export function ProfileToolbar({
         title={title}
         subtitle={subtitle}
         right={
-          dirty ? <Pill tone="accent">{t("Unsaved changes")}</Pill> : undefined
+          // Always reserve the badge height/width so toggling `dirty` while a
+          // slider is dragged never reflows the heading.
+          <Pill tone="accent" className={dirty ? undefined : "invisible"} aria-hidden={!dirty}>
+            {t("Unsaved changes")}
+          </Pill>
         }
       />
       <div className="flex flex-wrap gap-1.5">

@@ -28,7 +28,7 @@ export function SectionTitle({
 }) {
   return (
     <div className="mb-3 flex items-start justify-between gap-3">
-      <div className="flex items-start gap-2.5">
+      <div className="flex min-w-0 items-start gap-2.5">
         {icon ? <div className="icon-tile">{icon}</div> : null}
         <div>
           <h2 className="text-sm font-semibold tracking-wide text-ink">{title}</h2>
