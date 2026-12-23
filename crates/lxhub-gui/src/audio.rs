@@ -1349,11 +1349,11 @@ mod tests {
         let mut control = AudioControl::new(0x0aaa, caps(), true);
         control.config_dir = None;
         control.apply_eq_profile("bass").unwrap();
-        assert_eq!(control.eq.gains(), &[8, 5, 1, 0, 0]);
+        assert_eq!(control.eq.gains(), &[5, 3, 0, -1, 0]);
         control.set_eq_band(0, -12).unwrap();
         assert_eq!(control.eq.gains()[0], -12);
         control.reset_eq_profile("bass").unwrap();
-        assert_eq!(control.eq.gains(), &[8, 5, 1, 0, 0]);
+        assert_eq!(control.eq.gains(), &[5, 3, 0, -1, 0]);
 
         let id = control.save_eq_profile("Mine", &[2, 2, 2, 2, 2]).unwrap();
         control.set_eq_band(0, 9).unwrap();
