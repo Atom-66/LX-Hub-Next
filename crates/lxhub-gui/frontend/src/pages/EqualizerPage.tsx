@@ -5,7 +5,13 @@ import { api } from "../api";
 import { AudioRoutingCard } from "../components/AudioRoutingCard";
 import { EqBandSlider } from "../components/EqBandSlider";
 import { EqCurve } from "../components/EqCurve";
-import { formatFrequency, parseBandFrequency } from "../components/eqCurve";
+import {
+  EQ_PREAMP_MAX_DB,
+  EQ_PREAMP_MIN_DB,
+  autoPreampDb,
+  formatFrequency,
+  parseBandFrequency,
+} from "../components/eqCurve";
 import { PlaybackControls } from "../components/PlaybackControls";
 import { ProfileToolbar } from "../components/ProfileToolbar";
 import {
@@ -31,13 +37,25 @@ export function EqualizerPage() {
   const { device } = state;
   const [draft, setDraft] = useState<number[]>([]);
   const [activeBand, setActiveBand] = useState(0);
+  const [autoPreamp, setAutoPreamp] = useState(true);
+  const [manualPreampDraft, setManualPreampDraft] = useState(0);
 
   const devicePath = device?.path;
   const deviceGains = device?.audio.eqGains;
+  const devicePreampDb = device?.audio.eqPreampDb;
+  const deviceAutoPreamp = device?.audio.eqAutoPreamp;
   useEffect(() => {
     setDraft(deviceGains ?? []);
     setActiveBand(0);
   }, [devicePath, deviceGains]);
+  useEffect(() => {
+    if (typeof deviceAutoPreamp === "boolean") {
+      setAutoPreamp(deviceAutoPreamp);
+    }
+    if (typeof devicePreampDb === "number" && !deviceAutoPreamp) {
+      setManualPreampDraft(devicePreampDb);
+    }
+  }, [devicePath, devicePreampDb, deviceAutoPreamp]);
 
   const audio = device?.audio;
   const activeProfile = useMemo(() => {
@@ -76,6 +94,14 @@ export function EqualizerPage() {
             : activeProfile.name
       : activeProfile.name;
   const flat = normalizedDraft.every((value) => value === 0);
+  const effectivePreampDb = autoPreamp
+    ? autoPreampDb(audio.eqLabels, normalizedDraft)
+    : manualPreampDraft;
+  const bypassed = flat && Math.abs(effectivePreampDb) < 0.05;
+  const formatPreamp = (db: number) => {
+    const rounded = Math.abs(db) < 0.05 ? 0 : db;
+    return `${rounded > 0 ? "+" : ""}${rounded.toFixed(1)} dB`;
+  };
   const commit = (index: number, value: number) => {
     const current = audio.eqGains[index] ?? 0;
     if (value !== current) {
@@ -182,14 +208,67 @@ export function EqualizerPage() {
           <Card className="!rounded-xl !p-3.5">
             <SectionTitle
               title={t("Frequency response")}
-              subtitle={t("Combined response of all bands; band sliders set each stage.")}
+              subtitle={t("Combined response including preamp; 0 dB line marks clipping ceiling.")}
               right={
                 <span className="font-mono text-[11px] text-inkMuted">
-                  {audio.eqBands} {t("bands")}
+                  {t("Preamp")}: {formatPreamp(effectivePreampDb)} · {audio.eqBands} {t("bands")}
                 </span>
               }
             />
-            <EqCurve labels={audio.eqLabels} gains={normalizedDraft} activeIndex={activeBand} />
+            <EqCurve
+              labels={audio.eqLabels}
+              gains={normalizedDraft}
+              preampDb={effectivePreampDb}
+              activeIndex={activeBand}
+            />
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-line/60 pt-2.5">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-medium text-ink">{t("Preamp")}</span>
+                <button
+                  type="button"
+                  className={cn(
+                    "rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                    autoPreamp
+                      ? "border-accent/50 bg-accent/15 text-accent"
+                      : "border-line bg-panel text-inkMuted hover:text-ink",
+                  )}
+                  onClick={() => {
+                    const nextAuto = !autoPreamp;
+                    const nextPreamp = nextAuto ? effectivePreampDb : effectivePreampDb;
+                    setAutoPreamp(nextAuto);
+                    if (!nextAuto) setManualPreampDraft(nextPreamp);
+                    void call(api.setEqPreamp(nextPreamp, nextAuto));
+                  }}
+                >
+                  {autoPreamp ? t("Auto") : t("Manual")}
+                </button>
+                <span className="font-mono text-[11px] text-inkMuted">
+                  {formatPreamp(effectivePreampDb)}
+                </span>
+              </div>
+              {autoPreamp ? (
+                <span className="text-[11px] text-inkMuted">
+                  {t("Auto-preamp prevents clipping above 0 dBFS")}
+                </span>
+              ) : (
+                <input
+                  type="range"
+                  min={EQ_PREAMP_MIN_DB}
+                  max={EQ_PREAMP_MAX_DB}
+                  step={0.5}
+                  value={manualPreampDraft}
+                  aria-label={t("Manual preamp gain (dB)")}
+                  className="h-1.5 w-44 cursor-pointer accent-accent sm:w-56"
+                  onChange={(event) => setManualPreampDraft(Number.parseFloat(event.target.value))}
+                  onPointerUp={(event) =>
+                    void call(api.setEqPreamp(Number.parseFloat(event.currentTarget.value), false))
+                  }
+                  onKeyUp={(event) =>
+                    void call(api.setEqPreamp(Number.parseFloat(event.currentTarget.value), false))
+                  }
+                />
+              )}
+            </div>
           </Card>
 
           <Card className="flex flex-1 flex-col !rounded-xl !p-3.5">
@@ -243,7 +322,7 @@ export function EqualizerPage() {
             <p className="mt-2 text-[11px] leading-relaxed text-inkMuted">
               {audio.eqActive
                 ? t("Playing audio from the selected output is routed through the live filter chain; the physical device and its volume/mute controls stay unchanged.")
-                : flat
+                : bypassed
                   ? t("A flat curve bypasses the filter chain and creates no virtual audio device.")
                   : t("The filter chain starts automatically when a band is moved above or below 0 dB.")}
             </p>

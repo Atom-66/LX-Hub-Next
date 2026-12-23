@@ -253,6 +253,7 @@ fn main() {
             ipc::set_smart_shift,
             ipc::set_wheel_mode,
             ipc::set_eq_band,
+            ipc::set_eq_preamp,
             ipc::apply_eq_preset,
             ipc::save_eq_profile,
             ipc::update_eq_profile,

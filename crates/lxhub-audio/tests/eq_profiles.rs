@@ -152,7 +152,7 @@ fn reset_restores_factory_curve_and_flattens_custom() {
     let reset = store.reset_profile("bass").unwrap();
     assert_eq!(reset.bands, EqPreset::Bass.gains(10));
     assert_eq!(store.active_id(), "bass");
-    assert_eq!(reset.bands, vec![8, 6, 4, 2, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(reset.bands, vec![5, 4, 2, 1, 0, 0, 0, 0, 0, 0]);
 
     let custom = store
         .create_profile("Sculpted", &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10])

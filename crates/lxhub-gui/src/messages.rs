@@ -78,6 +78,8 @@ pub enum Command {
     SetWheelMode { hi_res: bool, inverted: bool },
     /// Set one equalizer band (0-based index, gain in dB, clamped by the core model).
     SetEqBand { band: u8, gain_db: i8 },
+    /// Configure equalizer preamp attenuation (auto headroom or manual gain in dB).
+    SetEqPreamp { preamp_db: f32, auto_preamp: bool },
     /// Apply a built-in equalizer preset by name (flat, fps, bass, voice).
     ApplyEqPreset(String),
     /// Save the current curve as a custom equalizer profile (overwrites a same-named custom).
@@ -248,6 +250,10 @@ pub struct DeviceSnapshot {
     pub eq_active: bool,
     /// Equalizer band gains in dB (empty when the device has no equalizer).
     pub eq_gains: Vec<i8>,
+    /// Effective equalizer preamp gain in dB applied ahead of the biquad chain.
+    pub eq_preamp_db: f32,
+    /// Whether automatic headroom attenuation (auto-preamp) is enabled.
+    pub eq_auto_preamp: bool,
     /// Equalizer profiles: read-only factory presets plus user custom profiles.
     pub eq_profiles: Vec<lxhub_audio::EqProfile>,
     /// Id of the active equalizer profile (empty when the device has no equalizer).
@@ -325,6 +331,8 @@ impl Default for DeviceSnapshot {
             wheel_inverted: false,
             eq_active: false,
             eq_gains: Vec::new(),
+            eq_preamp_db: 0.0,
+            eq_auto_preamp: true,
             eq_profiles: Vec::new(),
             eq_active_profile_id: String::new(),
             sidetone: 0,

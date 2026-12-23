@@ -101,6 +101,10 @@ export const api = {
   setEqBand: (band: number, gainDb: number) =>
     invoke<void>("set_eq_band", { band, gainDb }),
 
+  /** Configures equalizer preamp mode (auto headroom or manual gain in dB). */
+  setEqPreamp: (preampDb: number, autoPreamp: boolean) =>
+    invoke<void>("set_eq_preamp", { preampDb, autoPreamp }),
+
   /** Applies a built-in equalizer preset (flat, fps, bass, voice). */
   applyEqPreset: (name: string) => invoke<void>("apply_eq_preset", { name }),
 

@@ -426,6 +426,19 @@ pub async fn set_eq_band(
     state.send(Command::SetEqBand { band, gain_db })
 }
 
+/// Configure equalizer preamp mode (automatic headroom or manual gain in dB).
+#[tauri::command]
+pub async fn set_eq_preamp(
+    preamp_db: f32,
+    auto_preamp: bool,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::SetEqPreamp {
+        preamp_db,
+        auto_preamp,
+    })
+}
+
 /// Apply a built-in equalizer preset by name (flat, fps, bass, voice).
 #[tauri::command]
 pub async fn apply_eq_preset(name: String, state: State<'_, WorkerChannel>) -> Result<(), String> {

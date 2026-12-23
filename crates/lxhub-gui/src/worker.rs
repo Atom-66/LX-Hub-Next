@@ -254,6 +254,12 @@ impl Worker {
             Command::SetEqBand { band, gain_db } => {
                 self.with_session(None, |session| session.set_eq_band(band, gain_db))
             }
+            Command::SetEqPreamp {
+                preamp_db,
+                auto_preamp,
+            } => self.with_session(None, |session| {
+                session.set_eq_preamp(preamp_db, auto_preamp)
+            }),
             Command::ApplyEqPreset(name) => self
                 .with_session(Some("Equalizer preset applied"), |session| {
                     session.apply_eq_preset(&name)

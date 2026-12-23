@@ -176,6 +176,10 @@ export interface AudioView {
   eqBands: number;
   /** Per-band gains in dB, always length-matched to `eqBands`. */
   eqGains: number[];
+  /** Effective broadband preamp gain in dB applied ahead of the EQ chain. */
+  eqPreampDb: number;
+  /** Whether automatic headroom attenuation (auto-preamp) is active. */
+  eqAutoPreamp: boolean;
   /** Centre-frequency labels ("80 Hz", "1 kHz", ...) for each band. */
   eqLabels: string[];
   /** Available equalizer profiles: built-in presets plus user custom profiles. */

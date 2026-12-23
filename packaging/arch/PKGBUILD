@@ -1,7 +1,7 @@
 # Maintainer: Atom-66 <wojtekkrawiec66@gmail.com>
 # Binary package built from the verified Tauri .deb produced by the release workflow.
 pkgname=lx-hub-next
-pkgver=0.8.1
+pkgver=0.8.2
 pkgrel=1
 pkgdesc="Native Rust + Tauri v2 control panel for Logitech mice, audio devices and G-series keyboards"
 arch=('x86_64')

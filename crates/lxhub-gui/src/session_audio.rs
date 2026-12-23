@@ -38,6 +38,13 @@ impl Session {
         result
     }
 
+    pub fn set_eq_preamp(&mut self, preamp_db: f32, auto_preamp: bool) -> Result<(), String> {
+        let audio = self.audio.as_mut().ok_or("this device has no equalizer")?;
+        let result = audio.set_eq_preamp(preamp_db, auto_preamp);
+        audio.apply_snapshot(&mut self.snapshot);
+        result
+    }
+
     pub fn apply_eq_preset(&mut self, name: &str) -> Result<(), String> {
         let audio = self.audio.as_mut().ok_or("this device has no equalizer")?;
         let result = audio.apply_preset(name);
@@ -206,6 +213,8 @@ impl Session {
 fn audio_changed(before: &DeviceSnapshot, after: &DeviceSnapshot) -> bool {
     before.eq_active != after.eq_active
         || before.eq_gains != after.eq_gains
+        || (before.eq_preamp_db - after.eq_preamp_db).abs() > 0.01
+        || before.eq_auto_preamp != after.eq_auto_preamp
         || before.eq_profiles != after.eq_profiles
         || before.eq_active_profile_id != after.eq_active_profile_id
         || before.sidetone != after.sidetone

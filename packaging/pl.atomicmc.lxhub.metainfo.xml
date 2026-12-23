@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.8.2" date="2026-12-23">
+      <description>
+        <p>Equalizer audio quality and anti-clipping fix: prepended a zero-phase PipeWire preamp stage with automatic headroom compensation (enabled by default, plus manual override in the UI) so boosted bands and built-in presets stay at or below 0 dBFS, fixed low/high shelf Q-factor to 0.7071 to eliminate resonant overshoot, refined built-in presets, and updated the live frequency-response chart to reflect the exact preamp-compensated output curve.</p>
+      </description>
+    </release>
     <release version="0.8.1" date="2026-12-22">
       <description>
         <p>Updater reliability fix: AppImage downloads are staged in the same directory as the running AppImage so the replacement is always an atomic rename instead of failing with a cross-device link error when the system temporary directory lives on another filesystem. Added a regression test and re-verified update check, download, backup, rollback, invalid signature rejection and interrupted downloads against a mock release server.</p>

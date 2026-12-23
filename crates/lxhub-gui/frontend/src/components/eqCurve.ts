@@ -2,6 +2,10 @@
 
 export const EQ_MIN_DB = -12;
 export const EQ_MAX_DB = 12;
+export const EQ_PREAMP_MIN_DB = -24;
+export const EQ_PREAMP_MAX_DB = 12;
+export const EQ_SHELF_Q = Math.SQRT1_2;
+export const EQ_PEAKING_Q = 1.41;
 export const EQ_MIN_FREQ = 20;
 export const EQ_MAX_FREQ = 20000;
 
@@ -95,19 +99,19 @@ function magnitudeDb(filter: Biquad, freq: number, sampleRate: number): number {
 }
 
 /**
- * Combined magnitude response (dB) of the serial Padé-style graphic equalizer
- * graph generated for PipeWire: low shelf first band, peaking middles, high
- * shelf last band.
+ * Unclamped combined magnitude response (dB) of the serial PipeWire biquad
+ * chain (preamp + low shelf first band, peaking middles, high shelf last band).
  */
-export function eqResponseDb(
+export function eqRawResponseDb(
   labels: string[],
   gains: number[],
   freq: number,
   sampleRate = 48000,
+  preampDb = 0,
 ): number {
   const total = Math.min(labels.length, gains.length);
-  if (total === 0) return 0;
-  let totalDb = 0;
+  if (total === 0) return preampDb;
+  let totalDb = preampDb;
   for (let index = 0; index < total; index += 1) {
     const gain = gains[index] ?? 0;
     if (gain === 0) continue;
@@ -117,9 +121,64 @@ export function eqResponseDb(
         ? lowShelf(gain, center, sampleRate)
         : total > 1 && index === total - 1
           ? highShelf(gain, center, sampleRate)
-          : peaking(gain, center, 1.41, sampleRate);
+          : peaking(gain, center, EQ_PEAKING_Q, sampleRate);
     totalDb += magnitudeDb(filter, freq, sampleRate);
   }
+  return totalDb;
+}
+
+/** Peak positive combined response (dB) of the uncompensated EQ bands. */
+export function eqPeakGainDb(
+  labels: string[],
+  gains: number[],
+  sampleRate = 48000,
+): number {
+  const total = Math.min(labels.length, gains.length);
+  if (total === 0 || gains.slice(0, total).every((gain) => gain <= 0)) {
+    return 0;
+  }
+  let peak = 0;
+  const logMin = Math.log10(EQ_MIN_FREQ);
+  const logMax = Math.log10(EQ_MAX_FREQ);
+  const samples = 200;
+  for (let i = 0; i < samples; i += 1) {
+    const freq = 10 ** (logMin + ((logMax - logMin) * i) / (samples - 1));
+    const db = eqRawResponseDb(labels, gains, freq, sampleRate, 0);
+    if (db > peak) peak = db;
+  }
+  for (let i = 0; i < total; i += 1) {
+    const center = parseBandFrequency(labels[i]);
+    const db = eqRawResponseDb(labels, gains, center, sampleRate, 0);
+    if (db > peak) peak = db;
+  }
+  return peak;
+}
+
+/**
+ * Automatic headroom preamp (dB) matching the Rust backend so the combined
+ * PipeWire response stays <= 0.0 dBFS at both 44.1 kHz and 48 kHz.
+ */
+export function autoPreampDb(labels: string[], gains: number[]): number {
+  const peak = Math.max(
+    eqPeakGainDb(labels, gains, 48000),
+    eqPeakGainDb(labels, gains, 44100),
+  );
+  if (peak <= 0) return 0;
+  const attenuation = -Math.ceil(peak * 10) / 10;
+  return Math.max(EQ_PREAMP_MIN_DB, Math.min(0, attenuation));
+}
+
+/**
+ * Combined magnitude response (dB) clamped to the chart's visible range.
+ */
+export function eqResponseDb(
+  labels: string[],
+  gains: number[],
+  freq: number,
+  sampleRate = 48000,
+  preampDb = 0,
+): number {
+  const totalDb = eqRawResponseDb(labels, gains, freq, sampleRate, preampDb);
   return Math.max(EQ_MIN_DB, Math.min(EQ_MAX_DB, totalDb));
 }
 
@@ -129,13 +188,14 @@ export function eqCurvePoints(
   gains: number[],
   count = 160,
   sampleRate = 48000,
+  preampDb = 0,
 ): EqCurvePoint[] {
   const points: EqCurvePoint[] = [];
   const logMin = Math.log10(EQ_MIN_FREQ);
   const logMax = Math.log10(EQ_MAX_FREQ);
   for (let i = 0; i < count; i += 1) {
     const freq = 10 ** (logMin + ((logMax - logMin) * i) / (count - 1));
-    points.push({ freq, db: eqResponseDb(labels, gains, freq, sampleRate) });
+    points.push({ freq, db: eqResponseDb(labels, gains, freq, sampleRate, preampDb) });
   }
   return points;
 }

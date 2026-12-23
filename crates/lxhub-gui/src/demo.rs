@@ -274,9 +274,11 @@ impl DemoWorker {
     fn audio_snapshot_key(&self) -> String {
         let s = &self.snapshot;
         format!(
-            "{:?}|{:?}|{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            "{:?}|{:?}|{:.1}|{}|{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
             s.eq_active,
             s.eq_gains,
+            s.eq_preamp_db,
+            s.eq_auto_preamp,
             s.eq_profiles
                 .iter()
                 .map(|p| (p.id.clone(), p.name.clone(), p.bands.clone(), p.is_builtin))
@@ -628,6 +630,10 @@ impl DemoWorker {
             Command::SetEqBand { band, gain_db } => self.with_audio(None, |audio| {
                 audio.set_eq_band(band, gain_db).map(|_| ())
             }),
+            Command::SetEqPreamp {
+                preamp_db,
+                auto_preamp,
+            } => self.with_audio(None, |audio| audio.set_eq_preamp(preamp_db, auto_preamp)),
             Command::ApplyEqPreset(name) => self.with_audio(Some("Equalizer preset applied"), |audio| {
                 audio.apply_preset(&name)
             }),

@@ -125,6 +125,10 @@ pub struct AudioView {
     pub eq_bands: u8,
     /// Current per-band gains in dB, always length-matched to `eq_bands`.
     pub eq_gains: Vec<i8>,
+    /// Effective equalizer preamp gain in dB applied ahead of the biquad chain.
+    pub eq_preamp_db: f32,
+    /// Whether automatic headroom attenuation (auto-preamp) is enabled.
+    pub eq_auto_preamp: bool,
     /// Human-readable centre-frequency labels for each band.
     pub eq_labels: Vec<String>,
     /// Available equalizer profiles: read-only factory presets plus custom profiles.
@@ -799,6 +803,8 @@ fn audio_view(snapshot: &DeviceSnapshot) -> AudioView {
         has_eq: caps.supports_eq(),
         eq_bands: bands,
         eq_gains,
+        eq_preamp_db: snapshot.eq_preamp_db,
+        eq_auto_preamp: snapshot.eq_auto_preamp,
         eq_labels,
         profiles,
         active_profile_id,

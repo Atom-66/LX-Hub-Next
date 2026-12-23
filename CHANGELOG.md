@@ -4,6 +4,32 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.8.2] - 2026-12-23
+
+### Fixed
+
+- Eliminated digital clipping and resonant shelf overshoot in the PipeWire
+  equalizer (`libpipewire-module-filter-chain`):
+  - Prepended a zero-phase broadband preamp stage (`eq_preamp`, `bq_highshelf`
+    at `0.0 Hz`) updated atomically with all band gains in one `pw-cli` `Props`
+    call.
+  - Added automatic headroom compensation (auto-preamp, enabled by default)
+    that evaluates the combined serial biquad peak across 20 Hz–20 kHz at both
+    44.1 kHz and 48 kHz so boosted curves and built-in presets stay at or below
+    `0.0 dBFS`.
+  - Fixed `bq_lowshelf` / `bq_highshelf` Q-factor from `1.00` to `0.7071`
+    (`1 / sqrt(2)`, maximally flat Butterworth shelf matching PipeWire's
+    `BIQUAD_DEFAULT_Q`), removing unintended resonant peaks and aligning the
+    DSP graph with the UI frequency-response chart.
+  - Refined built-in presets (`Bass`, `Voice`, `FPS`) for cleaner, more natural
+    tonal balance without excessive overlapping boosts.
+  - Added `target.object` alongside `node.target` in `playback.props` for
+    WirePlumber 0.5+ / PipeWire 1.x compatibility.
+- Added a Preamp control bar (Auto / Manual toggle + `-24..+12 dB` slider) on
+  the Equalizer page and updated the live frequency-response chart to plot the
+  actual preamp-compensated output curve alongside a dashed reference of the
+  uncompensated band shape.
+
 ## [0.8.1] - 2026-12-22
 
 ### Fixed

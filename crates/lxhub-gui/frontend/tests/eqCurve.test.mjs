@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  autoPreampDb,
   eqCurvePoints,
+  eqRawResponseDb,
   eqResponseDb,
   formatFrequency,
   parseBandFrequency,
@@ -52,4 +54,19 @@ test("response clamps to the supported +/-12 dB range", () => {
   );
   assert.ok(allBoosted <= 12 && allBoosted >= -12);
   assert.equal(eqCurvePoints(FIVE, [12, 12, 12, 12, 12], 32).length, 32);
+});
+
+test("auto-preamp shifts boosted curves so peak response stays <= 0 dBFS", () => {
+  const bass5 = [5, 3, 0, -1, 0];
+  const preamp = autoPreampDb(FIVE, bass5);
+  assert.ok(preamp < 0, `expected negative preamp, got ${preamp}`);
+  for (const point of eqCurvePoints(FIVE, bass5, 160, 48000, preamp)) {
+    assert.ok(point.db <= 0.001, `peak exceeded 0 dBFS at ${point.freq} Hz: ${point.db}`);
+  }
+  // Cuts-only curve requires no attenuation.
+  assert.equal(autoPreampDb(FIVE, [-6, -3, 0, -2, -4]), 0);
+  // Preamp shifts response uniformly.
+  const raw = eqRawResponseDb(FIVE, [6, 0, 0, 0, 0], 1000, 48000, 0);
+  const withPreamp = eqRawResponseDb(FIVE, [6, 0, 0, 0, 0], 1000, 48000, -6);
+  assert.ok(Math.abs(withPreamp - (raw - 6)) < 1e-9);
 });

@@ -342,7 +342,7 @@ impl AudioControl {
         }
         let sink_changed = previous_sink != self.selected_sink;
         let health_changed = self.refresh_graph_health();
-        if self.eq.is_flat() {
+        if self.eq.is_bypassed() {
             if self.graph_active() || self.graph_helper.is_some() {
                 self.stop_graph();
             }
@@ -515,6 +515,17 @@ impl AudioControl {
         Ok(clamped)
     }
 
+    /// Updates equalizer preamp mode (auto headroom vs. manual gain in dB)
+    /// and keeps the live PipeWire filter-chain in sync.
+    pub fn set_eq_preamp(&mut self, preamp_db: f32, auto_preamp: bool) -> Result<(), String> {
+        self.require_eq()?;
+        self.eq.set_auto_preamp(auto_preamp);
+        if !auto_preamp {
+            self.eq.set_preamp_db(preamp_db);
+        }
+        self.persist_eq()
+    }
+
     /// Applies a built-in EQ preset and rewrites the filter-chain config.
     pub fn apply_preset(&mut self, name: &str) -> Result<(), String> {
         let preset = EqPreset::from_name(name)
@@ -670,6 +681,8 @@ impl AudioControl {
     pub fn apply_snapshot(&self, snapshot: &mut DeviceSnapshot) {
         snapshot.eq_active = self.eq_active();
         snapshot.eq_gains = self.eq.gains().to_vec();
+        snapshot.eq_preamp_db = self.eq.effective_preamp_db();
+        snapshot.eq_auto_preamp = self.eq.auto_preamp();
         if self.caps.supports_eq() {
             snapshot.eq_profiles = self.profiles.profiles().to_vec();
             snapshot.eq_active_profile_id = self.profiles.active_id().to_string();
@@ -766,7 +779,7 @@ impl AudioControl {
             return Ok(());
         }
         let (sink, out) = eq_node_names(&self.graph_key);
-        if self.eq.is_flat() {
+        if self.eq.is_bypassed() {
             self.stop_graph();
             let target = self.selected_sink.clone().unwrap_or_default();
             self.eq
@@ -787,7 +800,7 @@ impl AudioControl {
     /// Re-applies the current EQ: restarts the PipeWire graph when active and
     /// returns an error when the device has no matching sink.
     pub fn reload_eq_graph(&mut self) -> Result<(), String> {
-        let result = if self.eq.is_flat() || self.config_dir.is_none() || self.identity.is_none() {
+        let result = if self.eq.is_bypassed() || self.config_dir.is_none() || self.identity.is_none() {
             self.try_persist_eq()
         } else {
             self.graph_retry_after = None;
@@ -844,7 +857,7 @@ impl AudioControl {
         if self.config_dir.is_none() || self.identity.is_none() || !self.caps.supports_eq() {
             return Ok(());
         }
-        if self.eq.is_flat() {
+        if self.eq.is_bypassed() {
             if self.graph_active() || self.graph_helper.is_some() {
                 self.stop_graph();
             }
@@ -1239,7 +1252,7 @@ mod tests {
         assert_eq!(control.set_eq_band(0, 40).unwrap(), 12);
         assert_eq!(control.eq.gains()[0], 12);
         control.apply_preset("bass").unwrap();
-        assert_eq!(control.eq.gains(), &[8, 5, 1, 0, 0]);
+        assert_eq!(control.eq.gains(), &[5, 3, 0, -1, 0]);
         assert!(control.apply_preset("nope").is_err());
     }
 

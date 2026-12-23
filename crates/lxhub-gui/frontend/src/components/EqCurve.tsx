@@ -35,14 +35,23 @@ function yForDb(db: number): number {
 export function EqCurve({
   labels,
   gains,
+  preampDb = 0,
   activeIndex,
 }: {
   labels: string[];
   gains: number[];
+  preampDb?: number;
   activeIndex?: number;
 }) {
   const { t } = useLanguage();
-  const points = useMemo(() => eqCurvePoints(labels, gains), [labels, gains]);
+  const points = useMemo(
+    () => eqCurvePoints(labels, gains, 160, 48000, preampDb),
+    [labels, gains, preampDb],
+  );
+  const rawPoints = useMemo(
+    () => (Math.abs(preampDb) >= 0.05 ? eqCurvePoints(labels, gains, 160, 48000, 0) : null),
+    [labels, gains, preampDb],
+  );
   const path = useMemo(
     () =>
       points
@@ -54,6 +63,19 @@ export function EqCurve({
         .join(" "),
     [points],
   );
+  const rawPath = useMemo(
+    () =>
+      rawPoints
+        ? rawPoints
+            .map((point, index) => {
+              const x = xForFreq(point.freq).toFixed(2);
+              const y = yForDb(point.db).toFixed(2);
+              return `${index === 0 ? "M" : "L"}${x} ${y}`;
+            })
+            .join(" ")
+        : null,
+    [rawPoints],
+  );
   const zeroY = yForDb(0).toFixed(2);
   const area = `${path} L${(MARGIN.left + PLOT_W).toFixed(2)} ${yForDb(EQ_MIN_DB).toFixed(2)} L${MARGIN.left} ${yForDb(EQ_MIN_DB).toFixed(2)} Z`;
   const markers = labels.slice(0, gains.length).map((label, index) => {
@@ -64,7 +86,7 @@ export function EqCurve({
       freq,
       gain,
       x: xForFreq(freq),
-      y: yForDb(eqResponseDb(labels, gains, freq)),
+      y: yForDb(eqResponseDb(labels, gains, freq, 48000, preampDb)),
     };
   });
 
@@ -144,6 +166,17 @@ export function EqCurve({
         strokeDasharray="3 4"
       />
       <path d={area} fill="#22d3ee" fillOpacity="0.1" />
+      {rawPath ? (
+        <path
+          d={rawPath}
+          fill="none"
+          stroke="#94a3b8"
+          strokeOpacity="0.32"
+          strokeWidth="1.4"
+          strokeDasharray="4 4"
+          strokeLinejoin="round"
+        />
+      ) : null}
       <path
         d={path}
         fill="none"
