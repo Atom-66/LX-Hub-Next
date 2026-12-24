@@ -16,7 +16,7 @@ import { cn, Pill } from "./ui";
 
 export function TopBar() {
   const { deviceName, profileName, deviceText, t } = useLanguage();
-  const { state, dispatch, call } = useApp();
+  const { state, call } = useApp();
   const { device, devices, busy } = state;
 
   const displayModel = device
@@ -98,10 +98,7 @@ export function TopBar() {
         ) : null}
         <button
           type="button"
-          onClick={() => {
-            dispatch({ type: "tab", payload: "settings" });
-            void call(api.refreshDevices());
-          }}
+          onClick={() => void call(api.refreshDevices())}
           className="icon-tile"
           title={t("Rescan devices")}
         >

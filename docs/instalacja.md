@@ -40,6 +40,6 @@ stronie GitHub Releases.
 
 Renderki i metadane przycisków Logitech G HUB nie są częścią binarki ani wydań —
 instalator pobiera je do `~/.local/share/lxhub/assets` (32 modele) i od tej chwili
-działają offline. Odświeżenie: `lxhub-gui --assets-sync` albo **Settings (Devices)
+działają offline. Odświeżenie: `lxhub-gui --assets-sync` albo **Settings
 → Device visuals → Refresh asset packs**. Import z lokalnego G HUB:
 `lxhub-gui --assets-import <ścieżka>` lub pole **Import** w tej samej karcie.

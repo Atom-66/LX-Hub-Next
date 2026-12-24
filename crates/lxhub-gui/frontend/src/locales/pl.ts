@@ -191,6 +191,8 @@ export const polish = {
   "Active stage": "Aktywny poziom",
   "Stages": "Poziomy",
   "Devices": "Urządzenia",
+  "Settings": "Ustawienia",
+  "Interface, startup and notification preferences.": "Preferencje interfejsu, uruchamiania i powiadomień.",
   "Discovered Logitech HID++ nodes on this machine.": "Węzły Logitech HID++ wykryte na tym komputerze.",
   "Rescan devices": "Wyszukaj urządzenia",
   "No Logitech HID++ devices found. Check read/write permissions on": "Nie znaleziono urządzeń Logitech HID++. Sprawdź uprawnienia do odczytu i zapisu dla",

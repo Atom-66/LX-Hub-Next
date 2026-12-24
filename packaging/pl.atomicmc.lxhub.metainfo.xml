@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.8.5" date="2026-12-24">
+      <description>
+        <p>Reorganized sidebar tabs so each has a single purpose: Devices is now Settings with language, startup and notification preferences on the left and the update checker plus G HUB device-visual asset import on the right; the raw device report moved to Diagnostics; About now contains only static application metadata (logo, tagline, version, license, website and repository links).</p>
+      </description>
+    </release>
     <release version="0.8.4" date="2026-12-23">
       <description>
         <p>Automatic update support for installations made with the one-command curl installer: official Arch/garuda, Debian/Ubuntu and Fedora packages are detected correctly (no more AUR misclassification), downloaded from GitHub Releases, verified by SHA-256 and package format, and installed via pkexec and the system package manager with clear progress, errors and restart prompts. Preamp mode and manual dB values persist exactly across restarts, the Start at login toggle uses ~/.config/autostart/lxhub.desktop and reads real filesystem state, and duplicated information in the Devices and About tabs was removed.</p>

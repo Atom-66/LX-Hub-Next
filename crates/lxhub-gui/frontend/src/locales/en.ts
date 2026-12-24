@@ -189,6 +189,8 @@ export type Message =
   | "Active stage"
   | "Stages"
   | "Devices"
+  | "Settings"
+  | "Interface, startup and notification preferences."
   | "Discovered Logitech HID++ nodes on this machine."
   | "Rescan devices"
   | "No Logitech HID++ devices found. Check read/write permissions on"

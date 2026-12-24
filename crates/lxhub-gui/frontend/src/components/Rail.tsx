@@ -48,7 +48,7 @@ export function Rail({
     { tab: "microphone", label: t("Mic"), icon: Mic },
     { tab: "automation", label: t("Automation"), icon: Workflow },
     { tab: "diagnostics", label: t("Diagnostics"), icon: Activity },
-    { tab: "settings", label: t("Devices"), icon: Settings },
+    { tab: "settings", label: t("Settings"), icon: Settings },
     { tab: "about", label: t("About"), icon: Info },
   ];
   const visible = visibleTabs(device);

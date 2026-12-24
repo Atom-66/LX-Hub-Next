@@ -167,9 +167,9 @@ curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall
 curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall --purge
 
 # Manual package links (verified by SHA256SUMS.txt and its Ed25519 signature)
-sudo apt install ./LX-Hub-Next_0.8.4_amd64.deb
-sudo dnf install ./LX-Hub-Next-0.8.4-1.x86_64.rpm
-chmod +x LX-Hub-Next_0.8.4_amd64.AppImage && ./LX-Hub-Next_0.8.4_amd64.AppImage
+sudo apt install ./LX-Hub-Next_0.8.5_amd64.deb
+sudo dnf install ./LX-Hub-Next-0.8.5-1.x86_64.rpm
+chmod +x LX-Hub-Next_0.8.5_amd64.AppImage && ./LX-Hub-Next_0.8.5_amd64.AppImage
 ```
 
 The public installer script is readable before running at
@@ -201,8 +201,8 @@ cargo build --release --workspace
 ## Updates
 
 LX-Hub-Next checks for updates in the background — once after a short delay at
-startup and then every six hours — and also from **Settings → Updates** or the
-About page. The check never blocks the UI; errors are logged to
+startup and then every six hours — and also from the **Settings → Updates**
+card. The check never blocks the UI; errors are logged to
 `~/.config/lx-hub/update.log` and surfaced only in the update card. Settings
 control automatic checking, automatic downloading, automatic installation and
 the release channel (`stable` or `prerelease`), persisted in

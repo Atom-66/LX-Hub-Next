@@ -6,6 +6,17 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.5] - 2026-12-24
+
+### Changed
+
+- Reorganized the sidebar tabs so each has a single role: **Devices** is now
+  **Settings** (Language, Startup and Desktop notifications on the left; the
+  software update checker and G HUB device-visual asset import on the right),
+  the raw device report moved to **Diagnostics**, and **About** keeps only
+  static application metadata (logo, tagline, version, license, website and
+  repository links).
+
 ## [0.8.4] - 2026-12-23
 
 ### Fixed
