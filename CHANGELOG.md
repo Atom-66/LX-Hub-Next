@@ -6,6 +6,23 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-25
+
+### Fixed
+
+- The PipeWire equalizer virtual sink (`lxhub_eq_sink_*`) no longer hijacks
+  playback when another output such as VIRO Plus is selected as the system
+  default sink. Playback streams are routed through the filter chain only while
+  the selected Logitech output is the current system default; switching the
+  default output immediately tears down the `pw-cli` filter-chain helper,
+  removes the virtual sink and moves active streams back to the new default
+  output. The virtual sink is created with `priority.session = 0` so
+  WirePlumber never promotes it as default.
+- The Equalizer page has an explicit on/off toggle (`set_eq_enabled`, persisted
+  across restarts). Turning it off terminates the `pw-cli` helper, removes the
+  virtual sink and returns every active stream to the current system default
+  output; enabling it restores the graph when the Logitech output is default.
+
 ## [0.9.0] - 2026-12-25
 
 ### Changed

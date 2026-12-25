@@ -78,6 +78,8 @@ pub enum Command {
     SetSmartShift { mode: u8, threshold: u8 },
     /// Set the HiRes wheel mode (high-resolution scrolling and/or inverted direction).
     SetWheelMode { hi_res: bool, inverted: bool },
+    /// Enable or disable the equalizer (disabling tears down the virtual sink).
+    SetEqEnabled(bool),
     /// Set one equalizer band (0-based index, gain in dB, clamped by the core model).
     SetEqBand { band: u8, gain_db: i8 },
     /// Configure equalizer preamp attenuation (auto headroom or manual gain in dB).
@@ -256,6 +258,8 @@ pub struct DeviceSnapshot {
     pub wheel_inverted: bool,
     /// Whether the live PipeWire equalizer graph is loaded and routed.
     pub eq_active: bool,
+    /// Whether the equalizer feature is enabled by the user.
+    pub eq_enabled: bool,
     /// Equalizer band gains in dB (empty when the device has no equalizer).
     pub eq_gains: Vec<i8>,
     /// Effective equalizer preamp gain in dB applied ahead of the biquad chain.
@@ -338,6 +342,7 @@ impl Default for DeviceSnapshot {
             wheel_hi_res: false,
             wheel_inverted: false,
             eq_active: false,
+            eq_enabled: true,
             eq_gains: Vec::new(),
             eq_preamp_db: 0.0,
             eq_auto_preamp: true,

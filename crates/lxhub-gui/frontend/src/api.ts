@@ -97,6 +97,9 @@ export const api = {
   setWheelMode: (hiRes: boolean, inverted: boolean) =>
     invoke<void>("set_wheel_mode", { hiRes, inverted }),
 
+  /** Enables or disables the equalizer (disabling tears down the virtual sink). */
+  setEqEnabled: (enabled: boolean) => invoke<void>("set_eq_enabled", { enabled }),
+
   /** Sets one equalizer band (0-based index, gain in dB). */
   setEqBand: (band: number, gainDb: number) =>
     invoke<void>("set_eq_band", { band, gainDb }),

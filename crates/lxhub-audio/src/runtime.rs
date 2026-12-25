@@ -20,6 +20,22 @@ pub fn pw_link_args(out_node: &str, channel: &str, target_sink: &str, target_cha
     ]
 }
 
+/// Arguments for `pactl get-default-sink`.
+pub fn default_sink_args() -> Vec<String> {
+    vec!["get-default-sink".to_string()]
+}
+
+/// Parses the single-line output of `pactl get-default-sink`. Returns `None`
+/// for empty output or PulseAudio's `n/a` placeholder.
+pub fn parse_default_sink_output(text: &str) -> Option<String> {
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+    if line.eq_ignore_ascii_case("n/a") {
+        None
+    } else {
+        Some(line.to_string())
+    }
+}
+
 /// Arguments for `pactl move-sink-input <index> <sink-name>`.
 pub fn move_sink_input_args(index: u32, destination: &str) -> Vec<String> {
     vec![
@@ -212,6 +228,18 @@ mod tests {
             move_sink_input_args(91, "lxhub_eq_sink"),
             vec!["move-sink-input", "91", "lxhub_eq_sink"]
         );
+    }
+
+    #[test]
+    fn parses_default_sink_command_output() {
+        assert_eq!(default_sink_args(), vec!["get-default-sink"]);
+        assert_eq!(
+            parse_default_sink_output("alsa_output.pci-0000_00_1f.3.analog-stereo\n"),
+            Some("alsa_output.pci-0000_00_1f.3.analog-stereo".to_string())
+        );
+        assert_eq!(parse_default_sink_output("  viro-plus  \n"), Some("viro-plus".to_string()));
+        assert_eq!(parse_default_sink_output("n/a\n"), None);
+        assert_eq!(parse_default_sink_output(" \n"), None);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Activity, AlertTriangle, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { Activity, AlertTriangle, Power, RefreshCw, SlidersHorizontal } from "lucide-react";
 
 import { api } from "../api";
 import { AudioRoutingCard } from "../components/AudioRoutingCard";
@@ -187,8 +187,29 @@ export function EqualizerPage() {
                 className="min-w-[7.5rem] justify-center whitespace-nowrap"
               >
                 <Activity size={12} />
-                {audio.eqActive ? t("Live") : flat ? t("Bypassed") : t("Inactive")}
+                {audio.eqActive
+                  ? t("Live")
+                  : !audio.eqEnabled
+                    ? t("Disabled")
+                    : flat
+                      ? t("Bypassed")
+                      : t("Inactive")}
               </Pill>
+              <button
+                type="button"
+                aria-pressed={audio.eqEnabled}
+                title={t("Turn the equalizer on or off")}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[11px] font-medium transition-colors",
+                  audio.eqEnabled
+                    ? "border-accent/50 bg-accent/15 text-accent"
+                    : "border-line bg-panel text-inkMuted hover:text-ink",
+                )}
+                onClick={() => void call(api.setEqEnabled(!audio.eqEnabled))}
+              >
+                <Power size={12} />
+                {audio.eqEnabled ? t("Equalizer on") : t("Equalizer off")}
+              </button>
               <Pill tone="accent" className="w-[8rem] justify-center">
                 <span className="min-w-0 truncate" title={activeLabel}>
                   {activeLabel}
@@ -361,20 +382,29 @@ export function EqualizerPage() {
               <span
                 className={cn(
                   "col-start-1 row-start-1",
-                  !audio.eqActive && bypassed ? undefined : "invisible",
+                  !audio.eqActive && !audio.eqEnabled ? undefined : "invisible",
                 )}
-                aria-hidden={audio.eqActive || !bypassed}
+                aria-hidden={audio.eqActive || audio.eqEnabled}
+              >
+                {t("Equalizer is off. No virtual audio device is loaded and playback stays on the system default output.")}
+              </span>
+              <span
+                className={cn(
+                  "col-start-1 row-start-1",
+                  !audio.eqActive && audio.eqEnabled && bypassed ? undefined : "invisible",
+                )}
+                aria-hidden={audio.eqActive || !audio.eqEnabled || !bypassed}
               >
                 {t("A flat curve bypasses the filter chain and creates no virtual audio device.")}
               </span>
               <span
                 className={cn(
                   "col-start-1 row-start-1",
-                  !audio.eqActive && !bypassed ? undefined : "invisible",
+                  !audio.eqActive && audio.eqEnabled && !bypassed ? undefined : "invisible",
                 )}
-                aria-hidden={audio.eqActive || bypassed}
+                aria-hidden={audio.eqActive || !audio.eqEnabled || bypassed}
               >
-                {t("The filter chain starts automatically when a band is moved above or below 0 dB.")}
+                {t("The filter chain starts automatically when the selected output is the system default and a band is above or below 0 dB.")}
               </span>
             </div>
           </Card>

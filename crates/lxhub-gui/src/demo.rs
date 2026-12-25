@@ -361,8 +361,9 @@ impl DemoWorker {
     fn audio_snapshot_key(&self) -> String {
         let s = &self.snapshot;
         format!(
-            "{:?}|{:?}|{:.1}|{}|{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            "{:?}|{:?}|{:?}|{:.1}|{}|{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
             s.eq_active,
+            s.eq_enabled,
             s.eq_gains,
             s.eq_preamp_db,
             s.eq_auto_preamp,
@@ -722,6 +723,14 @@ impl DemoWorker {
                 self.tick_audio();
                 self.emit(Event::Snapshot(self.snapshot.clone()));
             }
+            Command::SetEqEnabled(enabled) => self.with_audio(
+                Some(if enabled {
+                    "Equalizer enabled"
+                } else {
+                    "Equalizer disabled"
+                }),
+                |audio| audio.set_eq_enabled(enabled),
+            ),
             Command::SetEqBand { band, gain_db } => self.with_audio(None, |audio| {
                 audio.set_eq_band(band, gain_db).map(|_| ())
             }),

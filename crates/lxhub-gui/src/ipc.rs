@@ -423,6 +423,12 @@ pub async fn refresh_diagnostics(state: State<'_, WorkerChannel>) -> Result<(), 
     state.send(Command::BuildDiagnostics)
 }
 
+/// Enable or disable the equalizer (disabling tears down the virtual sink).
+#[tauri::command]
+pub async fn set_eq_enabled(enabled: bool, state: State<'_, WorkerChannel>) -> Result<(), String> {
+    state.send(Command::SetEqEnabled(enabled))
+}
+
 /// Set one equalizer band (0-based index, gain in dB; clamped by the core model).
 #[tauri::command]
 pub async fn set_eq_band(

@@ -122,6 +122,8 @@ pub struct AudioNodeView {
 pub struct AudioView {
     /// Whether a live PipeWire equalizer graph is loaded and routed.
     pub eq_active: bool,
+    /// Whether the equalizer is enabled by the user.
+    pub eq_enabled: bool,
     /// Whether an equalizer curve is available.
     pub has_eq: bool,
     /// Number of equalizer bands (0 when `has_eq` is false).
@@ -806,6 +808,7 @@ fn audio_view(snapshot: &DeviceSnapshot) -> AudioView {
     };
     AudioView {
         eq_active: snapshot.eq_active,
+        eq_enabled: snapshot.eq_enabled,
         has_eq: caps.supports_eq(),
         eq_bands: bands,
         eq_gains,

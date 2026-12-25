@@ -283,7 +283,7 @@ impl EqState {
             "{{ node.description = \"{description}\" media.name = \"{description}\" \
              filter.graph = {{ nodes = [ {nodes} ]{links} }} \
              audio.channels = 2 audio.position = [ FL FR ] \
-             capture.props = {{ node.name = \"{sink_name}\" node.description = \"{description}\" media.class = Audio/Sink }} \
+             capture.props = {{ node.name = \"{sink_name}\" node.description = \"{description}\" media.class = Audio/Sink priority.session = 0 }} \
              playback.props = {{ node.name = \"{out_name}\" node.description = \"{description}\" node.passive = true{target_prop} }} }}"
         )
     }
@@ -648,6 +648,7 @@ mod tests {
         ));
         assert!(args.contains("links = ["));
         assert!(args.contains("capture.props = { node.name"));
+        assert!(args.contains("media.class = Audio/Sink priority.session = 0"));
     }
 
     #[test]

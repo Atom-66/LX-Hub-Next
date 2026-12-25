@@ -31,6 +31,13 @@ impl Session {
         result
     }
 
+    pub fn set_eq_enabled(&mut self, enabled: bool) -> Result<(), String> {
+        let audio = self.audio.as_mut().ok_or("this device has no equalizer")?;
+        let result = audio.set_eq_enabled(enabled);
+        audio.apply_snapshot(&mut self.snapshot);
+        result
+    }
+
     pub fn set_eq_band(&mut self, band: u8, gain_db: i8) -> Result<(), String> {
         let audio = self.audio.as_mut().ok_or("this device has no equalizer")?;
         let result = audio.set_eq_band(band, gain_db).map(|_| ());
@@ -212,6 +219,7 @@ impl Session {
 
 fn audio_changed(before: &DeviceSnapshot, after: &DeviceSnapshot) -> bool {
     before.eq_active != after.eq_active
+        || before.eq_enabled != after.eq_enabled
         || before.eq_gains != after.eq_gains
         || (before.eq_preamp_db - after.eq_preamp_db).abs() > 0.01
         || before.eq_auto_preamp != after.eq_auto_preamp

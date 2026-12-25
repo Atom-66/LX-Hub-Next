@@ -178,6 +178,8 @@ export interface AudioNodeView {
 export interface AudioView {
   /** Whether a live PipeWire equalizer graph is loaded and routed. */
   eqActive: boolean;
+  /** Whether the equalizer is enabled by the user. */
+  eqEnabled: boolean;
   hasEq: boolean;
   eqBands: number;
   /** Per-band gains in dB, always length-matched to `eqBands`. */

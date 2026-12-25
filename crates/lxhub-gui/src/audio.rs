@@ -26,8 +26,9 @@ use lxhub_audio::pipewire::{
 };
 use lxhub_audio::profiles::EqProfileStore;
 use lxhub_audio::runtime::{
-    move_sink_input_args, output_tail, pactl_sink_index, pw_dump_has_link, pw_dump_node_id,
-    pw_link_args, set_props_args, sink_inputs_to_reroute,
+    default_sink_args, move_sink_input_args, output_tail, parse_default_sink_output,
+    pactl_sink_index, pw_dump_has_link, pw_dump_node_id, pw_link_args, set_props_args,
+    sink_inputs_to_reroute,
 };
 use lxhub_audio::{AudioError, PactlMixer};
 use lxhub_core::{AudioCapabilities, EqPreset};
@@ -200,9 +201,15 @@ struct StoredEqState {
     auto_preamp: bool,
     #[serde(default)]
     preamp_db: f32,
+    #[serde(default = "default_eq_enabled")]
+    enabled: bool,
 }
 
 fn default_auto_preamp() -> bool {
+    true
+}
+
+fn default_eq_enabled() -> bool {
     true
 }
 
@@ -231,6 +238,8 @@ pub struct AudioControl {
     pub sources: Vec<AudioNode>,
     pub selected_sink: Option<String>,
     pub selected_source: Option<String>,
+    default_sink: Option<String>,
+    eq_enabled: bool,
     pub node_error: Option<String>,
     pub eq_error: Option<String>,
     model_id: String,
@@ -275,6 +284,8 @@ impl AudioControl {
             sources: Vec::new(),
             selected_sink: None,
             selected_source: None,
+            default_sink: None,
+            eq_enabled: true,
             node_error: None,
             eq_error: None,
             model_id: String::new(),
@@ -356,7 +367,8 @@ impl AudioControl {
         };
         match result {
             Ok(nodes) => {
-                self.apply_audio_nodes(&identity, &nodes);
+                let default_sink = self.query_default_sink();
+                self.apply_audio_nodes_with_default(&identity, &nodes, default_sink);
                 self.node_error = None;
                 Ok(())
             }
@@ -368,7 +380,28 @@ impl AudioControl {
         }
     }
 
+    fn query_default_sink(&self) -> Option<String> {
+        let output = self.run_command(&default_sink_args()).ok()?;
+        parse_default_sink_output(&output)
+    }
+
+    fn target_is_system_default(&self, target: &str) -> bool {
+        self.default_sink.as_deref() == Some(target)
+    }
+
+    #[cfg(test)]
     fn apply_audio_nodes(&mut self, identity: &DeviceIdentity, nodes: &[AudioNode]) {
+        let default_sink = self.query_default_sink();
+        self.apply_audio_nodes_with_default(identity, nodes, default_sink);
+    }
+
+    fn apply_audio_nodes_with_default(
+        &mut self,
+        identity: &DeviceIdentity,
+        nodes: &[AudioNode],
+        default_sink: Option<String>,
+    ) {
+        self.default_sink = default_sink;
         let previous_sink = self.selected_sink.clone();
         self.sinks = matching_nodes(nodes, identity, AudioNodeKind::Sink);
         self.sources = matching_nodes(nodes, identity, AudioNodeKind::Source);
@@ -380,11 +413,11 @@ impl AudioControl {
             return;
         }
         let sink_changed = previous_sink != self.selected_sink;
-        let health_changed = self.refresh_graph_health();
-        if self.eq.is_bypassed() {
+        if !self.eq_enabled || self.eq.is_bypassed() {
             if self.graph_active() || self.graph_helper.is_some() {
                 self.stop_graph();
             }
+            self.eq_error = None;
             return;
         }
         if self.selected_sink.is_none() {
@@ -395,6 +428,23 @@ impl AudioControl {
                 Some("no matching PipeWire playback sink for this device".to_string());
             return;
         }
+        let target = self
+            .selected_sink
+            .clone()
+            .expect("selected sink checked above");
+        // Never hijack playback when the user switched the system default
+        // output to another device (for example speakers or a second headset).
+        if !self.target_is_system_default(&target) {
+            if self.graph_active()
+                || self.graph_helper.is_some()
+                || !self.graph_sink_name.is_empty()
+            {
+                self.stop_graph();
+            }
+            self.eq_error = None;
+            return;
+        }
+        let health_changed = self.refresh_graph_health();
         if health_changed {
             self.graph_retry_after = None;
         }
@@ -567,6 +617,20 @@ impl AudioControl {
         Ok(clamped)
     }
 
+    /// Enables or disables the equalizer. Disabling tears down the virtual
+    /// sink (terminating its `pw-cli` helper) and moves affected streams back
+    /// to the current system default output.
+    pub fn set_eq_enabled(&mut self, enabled: bool) -> Result<(), String> {
+        self.require_eq()?;
+        self.eq_enabled = enabled;
+        if enabled {
+            self.graph_retry_after = None;
+        }
+        let result = self.persist_eq();
+        self.persist_profiles();
+        result
+    }
+
     /// Updates equalizer preamp mode (auto headroom vs. manual gain in dB)
     /// and keeps the live PipeWire filter-chain in sync.
     pub fn set_eq_preamp(&mut self, preamp_db: f32, auto_preamp: bool) -> Result<(), String> {
@@ -732,6 +796,7 @@ impl AudioControl {
     /// Copies audio state into the device snapshot shown by the UI.
     pub fn apply_snapshot(&self, snapshot: &mut DeviceSnapshot) {
         snapshot.eq_active = self.eq_active();
+        snapshot.eq_enabled = self.eq_enabled;
         snapshot.eq_gains = self.eq.gains().to_vec();
         snapshot.eq_preamp_db = self.eq.effective_preamp_db();
         snapshot.eq_auto_preamp = self.eq.auto_preamp();
@@ -845,6 +910,7 @@ impl AudioControl {
             gains: self.eq.gains().to_vec(),
             auto_preamp: self.eq.auto_preamp(),
             preamp_db: self.eq.manual_preamp_db(),
+            enabled: self.eq_enabled,
         };
         let json = serde_json::to_string_pretty(&stored)
             .map_err(|err| format!("failed to encode equalizer state: {err}"))?;
@@ -869,6 +935,7 @@ impl AudioControl {
         self.eq.apply_gains(&stored.gains);
         self.eq.set_auto_preamp(stored.auto_preamp);
         self.eq.set_preamp_db(stored.preamp_db);
+        self.eq_enabled = stored.enabled;
         Ok(true)
     }
 
@@ -883,7 +950,7 @@ impl AudioControl {
             return Ok(());
         }
         let (sink, out) = eq_node_names(&self.graph_key);
-        if self.eq.is_bypassed() {
+        if !self.eq_enabled || self.eq.is_bypassed() {
             self.stop_graph();
             let target = self.selected_sink.clone().unwrap_or_default();
             self.eq
@@ -904,7 +971,11 @@ impl AudioControl {
     /// Re-applies the current EQ: restarts the PipeWire graph when active and
     /// returns an error when the device has no matching sink.
     pub fn reload_eq_graph(&mut self) -> Result<(), String> {
-        let result = if self.eq.is_bypassed() || self.config_dir.is_none() || self.identity.is_none() {
+        let result = if !self.eq_enabled
+            || self.eq.is_bypassed()
+            || self.config_dir.is_none()
+            || self.identity.is_none()
+        {
             self.try_persist_eq()
         } else {
             self.graph_retry_after = None;
@@ -961,7 +1032,7 @@ impl AudioControl {
         if self.config_dir.is_none() || self.identity.is_none() || !self.caps.supports_eq() {
             return Ok(());
         }
-        if self.eq.is_bypassed() {
+        if !self.eq_enabled || self.eq.is_bypassed() {
             if self.graph_active() || self.graph_helper.is_some() {
                 self.stop_graph();
             }
@@ -976,6 +1047,16 @@ impl AudioControl {
             self.eq_error = Some(err.clone());
             return Err(err);
         };
+        if !self.target_is_system_default(&target) {
+            if self.graph_active()
+                || self.graph_helper.is_some()
+                || !self.graph_sink_name.is_empty()
+            {
+                self.stop_graph();
+            }
+            self.eq_error = None;
+            return Ok(());
+        }
         let (sink, out) = eq_node_names(&self.graph_key);
         if restart {
             self.stop_graph();
@@ -1187,14 +1268,27 @@ impl AudioControl {
             .map_err(|err| format!("failed to update equalizer gains live: {err}"))
     }
 
+    fn stop_graph_destination(&self) -> Option<String> {
+        self.query_default_sink()
+            .or_else(|| self.default_sink.clone())
+            .or_else(|| self.graph_target.clone())
+            .filter(|sink| !sink.is_empty())
+    }
+
     fn stop_graph(&mut self) {
-        if self.graph_active()
-            && !self.graph_sink_name.is_empty()
-            && let Some(target) = self.graph_target.clone()
-            && !target.is_empty()
-        {
-            let from = self.graph_sink_name.clone();
-            self.move_streams_between(&from, &target);
+        let from_sink = self.graph_sink_name.clone();
+        let old_target = self.graph_target.clone();
+        if let Some(destination) = self.stop_graph_destination() {
+            if !from_sink.is_empty() && from_sink != destination {
+                self.move_streams_between(&from_sink, &destination);
+            }
+            if let Some(target) = old_target.as_deref()
+                && !target.is_empty()
+                && target != destination
+                && target != from_sink
+            {
+                self.move_streams_between(target, &destination);
+            }
         }
         self.graph_helper = None;
         self.graph_node_id = None;
@@ -1205,12 +1299,15 @@ impl AudioControl {
     }
 
     fn reconcile_routing_best_effort(&mut self) {
-        if !self.eq_active() {
+        if !self.eq_active() || !self.eq_enabled {
             return;
         }
         let Some(target) = self.graph_target.clone() else {
             return;
         };
+        if !self.target_is_system_default(&target) {
+            return;
+        }
         let sink = self.graph_sink_name.clone();
         if target == sink {
             return;
@@ -1219,6 +1316,9 @@ impl AudioControl {
     }
 
     fn move_streams_between(&mut self, from_sink: &str, to_sink: &str) {
+        if from_sink == to_sink || from_sink.is_empty() || to_sink.is_empty() {
+            return;
+        }
         let Ok(sinks_json) = self.run_command(&json_list_args("sinks")) else {
             return;
         };
@@ -1839,6 +1939,15 @@ mod tests {
             );
             String::from_utf8_lossy(&output.stdout).trim().to_string()
         };
+        let previous_default = pactl(&["get-default-sink"]);
+        let previous_default = if previous_default.is_empty()
+            || previous_default == "n/a"
+            || previous_default == "@DEFAULT_SINK@"
+        {
+            String::new()
+        } else {
+            previous_default
+        };
         let load_target = || -> String {
             pactl(&[
                 "load-module",
@@ -1848,12 +1957,22 @@ mod tests {
             ])
         };
         let sinks_listing = || pactl(&["--format=json", "list", "sinks"]);
+        let set_default_with_wpctl = |sink: &str| {
+            let dump = run_external("pw-dump", &[]).expect("pw-dump");
+            let id = pw_dump_node_id(&dump, sink).expect("sink node id in pw-dump");
+            let status = Command::new("wpctl")
+                .args(["set-default", &id.to_string()])
+                .status()
+                .expect("wpctl set-default");
+            assert!(status.success(), "wpctl set-default {id} ({sink}) failed");
+        };
         let mut target_module = load_target();
         std::thread::sleep(Duration::from_millis(250));
         assert!(
             pactl_sink_index(&sinks_listing(), target).is_some(),
             "virtual target sink was not created"
         );
+        set_default_with_wpctl(target);
 
         let dir = temp_config("live-pw");
         let _ = std::fs::remove_dir_all(&dir);
@@ -1947,6 +2066,141 @@ mod tests {
             .count();
         assert_eq!(occurrences, 1, "virtual sink must not be duplicated");
 
+        // 2a. A live playback stream (Waterfox) is routed through the
+        //     equalizer while the Logitech output is the system default, then
+        //     follows the new default output when the user switches to VIRO.
+        struct ChildGuard(Child);
+        impl Drop for ChildGuard {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let waterfox_sink_index = || -> Option<u32> {
+            let inputs_json = pactl(&["--format=json", "list", "sink-inputs"]);
+            let parsed: serde_json::Value = serde_json::from_str(&inputs_json).ok()?;
+            parsed.as_array()?.iter().find_map(|input| {
+                let name = input
+                    .get("properties")
+                    .and_then(|props| props.get("application.name"))
+                    .and_then(serde_json::Value::as_str)?;
+                if name != "Waterfox" {
+                    return None;
+                }
+                input
+                    .get("sink")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|value| u32::try_from(value).ok())
+            })
+        };
+        let wait_for_waterfox_sink = |expected: u32| -> bool {
+            for _ in 0..60 {
+                if waterfox_sink_index() == Some(expected) {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            false
+        };
+        let zero = fs::File::open("/dev/zero").expect("/dev/zero");
+        let _waterfox = ChildGuard(
+            Command::new("pacat")
+                .args([
+                    "-n",
+                    "Waterfox",
+                    "--stream-name=Video",
+                    "-p",
+                    "--rate=48000",
+                    "--channels=2",
+                    "--format=s16le",
+                    "--raw",
+                ])
+                .stdin(Stdio::from(zero))
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("spawn Waterfox playback stream"),
+        );
+        let mut appeared = false;
+        for _ in 0..60 {
+            if waterfox_sink_index().is_some() {
+                appeared = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(appeared, "Waterfox playback stream did not appear");
+        let eq_sink_index =
+            pactl_sink_index(&sinks_listing(), &eq_sink).expect("equalizer sink index");
+        let _ = control.refresh_audio_nodes();
+        assert!(
+            wait_for_waterfox_sink(eq_sink_index),
+            "Waterfox stream must be routed through the equalizer while Logitech is default (sink {:?})",
+            waterfox_sink_index()
+        );
+
+        // 2b. Switching the system default output to another device tears
+        //     down the virtual sink and moves the stream to the new default;
+        //     switching back restores the equalizer automatically.
+        let other_sink = "lxhub_probe_viro_0aaa";
+        let other_module = pactl(&[
+            "load-module",
+            "module-null-sink",
+            &format!("sink_name={other_sink}"),
+        ]);
+        std::thread::sleep(Duration::from_millis(250));
+        set_default_with_wpctl(other_sink);
+        std::thread::sleep(Duration::from_millis(120));
+        let _ = control.refresh_audio_nodes();
+        assert!(!control.eq_active(), "EQ must stop when default output changes");
+        assert!(control.eq_enabled);
+        assert!(control.eq_error.is_none(), "eq_error={:?}", control.eq_error);
+        assert!(pactl_sink_index(&sinks_listing(), &eq_sink).is_none());
+        let other_index =
+            pactl_sink_index(&sinks_listing(), other_sink).expect("other sink index");
+        assert!(
+            wait_for_waterfox_sink(other_index),
+            "Waterfox stream must follow VIRO after default switch (sink {:?})",
+            waterfox_sink_index()
+        );
+        set_default_with_wpctl(target);
+        std::thread::sleep(Duration::from_millis(120));
+        let _ = control.refresh_audio_nodes();
+        assert!(control.eq_active(), "eq_error={:?}", control.eq_error);
+        let restarted_eq_index =
+            pactl_sink_index(&sinks_listing(), &eq_sink).expect("restarted equalizer sink index");
+        assert!(
+            wait_for_waterfox_sink(restarted_eq_index),
+            "Waterfox stream must return through the equalizer after switching back (sink {:?})",
+            waterfox_sink_index()
+        );
+        pactl(&["unload-module", &other_module]);
+
+        // 2c. The on/off toggle terminates the pw-cli helper, removes the
+        //     virtual sink and returns the stream to the default output; on
+        //     re-enable it restores the graph and routes the stream again.
+        control.set_eq_enabled(false).unwrap();
+        assert!(!control.eq_enabled);
+        assert!(!control.eq_active());
+        assert!(control.graph_helper.is_none(), "pw-cli helper must be terminated");
+        assert!(pactl_sink_index(&sinks_listing(), &eq_sink).is_none());
+        let target_index = pactl_sink_index(&sinks_listing(), target).expect("target index");
+        assert!(
+            wait_for_waterfox_sink(target_index),
+            "Waterfox stream must return to the default output after disabling EQ (sink {:?})",
+            waterfox_sink_index()
+        );
+        control.set_eq_enabled(true).unwrap();
+        assert!(control.eq_enabled);
+        assert!(control.eq_active(), "eq_error={:?}", control.eq_error);
+        let reenabled_eq_index =
+            pactl_sink_index(&sinks_listing(), &eq_sink).expect("re-enabled equalizer sink index");
+        assert!(
+            wait_for_waterfox_sink(reenabled_eq_index),
+            "Waterfox stream must return through the equalizer after re-enabling (sink {:?})",
+            waterfox_sink_index()
+        );
+
         // 3. Returning to a flat curve tears down the graph and virtual sink.
         control.set_eq_band(0, 0).unwrap();
         control.set_eq_band(1, 0).unwrap();
@@ -1972,6 +2226,7 @@ mod tests {
         // 5. Device replug with the same sink name restores routing and graph.
         target_module = load_target();
         std::thread::sleep(Duration::from_millis(300));
+        set_default_with_wpctl(target);
         let _ = control.refresh_audio_nodes();
         assert_eq!(control.selected_sink.as_deref(), Some(target));
         assert!(control.eq_active(), "eq_error={:?}", control.eq_error);
@@ -1996,6 +2251,260 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert!(pactl_sink_index(&sinks_listing(), &eq_sink).is_none());
         pactl(&["unload-module", &target_module]);
+        if !previous_default.is_empty() {
+            let _ = Command::new("pactl")
+                .args(["set-default-sink", &previous_default])
+                .status();
+        }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const MOCK_SINKS: &str = r#"[
+        {"index": 10, "name": "lxhub_eq_sink_test"},
+        {"index": 11, "name": "sink0"},
+        {"index": 12, "name": "viro"}
+    ]"#;
+
+    const MOCK_SINK_INPUTS: &str = r#"[
+        {"index": 91, "sink": 10, "properties": {"node.name": "Waterfox", "media.name": "Video"}},
+        {"index": 92, "sink": 11, "properties": {"node.name": "Spotify", "media.name": "Song"}},
+        {"index": 93, "sink": 10, "properties": {"node.name": "lxhub_eq_out_test", "media.name": "LX-Hub-Next Equalizer"}},
+        {"index": 94, "sink": 12, "properties": {"node.name": "Other", "media.name": "Audio"}}
+    ]"#;
+
+    fn mock_audio_runner(
+        calls: Arc<Mutex<Vec<Vec<String>>>>,
+        default_sink: Arc<Mutex<String>>,
+    ) -> CommandRunner {
+        Box::new(move |args| {
+            calls.lock().unwrap().push(args.to_vec());
+            match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+                ["get-default-sink"] => Ok(default_sink.lock().unwrap().clone()),
+                ["--format=json", "list", "sinks"] => Ok(MOCK_SINKS.to_string()),
+                ["--format=json", "list", "sink-inputs"] => Ok(MOCK_SINK_INPUTS.to_string()),
+                _ => Ok(String::new()),
+            }
+        })
+    }
+
+    fn move_calls(calls: &Arc<Mutex<Vec<Vec<String>>>>) -> Vec<Vec<String>> {
+        calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|args| args.first().map(String::as_str) == Some("move-sink-input"))
+            .cloned()
+            .collect()
+    }
+
+    fn graph_ready_control(name: &str, default_sink: &str) -> (AudioControl, PathBuf, DeviceIdentity) {
+        let dir = temp_config(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut control = AudioControl::new(0x0aaa, caps(), true);
+        control.config_dir = Some(dir.clone());
+        control.load_profiles("g-pro-x-headset");
+        let identity = identity();
+        control.set_identity(identity.clone());
+        control.eq.set_band(0, 6).unwrap();
+        control.selected_sink = Some("sink0".into());
+        control.default_sink = Some(default_sink.into());
+        control.mark_graph_active_for_test(7);
+        (control, dir, identity)
+    }
+
+    #[test]
+    fn switching_default_output_tears_down_equalizer_and_moves_streams() {
+        let (mut control, dir, identity) = graph_ready_control("default-switch", "sink0");
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let current_default = Arc::new(Mutex::new("sink0".to_string()));
+        control.runner = Some(mock_audio_runner(calls.clone(), current_default.clone()));
+
+        // The user selects VIRO Plus as the system default output.
+        *current_default.lock().unwrap() = "viro".to_string();
+        control.apply_audio_nodes_with_default(
+            &identity,
+            &nodes(single_sink(), single_source()),
+            Some("viro".into()),
+        );
+
+        assert!(!control.eq_active());
+        assert!(!control.graph_active());
+        assert!(control.graph_helper.is_none());
+        assert_eq!(control.graph_target, None);
+        assert!(control.eq_enabled);
+        assert!(control.eq_error.is_none(), "eq_error={:?}", control.eq_error);
+
+        let moves = move_calls(&calls);
+        assert!(
+            moves.iter().any(|args| args == &vec!["move-sink-input", "91", "viro"]),
+            "stream on the virtual sink must return to VIRO: {moves:?}"
+        );
+        assert!(
+            moves.iter().any(|args| args == &vec!["move-sink-input", "92", "viro"]),
+            "stream on the old Logitech output must follow the new default: {moves:?}"
+        );
+        assert!(
+            moves.iter().all(|args| args.get(2).map(String::as_str) != Some("lxhub_eq_sink_test")),
+            "must never re-route streams back to the virtual sink: {moves:?}"
+        );
+        assert!(
+            moves.iter().all(|args| args.get(1).map(String::as_str) != Some("93")),
+            "filter-chain output stream must stay untouched: {moves:?}"
+        );
+
+        // Subsequent polls keep routing disabled while VIRO stays the default.
+        let move_count = moves.len();
+        control.apply_audio_nodes_with_default(
+            &identity,
+            &nodes(single_sink(), single_source()),
+            Some("viro".into()),
+        );
+        assert_eq!(move_calls(&calls).len(), move_count);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn equalizer_does_not_start_when_another_output_is_default() {
+        let dir = temp_config("inactive-default");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut control = AudioControl::new(0x0aaa, caps(), true);
+        control.config_dir = Some(dir.clone());
+        control.set_identity(identity());
+        control.eq.set_band(0, 6).unwrap();
+        control.selected_sink = Some("sink0".into());
+        control.default_sink = Some("viro".into());
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        control.runner = Some(mock_audio_runner(
+            calls,
+            Arc::new(Mutex::new("viro".to_string())),
+        ));
+
+        assert!(control.sync_eq_graph(false).is_ok());
+        assert!(!control.graph_active());
+        assert!(control.graph_helper.is_none());
+        assert!(control.eq_error.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stopping_graph_moves_streams_to_the_current_default_sink() {
+        let (mut control, dir, _identity) = graph_ready_control("stop-default", "sink0");
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let current_default = Arc::new(Mutex::new("viro".to_string()));
+        control.runner = Some(mock_audio_runner(calls.clone(), current_default));
+
+        control.stop_graph();
+
+        assert!(!control.eq_active());
+        let moves = move_calls(&calls);
+        assert!(
+            moves.iter().any(|args| args == &vec!["move-sink-input", "91", "viro"]),
+            "{moves:?}"
+        );
+        assert!(
+            moves.iter().any(|args| args == &vec!["move-sink-input", "92", "viro"]),
+            "{moves:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn disabling_equalizer_persists_and_tears_down_graph() {
+        let (mut control, dir, _identity) = graph_ready_control("disable", "sink0");
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let current_default = Arc::new(Mutex::new("viro".to_string()));
+        control.runner = Some(mock_audio_runner(calls.clone(), current_default));
+
+        control.set_eq_enabled(false).unwrap();
+
+        assert!(!control.eq_enabled);
+        assert!(!control.eq_active());
+        assert!(!control.graph_active());
+        assert!(control.graph_helper.is_none());
+        let moves = move_calls(&calls);
+        assert!(
+            moves.iter().any(|args| args == &vec!["move-sink-input", "91", "viro"]),
+            "{moves:?}"
+        );
+        let state_path = dir
+            .join("profiles")
+            .join("g-pro-x-headset-audio-eq-state.json");
+        let stored: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&state_path).unwrap()).unwrap();
+        assert_eq!(stored["enabled"], serde_json::json!(false));
+        assert_eq!(stored["gains"][0], serde_json::json!(6));
+        assert!(dir.join("eq-chain.conf").exists());
+
+        let mut reloaded = AudioControl::new(0x0aaa, caps(), true);
+        reloaded.config_dir = Some(dir.clone());
+        reloaded.load_profiles("g-pro-x-headset");
+        assert!(!reloaded.eq_enabled);
+        assert_eq!(reloaded.eq.gains()[0], 6);
+        let mut snapshot = DeviceSnapshot::default();
+        reloaded.apply_snapshot(&mut snapshot);
+        assert!(!snapshot.eq_enabled);
+        assert!(!snapshot.eq_active);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn routing_reconciliation_is_gated_by_system_default_sink() {
+        let mut control = AudioControl::new(0x0aaa, caps(), true);
+        control.eq.set_band(0, 6).unwrap();
+        control.default_sink = Some("viro".into());
+        control.mark_graph_active_for_test(7);
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let current_default = Arc::new(Mutex::new("viro".to_string()));
+        control.runner = Some(mock_audio_runner(calls.clone(), current_default));
+
+        control.reconcile_routing_best_effort();
+        assert!(move_calls(&calls).is_empty());
+
+        control.default_sink = Some("sink0".into());
+        control.reconcile_routing_best_effort();
+        let moves = move_calls(&calls);
+        assert_eq!(
+            moves,
+            vec![vec![
+                "move-sink-input".to_string(),
+                "92".to_string(),
+                "lxhub_eq_sink_test".to_string()
+            ]]
+        );
+    }
+
+    #[test]
+    fn stopping_graph_terminates_pw_cli_helper_process() {
+        let mut child = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn helper process");
+        let pid = child.id();
+        let stdin = child.stdin.take();
+        let helper = PwCliHelper {
+            child,
+            stdin,
+            output: Arc::new(Mutex::new(String::new())),
+        };
+        let mut control = AudioControl::new(0x0aaa, caps(), true);
+        control.graph_helper = Some(helper);
+        control.graph_node_id = Some(7);
+        control.graph_sink_name = "lxhub_eq_sink_test".into();
+        control.graph_target = Some("sink0".into());
+        control.graph_link_ok = true;
+        control.default_sink = Some("sink0".into());
+        control.runner = Some(Box::new(|_| {
+            Err(AudioError::Mixer("no pactl in test".into()))
+        }));
+
+        control.stop_graph();
+
+        assert!(control.graph_helper.is_none());
+        assert!(!control.graph_active());
+        let alive = unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
+        assert!(!alive, "pw-cli helper process must be terminated");
     }
 }

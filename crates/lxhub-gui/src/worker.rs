@@ -390,6 +390,14 @@ impl Worker {
                 .with_session(Some("Wheel mode updated"), |session| {
                     session.set_wheel_mode(hi_res, inverted)
                 }),
+            Command::SetEqEnabled(enabled) => self.with_session(
+                Some(if enabled {
+                    "Equalizer enabled"
+                } else {
+                    "Equalizer disabled"
+                }),
+                |session| session.set_eq_enabled(enabled),
+            ),
             Command::SetEqBand { band, gain_db } => {
                 self.with_session(None, |session| session.set_eq_band(band, gain_db))
             }
