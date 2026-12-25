@@ -1914,6 +1914,32 @@ pub fn runtime_visual(descriptor: &DeviceDescriptor) -> Option<Visual> {
     })
 }
 
+/// Lightweight front-view thumbnail URL for the top-bar device switcher.
+///
+/// Reads only the cache directory listing and descriptor metadata; it does
+/// not decode images, build zone masks or parse G HUB markers, so it is cheap
+/// enough to call on every periodic device discovery pass.
+pub fn thumbnail_url(descriptor: &DeviceDescriptor) -> Option<String> {
+    let dir = cache_root().join(&descriptor.id);
+    if let Some((path, ext)) = find_cached_image(&dir, &["front"]) {
+        let stamp = fs::metadata(&path)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        return Some(format!(
+            "lxasset://localhost/{}/front.{}?v={}",
+            descriptor.id, ext, stamp
+        ));
+    }
+    descriptor
+        .visual
+        .as_ref()
+        .filter(|visual| visual.has_photo())
+        .and_then(|visual| visual.photo_url.clone())
+}
+
 /// Effective visual: runtime G HUB cache pack first, then descriptor bundle.
 /// When the runtime pack has no resolvable button markers (some MX depots use
 /// non-G control slot names), a bundled descriptor pack with its own verified

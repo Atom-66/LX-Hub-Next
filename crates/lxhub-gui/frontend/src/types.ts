@@ -43,10 +43,16 @@ export interface DeviceVisual {
 
 export interface DeviceView {
   label: string;
+  /** Human-readable device name for the switcher card. */
+  name: string;
   short: string;
   path: string;
   accessible: boolean;
   supported: boolean;
+  /** Device category driving the switcher icon fallback: mouse/headset/microphone/keyboard/device. */
+  category: string;
+  /** Front-view thumbnail URL from the visual asset pack, when available. */
+  photoUrl: string | null;
 }
 
 export interface DpiStageView {

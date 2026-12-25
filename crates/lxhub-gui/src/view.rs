@@ -20,10 +20,13 @@ use crate::messages::{DeviceEntry, DeviceSnapshot, Event};
 #[serde(rename_all = "camelCase")]
 pub struct DeviceView {
     pub label: String,
+    pub name: String,
     pub short: String,
     pub path: String,
     pub accessible: bool,
     pub supported: bool,
+    pub category: String,
+    pub photo_url: Option<String>,
 }
 
 /// One onboard DPI stage on the sensitivity ruler.
@@ -597,10 +600,13 @@ fn automation_view(snapshot: &AutomationSnapshot) -> AutomationView {
 fn device_view(entry: DeviceEntry) -> DeviceView {
     DeviceView {
         label: entry.label,
+        name: entry.name,
         short: entry.short,
         path: entry.path,
         accessible: entry.accessible,
         supported: entry.supported,
+        category: entry.category,
+        photo_url: entry.photo_url,
     }
 }
 

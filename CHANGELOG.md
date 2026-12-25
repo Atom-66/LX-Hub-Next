@@ -6,6 +6,21 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-25
+
+### Changed
+
+- The top-bar device switcher is now a row of larger, clearly highlighted
+  cards: each shows a product thumbnail on the left of the device name
+  (G502 X, G PRO X Gaming Headset, …) with a centered `object-contain` image
+  and friendly model names instead of raw model ids.
+- Missing or unreadable product photos fall back to a clean category icon
+  (mouse, headset, microphone, keyboard or generic device) instead of an empty
+  tile or broken image.
+- `LXHUB_DEMO_DEVICES=a,b` exposes multiple virtual demo devices in the
+  switcher for hardware-less previews; selecting a card switches the full demo
+  snapshot (including headset audio surfaces).
+
 ## [0.8.6] - 2026-12-25
 
 ### Fixed

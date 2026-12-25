@@ -41,9 +41,62 @@ pub fn spawn_worker(
         .ok()
 }
 
+/// Builds the demo switcher entries: one card per configured model in
+/// multi-device mode, or the classic single virtual device otherwise.
+fn model_entries(
+    registry: &Option<DeviceRegistry>,
+    model_ids: &[String],
+    multi: bool,
+    current_path: &str,
+    model_id: &str,
+    model_name: &str,
+    photo_url: &Option<String>,
+) -> Vec<DeviceEntry> {
+    if multi {
+        let entries: Vec<DeviceEntry> = model_ids
+            .iter()
+            .filter_map(|id| {
+                registry
+                    .as_ref()
+                    .and_then(|registry| registry.get(id))
+                    .map(|descriptor| DeviceEntry {
+                        path: format!("demo://lxhub-demo/{id}"),
+                        name: descriptor.name.clone(),
+                        short: descriptor.id.clone(),
+                        label: format!("demo://lxhub-demo/{id} · demo · {}", descriptor.name),
+                        accessible: true,
+                        supported: true,
+                        category: descriptor.category.as_str().to_string(),
+                        photo_url: crate::assets::thumbnail_url(descriptor),
+                    })
+            })
+            .collect();
+        if !entries.is_empty() {
+            return entries;
+        }
+    }
+    vec![DeviceEntry {
+        path: current_path.to_string(),
+        name: model_name.to_string(),
+        short: model_id.to_string(),
+        label: format!("{current_path} · demo · {model_name}"),
+        accessible: true,
+        supported: true,
+        category: registry
+            .as_ref()
+            .and_then(|registry| registry.get(model_id))
+            .map(|descriptor| descriptor.category.as_str().to_string())
+            .unwrap_or_else(|| "mouse".to_string()),
+        photo_url: photo_url.clone(),
+    }]
+}
+
 struct DemoWorker {
     emitter: Emitter,
     model_id: String,
+    /// Models exposed by the top-bar switcher (single entry by default).
+    model_ids: Vec<String>,
+    devices: Vec<DeviceEntry>,
     opened: bool,
     snapshot: DeviceSnapshot,
     profiles: Vec<Profile>,
@@ -58,6 +111,19 @@ struct DemoWorker {
 
 impl DemoWorker {
     fn new(emitter: Emitter, model: String) -> Self {
+        let models = std::env::var("LXHUB_DEMO_DEVICES")
+            .ok()
+            .map(|list| {
+                list.split(',')
+                    .map(|id| id.trim().to_string())
+                    .filter(|id| !id.is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        Self::with_models(emitter, model, models)
+    }
+
+    fn with_models(emitter: Emitter, model: String, models: Vec<String>) -> Self {
         let registry = DeviceRegistry::load_default().ok();
         let requested = if model.is_empty() {
             DEFAULT_MODEL.to_string()
@@ -149,8 +215,27 @@ impl DemoWorker {
         );
         let active = 0u8;
 
+        let mut model_ids = if models.is_empty() {
+            vec![model_id.clone()]
+        } else {
+            models
+        };
+        if !model_ids.contains(&model_id) {
+            model_ids.insert(0, model_id.clone());
+        }
+        let multi = model_ids.len() > 1;
+        let demo_path = if multi {
+            format!("demo://lxhub-demo/{model_id}")
+        } else {
+            DEMO_PATH.to_string()
+        };
+        let devices = model_entries(&registry, &model_ids, multi, &demo_path, &model_id, &model_name, &photo_url);
+        if multi {
+            debug_assert!(devices.iter().any(|entry| entry.path == demo_path));
+        }
+
         let snapshot = DeviceSnapshot {
-            path: DEMO_PATH.into(),
+            path: demo_path,
             device_name: format!("{model_name} (demo)"),
             model_id: model_id.clone(),
             model_name: model_name.clone(),
@@ -203,6 +288,8 @@ impl DemoWorker {
         let mut worker = Self {
             emitter,
             model_id,
+            model_ids,
+            devices,
             opened: false,
             snapshot,
             profiles,
@@ -336,13 +423,7 @@ impl DemoWorker {
     }
 
     fn refresh_devices(&mut self) {
-        self.emit(Event::Devices(vec![DeviceEntry {
-            path: DEMO_PATH.into(),
-            short: self.model_id.clone(),
-            label: format!("{DEMO_PATH} · demo · {}", self.snapshot.model_name),
-            accessible: true,
-            supported: true,
-        }]));
+        self.emit(Event::Devices(self.devices.clone()));
         if !self.opened {
             self.open();
         }
@@ -410,11 +491,25 @@ impl DemoWorker {
     fn handle(&mut self, command: Command) {
         match command {
             Command::Shutdown => {}
-            Command::RefreshDevices | Command::SelectDevice { .. } => {
+            Command::RefreshDevices => {
                 // The UI sends RefreshDevices on startup (and after device
                 // switches); re-publish the full demo device state every time
                 // so a late listener always receives devices, snapshot and
                 // profiles in a deterministic order.
+                self.opened = false;
+                self.refresh_devices();
+            }
+            Command::SelectDevice { path, .. } => {
+                if let Some(target) = self
+                    .devices
+                    .iter()
+                    .find(|entry| entry.path == path && entry.short != self.model_id)
+                    .map(|entry| entry.short.clone())
+                {
+                    let models = self.model_ids.clone();
+                    let emitter = std::mem::replace(&mut self.emitter, Box::new(|_| {}));
+                    *self = DemoWorker::with_models(emitter, target, models);
+                }
                 self.opened = false;
                 self.refresh_devices();
             }
@@ -1127,6 +1222,51 @@ mod tests {
                 "RefreshDevices must replay devices, snapshot and profiles after listener subscription"
             );
         }
+    }
+
+    #[test]
+    fn multi_model_demo_lists_switcher_cards_and_switches_models() {
+        use std::sync::{Arc, Mutex};
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured = seen.clone();
+        let emitter = Box::new(move |event: Event| match event {
+            Event::Devices(devices) => captured
+                .lock()
+                .unwrap()
+                .push(format!("devices:{}", devices.len())),
+            Event::Snapshot(snapshot) => captured
+                .lock()
+                .unwrap()
+                .push(format!("snapshot:{}", snapshot.model_id)),
+            _ => {}
+        });
+        let mut worker = DemoWorker::with_models(
+            emitter,
+            "g502x".into(),
+            vec!["g502x".into(), "g-pro-x-headset".into()],
+        );
+        assert_eq!(worker.devices.len(), 2);
+        assert_eq!(worker.devices[0].short, "g502x");
+        assert_eq!(worker.devices[0].name, "Logitech G502 X");
+        assert_eq!(worker.devices[0].category, "mouse");
+        assert_eq!(worker.devices[1].short, "g-pro-x-headset");
+        assert_eq!(worker.devices[1].category, "headset");
+        assert_eq!(worker.snapshot.path, worker.devices[0].path);
+
+        let target = worker.devices[1].path.clone();
+        worker.handle(Command::SelectDevice {
+            path: target.clone(),
+            epoch: 0,
+        });
+        assert_eq!(worker.model_id, "g-pro-x-headset");
+        assert_eq!(worker.snapshot.path, target);
+        assert_eq!(worker.devices.len(), 2);
+        let seen = seen.lock().unwrap();
+        assert!(seen.iter().any(|entry| entry == "devices:2"));
+        assert!(
+            seen.iter().any(|entry| entry == "snapshot:g-pro-x-headset"),
+            "selecting a switcher card must publish the chosen model snapshot"
+        );
     }
 
     #[test]

@@ -12,6 +12,7 @@ import {
 import { api } from "../api";
 import { categoryLabel, isMouseCategory } from "../navigation";
 import { useApp } from "../store";
+import { DeviceSwitcher } from "./DeviceSwitcher";
 import { cn, Pill } from "./ui";
 
 export function TopBar() {
@@ -53,28 +54,11 @@ export function TopBar() {
       </div>
 
       {devices.length > 0 ? (
-        <div className="flex max-w-[40%] items-center gap-1.5 overflow-x-auto">
-          {devices.map((entry) => {
-            const selected = device?.path === entry.path;
-            return (
-              <button
-                key={entry.path}
-                type="button"
-                onClick={() => void call(api.selectDevice(entry.path))}
-                className={cn(
-                  "shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors",
-                  selected
-                    ? "border-accent/60 bg-accent/10 text-accent"
-                    : "border-line bg-card/70 text-inkMuted hover:border-lineStrong hover:text-ink",
-                  !entry.accessible && "opacity-50",
-                )}
-                title={entry.label}
-              >
-                {entry.short || entry.path}
-              </button>
-            );
-          })}
-        </div>
+        <DeviceSwitcher
+          devices={devices}
+          selectedPath={device?.path ?? null}
+          onSelect={(path) => void call(api.selectDevice(path))}
+        />
       ) : null}
 
       <div className="flex items-center gap-2">

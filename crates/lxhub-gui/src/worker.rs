@@ -31,17 +31,33 @@ pub fn spawn_worker(
     // Opt-in virtual device for hardware-less previews and UI tests.
     // `LXHUB_DEMO_DEVICE=<model-id>` (or `1` for the default model, G502 X PLUS)
     // replaces the HID++ worker with the demo worker; unset/empty/0/off keeps
-    // real hardware.
-    if let Ok(model) = std::env::var("LXHUB_DEMO_DEVICE") {
-        let model = model.trim();
-        if !model.is_empty() && !matches!(model, "0" | "off" | "false") {
-            let model = if model == "1" {
-                String::new()
-            } else {
-                model.to_string()
-            };
-            return crate::demo::spawn_worker(rx, emitter, model);
-        }
+    // real hardware. `LXHUB_DEMO_DEVICES=a,b` exposes several virtual models in
+    // the top-bar switcher, starting on the first entry.
+    let demo_model = std::env::var("LXHUB_DEMO_DEVICES")
+        .ok()
+        .map(|list| {
+            let list = list.trim().to_string();
+            list.split(',')
+                .map(|id| id.trim().to_string())
+                .find(|id| !id.is_empty())
+                .unwrap_or_default()
+        })
+        .filter(|first| !matches!(first.as_str(), "0" | "off" | "false"))
+        .or_else(|| {
+            std::env::var("LXHUB_DEMO_DEVICE").ok().and_then(|model| {
+                let model = model.trim();
+                if model.is_empty() || matches!(model, "0" | "off" | "false") {
+                    None
+                } else if model == "1" {
+                    Some(String::new())
+                } else {
+                    Some(model.to_string())
+                }
+            })
+        });
+    if let Some(model) = demo_model {
+        let model = if model == "1" { String::new() } else { model };
+        return crate::demo::spawn_worker(rx, emitter, model);
     }
     std::thread::Builder::new()
         .name("lxhub-hidpp".into())
@@ -799,12 +815,37 @@ pub(crate) fn collect_device_entries(
                 false,
             ),
         };
+        // Switcher metadata: resolve by device name for shared receiver PIDs so
+        // each card gets its own category icon and product thumbnail.
+        let resolved = registry.and_then(|registry| {
+            registry.resolve(info.vendor_id, info.product_id, Some(&info.device_name))
+        });
+        let name = matched
+            .map(|lookup| lookup.device.name.clone())
+            .unwrap_or_else(|| {
+                let raw = info.device_name.trim();
+                if raw.is_empty() {
+                    short.clone()
+                } else {
+                    raw.to_string()
+                }
+            });
+        let (category, photo_url) = match resolved {
+            Some(lookup) => (
+                lookup.device.category.as_str().to_string(),
+                crate::assets::thumbnail_url(lookup.device),
+            ),
+            None => ("device".to_string(), None),
+        };
         entries.push(DeviceEntry {
             path,
+            name,
             short,
             label,
             accessible: info.accessible,
             supported,
+            category,
+            photo_url,
         });
     }
     entries
@@ -1207,6 +1248,86 @@ mod tests {
         let entries =
             collect_device_entries(vec![node("hidraw5", 0xc099, false, true)], Some(&registry));
         assert!(entries.is_empty());
+    }
+
+    #[test]
+    fn switcher_entries_carry_name_category_and_thumbnail_fallback() {
+        let mut mouse = mouse_descriptor("mouse-a", 0xc099);
+        mouse.name = "Logitech G502 X".into();
+        let mut headset = audio_descriptor("headset-a", 0x0aba, DeviceCategory::Headset);
+        headset.name = "Logitech G PRO X Gaming Headset".into();
+        let keyboard = keyboard_descriptor("keyboard-a", 0xc336);
+        let registry = registry_with(vec![mouse, headset, keyboard]);
+
+        let mut mouse_node = node("hidraw1", 0xc099, true, true);
+        mouse_node.device_name = "Logitech G502 X".into();
+        let mut headset_node = node("hidraw2", 0x0aba, false, true);
+        headset_node.device_name = "Logitech G PRO X Gaming Headset".into();
+        let mut unknown_node = node("hidraw3", 0xbeef, true, true);
+        unknown_node.device_name = "Logitech Unsupported".into();
+
+        let entries = collect_device_entries(
+            vec![mouse_node, headset_node, unknown_node],
+            Some(&registry),
+        );
+        assert_eq!(entries.len(), 3);
+
+        let mouse_entry = entries
+            .iter()
+            .find(|entry| entry.path == "/dev/hidraw1")
+            .expect("mouse entry");
+        assert_eq!(mouse_entry.name, "Logitech G502 X");
+        assert_eq!(mouse_entry.short, "mouse-a");
+        assert_eq!(mouse_entry.category, "mouse");
+        assert_eq!(mouse_entry.photo_url, None, "no bundled photo, no cache entry");
+
+        let headset_entry = entries
+            .iter()
+            .find(|entry| entry.path == "/dev/hidraw2")
+            .expect("headset entry");
+        assert_eq!(headset_entry.name, "Logitech G PRO X Gaming Headset");
+        assert_eq!(headset_entry.category, "headset");
+        assert_eq!(headset_entry.photo_url, None);
+
+        // Unmatched nodes still expose a card with the generic device icon.
+        let unknown_entry = entries
+            .iter()
+            .find(|entry| entry.path == "/dev/hidraw3")
+            .expect("unknown entry");
+        assert!(!unknown_entry.supported);
+        assert_eq!(unknown_entry.name, "Logitech Unsupported");
+        assert_eq!(unknown_entry.category, "device");
+        assert_eq!(unknown_entry.photo_url, None);
+    }
+
+    #[test]
+    fn shared_receiver_pid_uses_hidpp_name_for_switcher_metadata() {
+        let mut first = mouse_descriptor("mouse-a", 0xc547);
+        first.receiver_pids = vec![0xc547];
+        first.usb_pids = vec![];
+        first.wireless_pids = vec![];
+        first.name = "Logitech G502 X".into();
+        let mut second = mouse_descriptor("mouse-b", 0xc547);
+        second.receiver_pids = vec![0xc547];
+        second.usb_pids = vec![];
+        second.wireless_pids = vec![];
+        second.name = "Logitech G502 X LIGHTSPEED".into();
+        let registry = registry_with(vec![first, second]);
+
+        let mut receiver = node("hidraw8", 0xc547, true, true);
+        receiver.device_name = "Logitech G502 X LIGHTSPEED".into();
+        let entries = collect_device_entries(vec![receiver], Some(&registry));
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].short, "hidraw8");
+        assert_eq!(entries[0].name, "Logitech G502 X LIGHTSPEED");
+        assert_eq!(entries[0].category, "mouse");
+
+        let mut ambiguous = node("hidraw9", 0xc547, true, true);
+        ambiguous.device_name = "Logitech Receiver".into();
+        let entries = collect_device_entries(vec![ambiguous], Some(&registry));
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].category, "device");
+        assert_eq!(entries[0].photo_url, None);
     }
 
     #[test]

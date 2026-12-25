@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.9.0" date="2026-12-25">
+      <description>
+        <p>The top-bar device switcher now renders larger pill buttons with a product thumbnail on the left of each device name, shows friendly model names instead of internal ids, and falls back to a clean mouse/headset/microphone/keyboard category icon when no product photo is available. Demo mode can expose several virtual devices at once with LXHUB_DEMO_DEVICES for previews and screenshots.</p>
+      </description>
+    </release>
     <release version="0.8.6" date="2026-12-25">
       <description>
         <p>Device switching no longer waits for a HID timeout when moving from a headset to a mouse: the previous HID handle is closed immediately, in-flight HID++ reads are cancelled within a poll slice, transient timeouts and EBUSY are retried briefly with 50/150 ms backoff before reporting an error, and error messages name the device, node and failed operation.</p>

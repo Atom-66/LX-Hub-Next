@@ -191,10 +191,16 @@ pub enum Event {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceEntry {
     pub path: String,
+    /// Human-readable device name for the switcher card.
+    pub name: String,
     pub short: String,
     pub label: String,
     pub accessible: bool,
     pub supported: bool,
+    /// Device category (`mouse`, `headset`, `microphone`, `keyboard`, `device`).
+    pub category: String,
+    /// Front-view thumbnail URL from the visual asset pack, when available.
+    pub photo_url: Option<String>,
 }
 
 /// A complete snapshot of the currently open device.
