@@ -26,6 +26,12 @@ pub enum HidppError {
     PermissionDenied(String),
     #[error("timed out waiting for a HID++ reply")]
     Timeout,
+    #[error("HID++ request timed out (feature index {feature_index}, function {function_id})")]
+    RequestTimeout { feature_index: u8, function_id: u8 },
+    #[error("device is busy")]
+    Busy,
+    #[error("HID++ operation cancelled")]
+    Cancelled,
     #[error("malformed HID++ report: {0}")]
     Frame(String),
     #[error("onboard memory CRC mismatch (expected 0x{expected:04x}, computed 0x{actual:04x})")]

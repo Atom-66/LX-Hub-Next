@@ -11,6 +11,7 @@ use std::sync::mpsc::Sender;
 use tauri::State;
 
 use lxhub_core::{Key, KeyModifiers, KeyboardBinding, PollingRate};
+use lxhub_hidpp::CancelSignal;
 
 use crate::automation::{LiveLightingMode, RuleDraft};
 use crate::autostart;
@@ -24,12 +25,19 @@ use crate::view::{AutostartView, BootstrapView};
 /// Managed state holding the send half of the worker command channel.
 pub struct WorkerChannel {
     tx: Sender<Command>,
+    cancel: CancelSignal,
 }
 
 impl WorkerChannel {
     /// Wraps a command sender for Tauri's managed state.
-    pub fn new(tx: Sender<Command>) -> Self {
-        Self { tx }
+    pub fn new(tx: Sender<Command>, cancel: CancelSignal) -> Self {
+        Self { tx, cancel }
+    }
+
+    /// Advances the device-switch epoch so any in-flight HID++ I/O for the
+    /// previous device aborts immediately instead of blocking on a timeout.
+    pub(crate) fn cancel_in_flight(&self) -> u64 {
+        self.cancel.advance()
     }
 
     fn send(&self, command: Command) -> Result<(), String> {
@@ -128,18 +136,14 @@ pub async fn check_for_updates(
 
 /// Downloads the update into the persistent cache with progress events.
 #[tauri::command]
-pub async fn download_update(
-    state: State<'_, Arc<UpdateManager>>,
-) -> Result<UpdateStatus, String> {
+pub async fn download_update(state: State<'_, Arc<UpdateManager>>) -> Result<UpdateStatus, String> {
     let manager = state.inner().clone();
     Ok(manager.download_update().await)
 }
 
 /// Downloads (if needed), verifies and installs an AppImage update.
 #[tauri::command]
-pub async fn install_update(
-    state: State<'_, Arc<UpdateManager>>,
-) -> Result<UpdateStatus, String> {
+pub async fn install_update(state: State<'_, Arc<UpdateManager>>) -> Result<UpdateStatus, String> {
     let manager = state.inner().clone();
     Ok(manager.install_update().await)
 }
@@ -207,7 +211,10 @@ pub async fn refresh_devices(state: State<'_, WorkerChannel>) -> Result<(), Stri
 /// Open the given hidraw node as the active device.
 #[tauri::command]
 pub async fn select_device(path: String, state: State<'_, WorkerChannel>) -> Result<(), String> {
-    state.send(Command::SelectDevice(path))
+    // Cancel in-flight polling/handshake for the previous device first, then
+    // queue the switch so the next read slice aborts immediately.
+    let epoch = state.cancel_in_flight();
+    state.send(Command::SelectDevice { path, epoch })
 }
 
 /// Apply a live sensor DPI value.

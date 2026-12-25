@@ -9,6 +9,12 @@ use crate::framing::Report;
 pub trait Transport: Send {
     fn write(&mut self, report: &Report) -> Result<(), HidppError>;
     fn read(&mut self) -> Result<Report, HidppError>;
+
+    /// `true` when the owning device generation was superseded by a newer
+    /// selection and blocking operations should abort promptly.
+    fn is_cancelled(&self) -> bool {
+        false
+    }
 }
 
 /// Scripted transport: every written report is handed to `handler`, whose reply
@@ -17,6 +23,7 @@ pub struct MockTransport {
     handler: MockHandler,
     written: Vec<Report>,
     pending: VecDeque<Result<Report, HidppError>>,
+    cancel: Option<crate::cancel::CancelToken>,
 }
 
 type MockHandler = Box<dyn FnMut(&Report) -> Result<Report, HidppError> + Send>;
@@ -31,7 +38,14 @@ impl MockTransport {
             handler: Box::new(handler),
             written: Vec::new(),
             pending: VecDeque::new(),
+            cancel: None,
         }
+    }
+
+    /// Binds a cancellation token so tests can observe prompt aborts.
+    pub fn with_cancel(mut self, token: crate::cancel::CancelToken) -> Self {
+        self.cancel = Some(token);
+        self
     }
 
     /// Every request written through this transport, in order.
@@ -55,6 +69,12 @@ impl Transport for MockTransport {
 
     fn read(&mut self) -> Result<Report, HidppError> {
         self.pending.pop_front().unwrap_or(Err(HidppError::Timeout))
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
     }
 }
 

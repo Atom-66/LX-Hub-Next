@@ -184,6 +184,7 @@ fn main() {
     }
 
     let (tx_cmd, rx_cmd) = mpsc::channel::<Command>();
+    let cancel = lxhub_hidpp::CancelSignal::new();
     let shutdown_tx = tx_cmd.clone();
     let macro_shutdown_tx: Arc<Mutex<Option<macro_service::MacroSender>>> =
         Arc::new(Mutex::new(None));
@@ -205,7 +206,7 @@ fn main() {
         .register_uri_scheme_protocol("lxasset", move |_ctx, request| {
             assets::protocol_response(&asset_root, request.uri().path())
         })
-        .manage(ipc::WorkerChannel::new(tx_cmd.clone()))
+        .manage(ipc::WorkerChannel::new(tx_cmd.clone(), cancel.clone()))
         .manage(flags.clone())
         .manage(update_manager.clone())
         .invoke_handler(tauri::generate_handler![
@@ -321,7 +322,7 @@ fn main() {
                 let payload = view::from_event(event);
                 let _ = handle.emit("lxhub://event", payload);
             });
-            match worker::spawn_worker(rx_cmd, tx_cmd.clone(), emitter) {
+            match worker::spawn_worker(rx_cmd, tx_cmd.clone(), emitter, cancel) {
                 Some(handle) => {
                     if let Ok(mut slot) = worker_handle_setup.lock() {
                         *slot = Some(handle);

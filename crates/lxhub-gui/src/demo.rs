@@ -410,7 +410,7 @@ impl DemoWorker {
     fn handle(&mut self, command: Command) {
         match command {
             Command::Shutdown => {}
-            Command::RefreshDevices | Command::SelectDevice(_) => {
+            Command::RefreshDevices | Command::SelectDevice { .. } => {
                 // The UI sends RefreshDevices on startup (and after device
                 // switches); re-publish the full demo device state every time
                 // so a late listener always receives devices, snapshot and

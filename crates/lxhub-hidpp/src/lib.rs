@@ -1,6 +1,7 @@
 //! Clean-room HID++ 2.0 / 4.2 framing, feature discovery, feature handlers,
 //! onboard profile codecs with CRC-16, and a Linux `/dev/hidraw*` transport.
 
+pub mod cancel;
 pub mod client;
 pub mod crc16;
 pub mod device;
@@ -14,6 +15,7 @@ pub mod matcher;
 pub mod profiles;
 pub mod transport;
 
+pub use cancel::{CancelSignal, CancelToken};
 pub use client::{FeatureTable, HidppClient};
 pub use device::HidppDevice;
 pub use error::{HidppError, Result};

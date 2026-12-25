@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.8.6" date="2026-12-25">
+      <description>
+        <p>Device switching no longer waits for a HID timeout when moving from a headset to a mouse: the previous HID handle is closed immediately, in-flight HID++ reads are cancelled within a poll slice, transient timeouts and EBUSY are retried briefly with 50/150 ms backoff before reporting an error, and error messages name the device, node and failed operation.</p>
+      </description>
+    </release>
     <release version="0.8.5" date="2026-12-24">
       <description>
         <p>Reorganized sidebar tabs so each has a single purpose: Devices is now Settings with language, startup and notification preferences on the left and the update checker plus G HUB device-visual asset import on the right; the raw device report moved to Diagnostics; About now contains only static application metadata (logo, tagline, version, license, website and repository links).</p>

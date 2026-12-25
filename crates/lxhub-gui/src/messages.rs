@@ -15,8 +15,10 @@ use crate::automation::{AutomationSnapshot, LiveLightingMode, RuleDraft};
 pub enum Command {
     /// Rescan `/dev/hidraw*` and (re)populate the device switcher.
     RefreshDevices,
-    /// Open the given hidraw node as the active device.
-    SelectDevice(String),
+    /// Open the given hidraw node as the active device. `epoch` identifies the
+    /// selection so a stale queued request can be skipped and in-flight I/O
+    /// for an older device can be cancelled promptly.
+    SelectDevice { path: String, epoch: u64 },
     /// Apply a live sensor DPI value.
     SetDpi(u16),
     /// Switch the active onboard DPI stage (0-based).

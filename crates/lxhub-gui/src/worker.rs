@@ -6,10 +6,10 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use lxhub_core::DeviceCategory;
 use lxhub_audio::DeviceIdentity;
+use lxhub_core::DeviceCategory;
 use lxhub_devices::DeviceRegistry;
-use lxhub_hidpp::{HidrawDeviceInfo, LOGITECH_VID, discover_devices};
+use lxhub_hidpp::{CancelSignal, CancelToken, HidrawDeviceInfo, LOGITECH_VID, discover_devices};
 
 use crate::audio::AudioControl;
 use crate::automation::{AutomationManager, DeviceState, LightingFrame};
@@ -26,6 +26,7 @@ pub fn spawn_worker(
     rx: Receiver<Command>,
     tx: Sender<Command>,
     emitter: Emitter,
+    cancel: CancelSignal,
 ) -> Option<JoinHandle<()>> {
     // Opt-in virtual device for hardware-less previews and UI tests.
     // `LXHUB_DEMO_DEVICE=<model-id>` (or `1` for the default model, G502 X PLUS)
@@ -44,7 +45,7 @@ pub fn spawn_worker(
     }
     std::thread::Builder::new()
         .name("lxhub-hidpp".into())
-        .spawn(move || Worker::new(emitter, tx).run(rx))
+        .spawn(move || Worker::new(emitter, tx, cancel).run(rx))
         .ok()
 }
 
@@ -52,6 +53,8 @@ struct Worker {
     emitter: Emitter,
     registry: Option<DeviceRegistry>,
     session: Option<Session>,
+    /// Shared device-switch epoch; advancing it cancels in-flight HID++ I/O.
+    cancel: CancelSignal,
     /// Live audio controllers parked when the UI selects a non-audio device.
     /// They keep running in the background so the PipeWire equalizer graph,
     /// routing and active preset never depend on the selected HID device/tab.
@@ -67,12 +70,13 @@ struct Worker {
 }
 
 impl Worker {
-    fn new(emitter: Emitter, tx: Sender<Command>) -> Self {
+    fn new(emitter: Emitter, tx: Sender<Command>, cancel: CancelSignal) -> Self {
         let automation = AutomationManager::new(crate::audio::config_dir(), tx.clone());
         Self {
             emitter,
             registry: DeviceRegistry::load_default().ok(),
             session: None,
+            cancel,
             background_audio: HashMap::new(),
             automation,
             automation_lighting_driven: false,
@@ -129,10 +133,8 @@ impl Worker {
                     self.refresh_devices(true);
                     next_discovery = Instant::now() + discovery_interval;
                 }
-                Ok(Command::SelectDevice(path)) => {
-                    self.park_session_audio();
-                    self.session = None;
-                    self.open_device(&path, false);
+                Ok(Command::SelectDevice { path, epoch }) => {
+                    self.select_device(&path, epoch);
                     next_discovery = Instant::now() + discovery_interval;
                 }
                 Ok(Command::Shutdown) | Err(_) => {
@@ -258,7 +260,8 @@ impl Worker {
                 capabilities.has_battery,
             ));
         }
-        for (path, vendor, pid, model_id, model_name, usb_pids, audio_caps, has_battery) in pending {
+        for (path, vendor, pid, model_id, model_name, usb_pids, audio_caps, has_battery) in pending
+        {
             if self.background_audio.contains_key(&path)
                 || self
                     .session
@@ -269,8 +272,12 @@ impl Worker {
             }
             let mut audio = AudioControl::new(pid, audio_caps, has_battery);
             audio.set_identity(
-                DeviceIdentity::new(Some(vendor), Some(pid), vec![model_name.clone(), model_name])
-                    .with_product_ids(usb_pids),
+                DeviceIdentity::new(
+                    Some(vendor),
+                    Some(pid),
+                    vec![model_name.clone(), model_name],
+                )
+                .with_product_ids(usb_pids),
             );
             let _ = audio.refresh_audio_nodes();
             audio.load_profiles(&model_id);
@@ -281,11 +288,7 @@ impl Worker {
     fn handle(&mut self, command: Command) {
         match command {
             Command::RefreshDevices => self.refresh_devices(true),
-            Command::SelectDevice(path) => {
-                self.park_session_audio();
-                self.session = None;
-                self.open_device(&path, false);
-            }
+            Command::SelectDevice { path, epoch } => self.select_device(&path, epoch),
             Command::AssetsReady { model_id, success } => {
                 if success
                     && self
@@ -599,10 +602,29 @@ impl Worker {
                 }
             }
             Err(err) => {
-                if let Some(session) = self.session.as_ref() {
-                    self.emit(Event::Snapshot(session.snapshot.clone()));
+                let cancelled = err == lxhub_hidpp::HidppError::Cancelled.to_string();
+                let snapshot = self
+                    .session
+                    .as_ref()
+                    .map(|session| session.snapshot.clone());
+                if let Some(snapshot) = snapshot {
+                    let device = if !snapshot.device_name.trim().is_empty() {
+                        snapshot.device_name.clone()
+                    } else {
+                        snapshot.model_name.clone()
+                    };
+                    self.emit(Event::Snapshot(snapshot));
+                    if !cancelled {
+                        let message = if device.trim().is_empty() {
+                            err
+                        } else {
+                            format!("Device {device}: {err}")
+                        };
+                        self.toast(message, true);
+                    }
+                } else if !cancelled {
+                    self.toast(err, true);
                 }
-                self.toast(err, true);
             }
         }
         self.emit(Event::Busy(false));
@@ -828,7 +850,8 @@ impl Worker {
         self.ensure_background_audio(&self.last_devices.clone().unwrap_or_default());
 
         if let Some(path) = auto {
-            self.open_device(&path, !announce);
+            let token = self.cancel.token();
+            self.open_device(&path, !announce, token);
         } else if self.session.is_some() {
             if announce {
                 self.reload_visual();
@@ -929,15 +952,29 @@ impl Worker {
         self.emit(Event::Busy(false));
     }
 
-    fn open_device(&mut self, path: &str, quiet: bool) {
+    fn select_device(&mut self, path: &str, epoch: u64) {
+        // A newer selection already queued supersedes this older request.
+        if epoch != self.cancel.epoch() {
+            return;
+        }
+        let token = self.cancel.token_for(epoch);
+        self.open_device(path, false, token);
+    }
+
+    fn open_device(&mut self, path: &str, quiet: bool, cancel: CancelToken) {
+        // Park the live audio controller, then close the previous HID handle
+        // immediately so the next node can be opened without waiting for a
+        // stale read timeout or a lingering kernel handle.
         self.park_session_audio();
+        self.session = None;
         self.emit(Event::Busy(true));
         let mut preserved = if self.path_is_audio(path) {
             self.take_parked_audio(path)
         } else {
             None
         };
-        let opened = Session::open_with_audio(path, self.registry.as_ref(), &mut preserved);
+        let opened =
+            Session::open_with_audio(path, self.registry.as_ref(), &mut preserved, Some(cancel));
         match opened {
             Ok(session) => {
                 if let Some(audio) = preserved {
@@ -961,15 +998,23 @@ impl Worker {
                     self.background_audio.insert(path.to_string(), audio);
                 }
                 self.session = None;
-                self.retry_delay = (self.retry_delay * 2).min(Duration::from_secs(30));
+                if err.cancelled {
+                    // Superseded by a newer device selection: stay quiet and
+                    // let the queued SelectDevice command open the new device.
+                    self.sync_automation_device();
+                    self.emit(Event::Disconnected);
+                    self.emit(Event::Busy(false));
+                    return;
+                }
                 self.next_retry = Instant::now() + self.retry_delay;
+                self.retry_delay = (self.retry_delay * 2).min(Duration::from_secs(30));
                 self.sync_automation_device();
                 self.emit(Event::Disconnected);
                 // A transient failed probe must not spam toasts every retry.
-                if !quiet || self.last_open_error.as_deref() != Some(err.as_str()) {
-                    self.toast(err.clone(), true);
+                if !quiet || self.last_open_error.as_deref() != Some(err.message.as_str()) {
+                    self.toast(err.message.clone(), true);
                 }
-                self.last_open_error = Some(err);
+                self.last_open_error = Some(err.message);
             }
         }
         self.emit(Event::Busy(false));
@@ -1234,7 +1279,7 @@ mod tests {
     #[test]
     fn switching_from_headset_to_mouse_keeps_equalizer_and_live_graph() {
         let (tx, _rx) = std::sync::mpsc::channel();
-        let mut worker = Worker::new(Box::new(|_| {}), tx);
+        let mut worker = Worker::new(Box::new(|_| {}), tx, CancelSignal::new());
         let mut audio = AudioControl::new(0x0aaa, eq_caps(), false);
         audio.config_dir = None;
         audio.apply_preset("bass").unwrap();
@@ -1266,5 +1311,81 @@ mod tests {
         assert_eq!(reattached.profiles.active_id(), "bass");
         assert!(!reattached.eq.auto_preamp());
         worker.session = Some(session_with("/dev/hidraw0", Some(reattached)));
+    }
+
+    #[test]
+    fn switching_from_headset_to_mouse_releases_old_session_immediately_and_reports_device() {
+        use std::sync::{Arc, Mutex};
+        let events = Arc::new(Mutex::new(Vec::<Event>::new()));
+        let captured = events.clone();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut worker = Worker::new(
+            Box::new(move |event| captured.lock().unwrap().push(event)),
+            tx,
+            CancelSignal::new(),
+        );
+        let mut audio = AudioControl::new(0x0aaa, eq_caps(), false);
+        audio.config_dir = None;
+        worker.session = Some(session_with("/dev/hidraw0", Some(audio)));
+
+        let epoch = worker.cancel.advance();
+        let mouse_path = "/dev/lxhub-nonexistent-mouse";
+        let started = Instant::now();
+        worker.select_device(mouse_path, epoch);
+        let elapsed = started.elapsed();
+
+        assert!(
+            worker.session.is_none(),
+            "previous headset session/HID handle must be released on switch"
+        );
+        assert!(
+            worker.background_audio.contains_key("/dev/hidraw0"),
+            "live headset audio controller stays parked"
+        );
+        assert!(
+            elapsed < Duration::from_millis(250),
+            "nonexistent mouse open must fail fast, took {elapsed:?}"
+        );
+        let events = events.lock().unwrap();
+        let toasts: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Toast { message, .. } => Some(message.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(toasts.len(), 1, "{events:?}");
+        assert!(toasts[0].contains(mouse_path), "{}", toasts[0]);
+        assert!(toasts[0].contains("open failed"), "{}", toasts[0]);
+        assert!(toasts[0].contains("Unknown device"), "{}", toasts[0]);
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, Event::Disconnected))
+        );
+    }
+
+    #[test]
+    fn stale_queued_device_selection_is_skipped() {
+        use std::sync::{Arc, Mutex};
+        let events = Arc::new(Mutex::new(Vec::<Event>::new()));
+        let captured = events.clone();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut worker = Worker::new(
+            Box::new(move |event| captured.lock().unwrap().push(event)),
+            tx,
+            CancelSignal::new(),
+        );
+        worker.session = Some(session_with("/dev/hidraw0", None));
+
+        let stale_epoch = worker.cancel.advance();
+        worker.cancel.advance(); // newer device click already queued
+        worker.select_device("/dev/hidraw1", stale_epoch);
+
+        assert!(
+            worker.session.is_some(),
+            "stale selection must not tear down the active session"
+        );
+        assert!(events.lock().unwrap().is_empty());
     }
 }

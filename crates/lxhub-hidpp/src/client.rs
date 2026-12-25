@@ -14,6 +14,28 @@ pub const FEATURE_FEATURE_SET: u16 = 0x0001;
 /// Maximum number of unrelated reports skipped while waiting for a reply.
 const MAX_READ_ATTEMPTS: usize = 16;
 const SOFTWARE_ID_MAX: u8 = 15;
+/// Short retry backoff for a transient timeout or busy reply (3 attempts).
+const REQUEST_RETRY_BACKOFF_MS: [u64; 2] = [50, 150];
+
+fn is_transient(err: &HidppError) -> bool {
+    matches!(err, HidppError::Timeout | HidppError::Busy)
+}
+
+fn sleep_retry<T: Transport>(transport: &T, delay_ms: u64) -> Result<(), HidppError> {
+    let mut remaining = delay_ms;
+    while remaining > 0 {
+        if transport.is_cancelled() {
+            return Err(HidppError::Cancelled);
+        }
+        let chunk = remaining.min(10);
+        std::thread::sleep(std::time::Duration::from_millis(chunk));
+        remaining -= chunk;
+    }
+    if transport.is_cancelled() {
+        return Err(HidppError::Cancelled);
+    }
+    Ok(())
+}
 
 /// Maps HID++ feature IDs (`0x0000`, `0x2201`, ...) to their feature index.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -108,38 +130,82 @@ impl<T: Transport> HidppClient<T> {
     }
 
     /// Sends a request to a known feature index and waits for its matching reply.
+    ///
+    /// Transient timeouts and `EBUSY` replies are retried twice with a short
+    /// 50/150 ms backoff (new software ID each attempt so stale replies are
+    /// ignored). A device-switch cancellation aborts immediately with
+    /// [`HidppError::Cancelled`].
     pub fn request(
         &mut self,
         feature_index: u8,
         function_id: u8,
         params: &[u8],
     ) -> Result<Report, HidppError> {
-        let software_id = self.next_software_id();
-        let request = Report::new(
-            ReportId::Long,
-            self.device_index,
+        for attempt in 0..=REQUEST_RETRY_BACKOFF_MS.len() {
+            if self.transport.is_cancelled() {
+                return Err(HidppError::Cancelled);
+            }
+            let software_id = self.next_software_id();
+            let request = Report::new(
+                ReportId::Long,
+                self.device_index,
+                feature_index,
+                function_id,
+                software_id,
+                params,
+            )?;
+            let routing = request.as_request();
+            if let Err(err) = self.transport.write(&request) {
+                if is_transient(&err)
+                    && let Some(&delay_ms) = REQUEST_RETRY_BACKOFF_MS.get(attempt)
+                {
+                    sleep_retry(&self.transport, delay_ms)?;
+                    continue;
+                }
+                return Err(err);
+            }
+
+            let mut last_err = None;
+            for _ in 0..MAX_READ_ATTEMPTS {
+                if self.transport.is_cancelled() {
+                    return Err(HidppError::Cancelled);
+                }
+                match self.transport.read() {
+                    Ok(report) => match match_reply(&routing, &report) {
+                        Reply::Response(reply) => return Ok(reply),
+                        Reply::Error(err) => {
+                            return Err(HidppError::FeatureError {
+                                feature_index: err.feature_index,
+                                function_id: err.function_id(),
+                                code: err.code,
+                            });
+                        }
+                        Reply::Ignore => continue,
+                    },
+                    Err(err) if is_transient(&err) => {
+                        last_err = Some(err);
+                        break;
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+            let err = last_err.unwrap_or(HidppError::Timeout);
+            if let Some(&delay_ms) = REQUEST_RETRY_BACKOFF_MS.get(attempt) {
+                sleep_retry(&self.transport, delay_ms)?;
+                continue;
+            }
+            return Err(match err {
+                HidppError::Timeout => HidppError::RequestTimeout {
+                    feature_index,
+                    function_id,
+                },
+                other => other,
+            });
+        }
+        Err(HidppError::RequestTimeout {
             feature_index,
             function_id,
-            software_id,
-            params,
-        )?;
-        let routing = request.as_request();
-        self.transport.write(&request)?;
-        for _ in 0..MAX_READ_ATTEMPTS {
-            let report = self.transport.read()?;
-            match match_reply(&routing, &report) {
-                Reply::Response(reply) => return Ok(reply),
-                Reply::Error(err) => {
-                    return Err(HidppError::FeatureError {
-                        feature_index: err.feature_index,
-                        function_id: err.function_id(),
-                        code: err.code,
-                    });
-                }
-                Reply::Ignore => continue,
-            }
-        }
-        Err(HidppError::Timeout)
+        })
     }
 
     /// Queries IRoot (feature index 0) for `feature_id` and caches the result.
@@ -206,5 +272,110 @@ impl<T: Transport> HidppClient<T> {
         }
 
         Ok(self.features.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cancel::CancelSignal;
+    use crate::framing::ReportId;
+    use crate::transport::MockTransport;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn retries_transient_timeout_then_succeeds() {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let counter = attempts.clone();
+        let transport = MockTransport::new(move |req: &Report| {
+            if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+                Err(HidppError::Timeout)
+            } else {
+                req.reply(&[0x42])
+            }
+        });
+        let mut client = HidppClient::new(transport, 0xFF);
+        let started = Instant::now();
+        let reply = client.request(3, 1, &[]).expect("retry succeeds");
+        let elapsed = started.elapsed();
+
+        assert_eq!(reply.params()[0], 0x42);
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(client.transport().written().len(), 2);
+        assert!(elapsed >= Duration::from_millis(40), "{elapsed:?}");
+        assert!(elapsed < Duration::from_millis(400), "{elapsed:?}");
+    }
+
+    #[test]
+    fn retries_transient_busy_then_succeeds() {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let counter = attempts.clone();
+        let transport = MockTransport::new(move |req: &Report| {
+            if counter.fetch_add(1, Ordering::SeqCst) < 2 {
+                Err(HidppError::Busy)
+            } else {
+                req.reply(&[0x24])
+            }
+        });
+        let mut client = HidppClient::new(transport, 0xFF);
+        let reply = client.request(4, 2, &[]).expect("retry succeeds");
+        assert_eq!(reply.params()[0], 0x24);
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn gives_up_after_short_retries_with_operation_details() {
+        let transport = MockTransport::new(|_req: &Report| Err(HidppError::Timeout));
+        let mut client = HidppClient::new(transport, 0xFF);
+        let started = Instant::now();
+        let err = client.request(5, 7, &[]).unwrap_err();
+        let elapsed = started.elapsed();
+        assert!(
+            matches!(
+                err,
+                HidppError::RequestTimeout {
+                    feature_index: 5,
+                    function_id: 7
+                }
+            ),
+            "{err:?}"
+        );
+        assert_eq!(client.transport().written().len(), 3);
+        assert!(elapsed >= Duration::from_millis(150), "{elapsed:?}");
+        assert!(elapsed < Duration::from_millis(700), "{elapsed:?}");
+        assert!(err.to_string().contains("feature index 5"));
+        assert!(err.to_string().contains("function 7"));
+    }
+
+    #[test]
+    fn cancellation_aborts_in_flight_retry_immediately() {
+        let signal = CancelSignal::new();
+        let canceller = signal.clone();
+        let transport = MockTransport::new(move |_req: &Report| {
+            canceller.advance();
+            Err(HidppError::Timeout)
+        })
+        .with_cancel(signal.token());
+        let mut client = HidppClient::new(transport, 0xFF);
+        let started = Instant::now();
+        let err = client.request(2, 0, &[]).unwrap_err();
+        let elapsed = started.elapsed();
+        assert!(matches!(err, HidppError::Cancelled), "{err:?}");
+        assert_eq!(client.transport().written().len(), 1);
+        assert!(elapsed < Duration::from_millis(50), "{elapsed:?}");
+    }
+
+    #[test]
+    fn matching_reply_still_resolves_without_retry() {
+        let transport = MockTransport::new(|req: &Report| req.reply(&[0x01]));
+        let mut client = HidppClient::new(transport, 0xFF);
+        let reply = client.request(1, 0, &[0x00]).unwrap();
+        assert_eq!(reply.params()[0], 0x01);
+        assert_eq!(client.transport().written().len(), 1);
+        let _ = ReportId::Long;
     }
 }

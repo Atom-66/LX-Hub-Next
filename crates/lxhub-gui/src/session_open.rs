@@ -3,30 +3,61 @@
 
 use lxhub_core::{DeviceCapabilities, DeviceCategory};
 use lxhub_devices::MouseDescriptor;
-use lxhub_hidpp::{DEVICE_INDEX_DIRECT, HidppDevice, HidrawTransport};
+use lxhub_hidpp::{CancelToken, DEVICE_INDEX_DIRECT, HidppDevice, HidppError, HidrawTransport};
 
 use crate::audio::AudioControl;
 use crate::messages::DeviceSnapshot;
 use crate::session::Session;
 use crate::session_probe::read_firmware;
 
+/// Structured failure while opening a device session.
+///
+/// `cancelled` marks an open aborted because a newer device selection
+/// superseded it; the worker must not show an error toast or back off for it.
+#[derive(Debug, Clone)]
+pub(crate) struct OpenFailure {
+    pub message: String,
+    pub cancelled: bool,
+}
+
+impl OpenFailure {
+    fn from_hidpp(context: String, err: &HidppError) -> Self {
+        Self {
+            message: format!("{context}: {err}"),
+            cancelled: matches!(err, HidppError::Cancelled),
+        }
+    }
+}
+
+impl std::fmt::Display for OpenFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
 /// Opens the HID++ handshake for `path`. Mice must succeed; audio categories
 /// return `Ok(None)` when the node has no HID++ interface or the handshake fails.
 pub(crate) fn open_hidpp(
     path: &str,
     category: DeviceCategory,
-) -> Result<Option<HidppDevice<HidrawTransport>>, String> {
+    label: &str,
+    cancel: Option<CancelToken>,
+) -> Result<Option<HidppDevice<HidrawTransport>>, OpenFailure> {
     if category == DeviceCategory::Microphone {
         return Ok(None);
     }
-    let opened = HidrawTransport::open(path)
-        .map_err(|err| format!("open {path}: {err}"))
+    let opened = HidrawTransport::open_with_cancel(path, cancel)
+        .map_err(|err| OpenFailure::from_hidpp(format!("{label} ({path}): open failed"), &err))
         .and_then(|transport| {
-            HidppDevice::open(transport, DEVICE_INDEX_DIRECT)
-                .map_err(|err| format!("HID++ handshake on {path}: {err}"))
+            HidppDevice::open(transport, DEVICE_INDEX_DIRECT).map_err(|err| {
+                OpenFailure::from_hidpp(format!("{label} ({path}): HID++ handshake failed"), &err)
+            })
         });
     match opened {
         Ok(device) => Ok(Some(device)),
+        // A superseded open must never be downgraded to a generic mixer-only
+        // session; abort immediately so the worker can open the new device.
+        Err(err) if err.cancelled => Err(err),
         // Audio devices may operate through the system mixer, and keyboards
         // degrade to descriptor-only when they expose no HID++ node (e.g. G213).
         Err(_) if category.is_audio() || category.is_keyboard() => Ok(None),
@@ -57,7 +88,10 @@ pub(crate) fn open_audio(
     // Reuse an already-running controller when returning to this device: the
     // live PipeWire filter-chain stays loaded and its EQ curve/preamp/profile
     // state is not reset or reloaded.
-    let mut audio = match preserved.take().filter(|control| control.matches_model(&model_id)) {
+    let mut audio = match preserved
+        .take()
+        .filter(|control| control.matches_model(&model_id))
+    {
         Some(mut control) => {
             let _ = control.refresh_audio_nodes();
             control
@@ -122,6 +156,28 @@ pub(crate) fn open_audio(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_error_names_device_path_and_operation() {
+        let path =
+            std::env::temp_dir().join(format!("lxhub-session-open-error-{}", std::process::id()));
+        std::fs::write(&path, b"").unwrap();
+        let path_str = path.display().to_string();
+        let err = match Session::open(&path_str, None) {
+            Ok(_) => panic!("regular file must not open as HID++ device"),
+            Err(err) => err,
+        };
+        let _ = std::fs::remove_file(&path);
+        assert!(err.contains(&path_str), "missing path in error: {err}");
+        assert!(
+            err.contains("HID++ handshake failed"),
+            "missing operation in error: {err}"
+        );
+        assert!(
+            err.contains("Unknown device"),
+            "missing device label: {err}"
+        );
+    }
 
     #[test]
     fn open_audio_reuses_preserved_controller_without_resetting_eq() {

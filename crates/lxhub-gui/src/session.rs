@@ -11,12 +11,12 @@ use lxhub_hidpp::features::dpi::AdjustableDpi;
 use lxhub_hidpp::features::onboard::{CurrentProfile, OnboardProfiles, ProfileDirectoryEntry};
 use lxhub_hidpp::features::report_rate::{ExtendedReportRate, ReportRate};
 use lxhub_hidpp::features::rgb_effects::RgbEffects;
-use lxhub_hidpp::{HidppDevice, HidrawTransport, discover_devices};
+use lxhub_hidpp::{CancelToken, HidppDevice, HidrawTransport, discover_devices};
 
 use crate::audio::AudioControl;
 use crate::messages::DeviceSnapshot;
 use crate::session_keyboard::{open_keyboard, probe_keyboard_capabilities};
-use crate::session_open::{open_audio, open_hidpp};
+use crate::session_open::{OpenFailure, open_audio, open_hidpp};
 use crate::session_probe::{
     hires_wheel_supported, profile_name, profile_params, read_firmware, read_smartshift,
     read_wheel_mode, resolve_profiles, smartshift_supported,
@@ -52,17 +52,21 @@ impl Session {
     /// capabilities.
     #[allow(dead_code)]
     pub fn open(path: &str, registry: Option<&DeviceRegistry>) -> Result<Self, String> {
-        Self::open_with_audio(path, registry, &mut None)
+        Self::open_with_audio(path, registry, &mut None, None).map_err(|err| err.message)
     }
 
     /// Like [`Session::open`], but reattaches a preserved background audio
     /// controller for this device path instead of recreating/restarting it.
-    pub fn open_with_audio(
+    ///
+    /// The optional cancel token aborts an in-flight handshake promptly when
+    /// the user selects another device.
+    pub(crate) fn open_with_audio(
         path: &str,
         registry: Option<&DeviceRegistry>,
         preserved_audio: &mut Option<AudioControl>,
-    ) -> Result<Self, String> {
-        let mut session = Self::open_device(path, registry, preserved_audio)?;
+        cancel: Option<CancelToken>,
+    ) -> Result<Self, OpenFailure> {
+        let mut session = Self::open_device(path, registry, preserved_audio, cancel)?;
         session.refresh_battery();
         Ok(session)
     }
@@ -97,7 +101,8 @@ impl Session {
         path: &str,
         registry: Option<&DeviceRegistry>,
         preserved_audio: &mut Option<AudioControl>,
-    ) -> Result<Self, String> {
+        cancel: Option<CancelToken>,
+    ) -> Result<Self, OpenFailure> {
         let info = discover_devices()
             .into_iter()
             .find(|node| node.path.display().to_string() == path);
@@ -115,7 +120,12 @@ impl Session {
             .map(|lookup| lookup.device.category)
             .unwrap_or_default();
         let pid = info.as_ref().map(|node| node.product_id).unwrap_or(0);
-        let mut device = open_hidpp(path, category)?;
+        let device_label = initial
+            .map(|lookup| lookup.device.name.clone())
+            .or_else(|| info.as_ref().map(|node| node.device_name.clone()))
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| "Unknown device".into());
+        let mut device = open_hidpp(path, category, &device_label, cancel)?;
 
         // Shared LIGHTSPEED receiver PIDs match several models: use the HID++
         // device name to pick the right descriptor, and stay model-less (generic
@@ -184,7 +194,10 @@ impl Session {
         }
 
         let Some(dev) = device.as_mut() else {
-            return Err(format!("{path} did not open a HID++ interface"));
+            return Err(OpenFailure {
+                message: format!("{path} did not open a HID++ interface"),
+                cancelled: false,
+            });
         };
         let smartshift = read_smartshift(dev, &capabilities);
         let has_hi_res_wheel = hires_wheel_supported(dev);

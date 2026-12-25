@@ -6,6 +6,21 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.6] - 2026-12-25
+
+### Fixed
+
+- Switching from an active headset to a mouse in LX Hub no longer stalls with
+  `HID timeout` and long waiting: the previous HID++ handle is released
+  immediately before the next node is opened, in-flight reads are cancelled via
+  a shared device-switch epoch (polling in 25 ms slices), the per-read timeout
+  is bounded to 500 ms, and transient timeouts/busy openings are retried with
+  short 50/150 ms backoff before an error is shown.
+- Device switch and operation errors now name the device, hidraw path and
+  failed operation (e.g. `Logitech G502 X PLUS (hidraw6): HID++ handshake
+  failed: HID++ request timed out (feature index 0, function 0)`), with Polish
+  translations.
+
 ## [0.8.5] - 2026-12-24
 
 ### Changed

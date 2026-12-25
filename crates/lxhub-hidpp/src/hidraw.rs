@@ -11,6 +11,7 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::cancel::CancelToken;
 use crate::error::HidppError;
 use crate::framing::{LONG_REPORT_ID, Report, SHORT_REPORT_ID};
 use crate::transport::Transport;
@@ -183,30 +184,75 @@ pub struct HidrawTransport {
     file: File,
     path: PathBuf,
     timeout_ms: i32,
+    cancel: Option<CancelToken>,
+}
+
+/// Short retry backoff for a transiently busy hidraw node (`EBUSY`).
+const OPEN_RETRY_BACKOFF_MS: [u64; 2] = [50, 150];
+/// Maximum poll slice so cancellation is observed promptly during a wait.
+const READ_POLL_SLICE_MS: i32 = 25;
+
+fn sleep_with_cancel(cancel: Option<&CancelToken>, duration: Duration) -> Result<(), HidppError> {
+    let step = Duration::from_millis(10);
+    let mut remaining = duration;
+    while !remaining.is_zero() {
+        if cancel.is_some_and(CancelToken::is_cancelled) {
+            return Err(HidppError::Cancelled);
+        }
+        let chunk = remaining.min(step);
+        std::thread::sleep(chunk);
+        remaining = remaining.saturating_sub(chunk);
+    }
+    if cancel.is_some_and(CancelToken::is_cancelled) {
+        return Err(HidppError::Cancelled);
+    }
+    Ok(())
 }
 
 impl HidrawTransport {
     /// Default timeout for a single report read.
-    pub const DEFAULT_TIMEOUT_MS: i32 = 2000;
+    ///
+    /// HID++ replies normally arrive within a few milliseconds; keeping this
+    /// bounded to half a second prevents a stale/blocked interface from
+    /// freezing the worker during a device switch.
+    pub const DEFAULT_TIMEOUT_MS: i32 = 500;
 
     /// Opens a hidraw node read/write.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, HidppError> {
+        Self::open_with_cancel(path, None)
+    }
+
+    /// Opens a hidraw node read/write with cooperative cancellation and short
+    /// retries for a transient `EBUSY` from the kernel while a previous handle
+    /// is still being released.
+    pub fn open_with_cancel(
+        path: impl AsRef<Path>,
+        cancel: Option<CancelToken>,
+    ) -> Result<Self, HidppError> {
         let path = path.as_ref();
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(path)
-            .map_err(|err| match err.kind() {
-                std::io::ErrorKind::PermissionDenied => {
-                    HidppError::PermissionDenied(path.display().to_string())
+        let mut retries = 0usize;
+        let file = loop {
+            if cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
+                return Err(HidppError::Cancelled);
+            }
+            match OpenOptions::new().read(true).write(true).open(path) {
+                Ok(file) => break file,
+                Err(err) if err.raw_os_error() == Some(libc::EBUSY) => {
+                    if let Some(&delay_ms) = OPEN_RETRY_BACKOFF_MS.get(retries) {
+                        retries += 1;
+                        sleep_with_cancel(cancel.as_ref(), Duration::from_millis(delay_ms))?;
+                        continue;
+                    }
+                    return Err(HidppError::Busy);
                 }
-                std::io::ErrorKind::NotFound => HidppError::NotFound,
-                _ => HidppError::Io(err),
-            })?;
+                Err(err) => return Err(map_open_error(path, err)),
+            }
+        };
         Ok(Self {
             file,
             path: path.to_path_buf(),
             timeout_ms: Self::DEFAULT_TIMEOUT_MS,
+            cancel,
         })
     }
 
@@ -224,7 +270,11 @@ impl HidrawTransport {
         self.timeout_ms = timeout_ms;
     }
 
-    fn wait_readable_timeout(&self, timeout_ms: i32) -> Result<(), HidppError> {
+    fn cancelled(&self) -> bool {
+        self.cancel.as_ref().is_some_and(CancelToken::is_cancelled)
+    }
+
+    fn wait_readable(&self, timeout_ms: i32) -> Result<bool, HidppError> {
         let mut poll_fd = libc::pollfd {
             fd: self.file.as_raw_fd(),
             events: libc::POLLIN,
@@ -233,22 +283,42 @@ impl HidrawTransport {
         // SAFETY: `poll_fd` is a valid, uniquely borrowed pollfd for the call.
         let ready = unsafe { libc::poll(&mut poll_fd, 1, timeout_ms) };
         if ready < 0 {
-            return Err(HidppError::Io(std::io::Error::last_os_error()));
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::Interrupted {
+                return Ok(false);
+            }
+            return Err(HidppError::Io(err));
         }
         if ready == 0 {
-            return Err(HidppError::Timeout);
+            return Ok(false);
         }
         if poll_fd.revents & libc::POLLIN == 0 {
             return Err(HidppError::Io(std::io::Error::other(
                 "hidraw became ready without POLLIN",
             )));
         }
-        Ok(())
+        Ok(true)
+    }
+}
+
+fn map_open_error(path: &Path, err: std::io::Error) -> HidppError {
+    if err.raw_os_error() == Some(libc::EBUSY) {
+        return HidppError::Busy;
+    }
+    match err.kind() {
+        std::io::ErrorKind::PermissionDenied => {
+            HidppError::PermissionDenied(path.display().to_string())
+        }
+        std::io::ErrorKind::NotFound => HidppError::NotFound,
+        _ => HidppError::Io(err),
     }
 }
 
 impl Transport for HidrawTransport {
     fn write(&mut self, report: &Report) -> Result<(), HidppError> {
+        if self.cancelled() {
+            return Err(HidppError::Cancelled);
+        }
         let bytes = report.to_bytes();
         self.file.write_all(&bytes)?;
         Ok(())
@@ -257,16 +327,24 @@ impl Transport for HidrawTransport {
     fn read(&mut self) -> Result<Report, HidppError> {
         // A shared hidraw interface can carry unrelated HID reports (mouse
         // motion, button presses, ...). Keep reading within a single overall
-        // timeout until a HID++ report (`0x10`/`0x11`) arrives.
+        // timeout until a HID++ report (`0x10`/`0x11`) arrives, polling in
+        // short slices so a device switch cancels the wait promptly.
         let timeout_ms = self.timeout_ms.max(0);
         let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
         loop {
+            if self.cancelled() {
+                return Err(HidppError::Cancelled);
+            }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Err(HidppError::Timeout);
             }
-            let wait_ms = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
-            self.wait_readable_timeout(wait_ms)?;
+            let wait_ms = remaining
+                .as_millis()
+                .clamp(1, READ_POLL_SLICE_MS.max(1) as u128) as i32;
+            if !self.wait_readable(wait_ms)? {
+                continue;
+            }
 
             let mut buffer = [0u8; 64];
             let read = self.file.read(&mut buffer)?;
@@ -280,5 +358,71 @@ impl Transport for HidrawTransport {
                 return Report::decode(&buffer[..read]);
             }
         }
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cancel::CancelSignal;
+    use std::os::unix::ffi::OsStrExt;
+
+    fn temp_fifo(name: &str) -> PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("lxhub-hidpp-fifo-{}-{name}", std::process::id()));
+        let _ = fs::remove_file(&path);
+        let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: valid NUL-terminated path in the test temp directory.
+        let rc = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
+        assert_eq!(rc, 0, "mkfifo failed: {}", std::io::Error::last_os_error());
+        path
+    }
+
+    #[test]
+    fn read_cancels_promptly_instead_of_waiting_full_timeout() {
+        let path = temp_fifo("cancel");
+        let signal = CancelSignal::new();
+        let mut transport =
+            HidrawTransport::open_with_cancel(&path, Some(signal.token())).expect("open fifo");
+        transport.set_timeout_ms(500);
+        let canceller = signal.clone();
+        let thread = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(40));
+            canceller.advance();
+        });
+        let started = Instant::now();
+        let result = transport.read();
+        let elapsed = started.elapsed();
+        thread.join().unwrap();
+        let _ = fs::remove_file(&path);
+
+        assert!(matches!(result, Err(HidppError::Cancelled)), "{result:?}");
+        assert!(
+            elapsed < Duration::from_millis(300),
+            "read must abort within poll slice, took {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn read_returns_timeout_within_short_default_bound() {
+        let path = temp_fifo("timeout");
+        let mut transport = HidrawTransport::open(&path).expect("open fifo");
+        transport.set_timeout_ms(90);
+        let started = Instant::now();
+        let result = transport.read();
+        let elapsed = started.elapsed();
+        let _ = fs::remove_file(&path);
+        assert!(matches!(result, Err(HidppError::Timeout)), "{result:?}");
+        assert!(elapsed >= Duration::from_millis(80), "{elapsed:?}");
+        assert!(elapsed < Duration::from_millis(400), "{elapsed:?}");
+    }
+
+    #[test]
+    fn default_timeout_is_short() {
+        assert!(HidrawTransport::DEFAULT_TIMEOUT_MS <= 500);
     }
 }
