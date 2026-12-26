@@ -6,6 +6,15 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-26
+
+### Fixed
+
+- The KDE Plasma system tray entry now sets the StatusNotifierItem `Title` to
+  `LX Hub` and `Id` to `lx-hub`. Previously only the tooltip text was set, so
+  Plasma showed the icon without the application name beside it and the
+  tooltip had an empty title.
+
 ## [0.9.1] - 2026-12-25
 
 ### Fixed

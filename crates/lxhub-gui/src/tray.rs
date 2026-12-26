@@ -10,7 +10,8 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
 };
 
-const TRAY_ID: &str = "lxhub-tray";
+const TRAY_ID: &str = "lx-hub";
+const TRAY_TITLE: &str = "LX Hub";
 const SHOW_ID: &str = "show";
 const QUIT_ID: &str = "quit";
 
@@ -38,6 +39,10 @@ pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
 
     let mut builder = TrayIconBuilder::<R>::with_id(TRAY_ID)
         .menu(&menu)
+        // On Linux (linux-ksni) `title` becomes the StatusNotifierItem Title;
+        // KDE Plasma renders it next to the tray icon and uses it as the
+        // tooltip title. The tooltip text is the SNI ToolTip description.
+        .title(TRAY_TITLE)
         .tooltip(lxhub_core::APP_NAME)
         .show_menu_on_left_click(false)
         .on_menu_event(

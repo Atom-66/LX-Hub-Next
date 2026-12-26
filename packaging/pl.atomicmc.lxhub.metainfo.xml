@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.9.2" date="2026-12-26">
+      <description>
+        <p>The KDE Plasma system tray entry now sets the StatusNotifierItem Title to LX Hub and Id to lx-hub, so the application name is shown next to the tray icon and the tooltip has a proper title.</p>
+      </description>
+    </release>
     <release version="0.9.1" date="2026-12-25">
       <description>
         <p>The PipeWire equalizer no longer blocks or overrides the system default audio output. Its virtual sink stays at the lowest session priority and playback is routed through the filter chain only while the selected Logitech output is the current system default; switching the default output to another device such as VIRO Plus immediately terminates the pw-cli helper, removes the virtual sink and returns active streams to the new default output. A persisted on/off toggle cleanly disables the equalizer and releases all playback streams.</p>

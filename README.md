@@ -167,9 +167,9 @@ curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall
 curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall --purge
 
 # Manual package links (verified by SHA256SUMS.txt and its Ed25519 signature)
-sudo apt install ./LX-Hub-Next_0.9.1_amd64.deb
-sudo dnf install ./LX-Hub-Next-0.9.1-1.x86_64.rpm
-chmod +x LX-Hub-Next_0.9.1_amd64.AppImage && ./LX-Hub-Next_0.9.1_amd64.AppImage
+sudo apt install ./LX-Hub-Next_0.9.2_amd64.deb
+sudo dnf install ./LX-Hub-Next-0.9.2-1.x86_64.rpm
+chmod +x LX-Hub-Next_0.9.2_amd64.AppImage && ./LX-Hub-Next_0.9.2_amd64.AppImage
 ```
 
 The public installer script is readable before running at
