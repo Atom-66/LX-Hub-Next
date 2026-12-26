@@ -16,7 +16,7 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 authors = ["ATOM (Atom-66)"]
 repository = "https://github.com/Atom-66/LX-Hub-Next"
-homepage = "https://lxhub.atomicmc.pl"
+homepage = "https://lxhub.atomcode.pl"
 
 [workspace.dependencies]
 lxhub-core = { path = "crates/lxhub-core" }

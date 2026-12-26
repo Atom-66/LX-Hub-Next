@@ -31,7 +31,7 @@
     </ul>
   </description>
   <launchable type="desktop-id">lxhub-gui.desktop</launchable>
-  <url type="homepage">https://lxhub.atomicmc.pl/</url>
+  <url type="homepage">https://lxhub.atomcode.pl/</url>
   <url type="bugtracker">https://github.com/Atom-66/LX-Hub-Next/issues</url>
   <url type="vcs-browser">https://github.com/Atom-66/LX-Hub-Next</url>
   <provides>
@@ -91,7 +91,7 @@
     </release>
     <release version="0.7.0" date="2026-12-22">
       <description>
-        <p>Official one-command installer served at https://lxhub.atomicmc.pl/install.sh: downloads the latest stable GitHub Release, verifies the signed SHA-256 checksums with an Ed25519 key, selects the native package (Arch .pkg.tar.zst via pacman, Fedora .rpm via dnf, Debian/Ubuntu .deb via apt, AppImage fallback), migrates older unmanaged installs, preserves user profiles/settings and supports --uninstall / --purge. Release pipeline now builds and publishes the Arch package plus signed checksums automatically.</p>
+        <p>Official one-command installer served at https://lxhub.atomcode.pl/install.sh: downloads the latest stable GitHub Release, verifies the signed SHA-256 checksums with an Ed25519 key, selects the native package (Arch .pkg.tar.zst via pacman, Fedora .rpm via dnf, Debian/Ubuntu .deb via apt, AppImage fallback), migrates older unmanaged installs, preserves user profiles/settings and supports --uninstall / --purge. Release pipeline now builds and publishes the Arch package plus signed checksums automatically.</p>
       </description>
     </release>
     <release version="0.6.2" date="2026-12-22">

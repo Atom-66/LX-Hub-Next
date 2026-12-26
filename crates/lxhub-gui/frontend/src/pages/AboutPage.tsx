@@ -12,7 +12,7 @@ export function AboutPage() {
   const rows: Array<{ label: string; value: string; href?: string }> = [
     { label: t("Version"), value: info?.appVersion ?? "0.1.0" },
     { label: t("License"), value: info?.license ?? "GPL-3.0-or-later" },
-    { label: t("Website"), value: info?.siteUrl ?? "https://lxhub.atomicmc.pl", href: info?.siteUrl ?? "https://lxhub.atomicmc.pl" },
+    { label: t("Website"), value: info?.siteUrl ?? "https://lxhub.atomcode.pl", href: info?.siteUrl ?? "https://lxhub.atomcode.pl" },
     { label: t("Repository"), value: info?.repoUrl ?? "https://github.com/Atom-66/LX-Hub-Next", href: info?.repoUrl ?? "https://github.com/Atom-66/LX-Hub-Next" },
   ];
 

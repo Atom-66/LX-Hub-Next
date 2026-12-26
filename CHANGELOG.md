@@ -244,7 +244,7 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 ### Added
 
 - Verified one-command Linux installer served at
-  `https://lxhub.atomicmc.pl/install.sh` with SHA-256 and Ed25519 signature
+  `https://lxhub.atomcode.pl/install.sh` with SHA-256 and Ed25519 signature
   verification, native package selection, safe upgrade, `--uninstall` and
   `--purge`.
 

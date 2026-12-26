@@ -8,7 +8,7 @@
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![CI](https://github.com/Atom-66/LX-Hub-Next/actions/workflows/ci.yml/badge.svg)](https://github.com/Atom-66/LX-Hub-Next/actions/workflows/ci.yml)
-[![Website](https://img.shields.io/badge/website-lxhub.atomicmc.pl-22d3ee.svg)](https://lxhub.atomicmc.pl/)
+[![Website](https://img.shields.io/badge/website-lxhub.atomcode.pl-22d3ee.svg)](https://lxhub.atomcode.pl/)
 
 </div>
 
@@ -19,7 +19,7 @@ LX-Hub-Next controls supported Logitech HID++ 2.0 / 4.2 mice, audio devices (hea
 Bez klonowania repozytorium, bez ręcznego budowania i bez AUR:
 
 ```bash
-curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash
+curl -fsSL https://lxhub.atomcode.pl/install.sh | bash
 ```
 
 Instalator pobiera najnowsze stabilne wydanie z GitHub Releases, weryfikuje podpis
@@ -31,13 +31,13 @@ samej komendy.
 
 ```bash
 # odinstalowanie (zostawia konfigurację i dane):
-curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall
+curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall
 # odinstalowanie z konfiguracją, cache i danymi:
-curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall --purge
+curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall --purge
 ```
 
 Skrypt jest publiczny i można go przejrzeć przed uruchomieniem pod adresem
-<https://lxhub.atomicmc.pl/install.sh>. Polska instrukcja krok po kroku:
+<https://lxhub.atomcode.pl/install.sh>. Polska instrukcja krok po kroku:
 [`docs/instalacja.md`](docs/instalacja.md).
 
 ## Features
@@ -159,12 +159,12 @@ and `update-manifest.json` on the
 
 ```bash
 # Recommended: one command on any supported Linux distribution
-curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash
+curl -fsSL https://lxhub.atomcode.pl/install.sh | bash
 
 # Uninstall (keeps profiles, configuration and asset cache)
-curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall
+curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall
 # Uninstall and also delete user data/cache
-curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall --purge
+curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall --purge
 
 # Manual package links (verified by SHA256SUMS.txt and its Ed25519 signature)
 sudo apt install ./LX-Hub-Next_0.9.1_amd64.deb
@@ -173,7 +173,7 @@ chmod +x LX-Hub-Next_0.9.1_amd64.AppImage && ./LX-Hub-Next_0.9.1_amd64.AppImage
 ```
 
 The public installer script is readable before running at
-[`https://lxhub.atomicmc.pl/install.sh`](https://lxhub.atomicmc.pl/install.sh) and in
+[`https://lxhub.atomcode.pl/install.sh`](https://lxhub.atomcode.pl/install.sh) and in
 [`install.sh`](install.sh). It detects the distribution and architecture, installs
 the native package for Arch/Garuda/CachyOS/EndeavourOS/Manjaro (`.pkg.tar.zst` via
 `pacman`), Fedora (`.rpm` via `dnf`) or Debian/Ubuntu (`.deb` via `apt`), falls back

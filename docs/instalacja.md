@@ -3,11 +3,11 @@
 ## Instalacja lub aktualizacja
 
 ```bash
-curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash
+curl -fsSL https://lxhub.atomcode.pl/install.sh | bash
 ```
 
 Oficjalny instalator jest publiczny i czytelny pod adresem
-<https://lxhub.atomicmc.pl/install.sh> oraz w repozytorium (`install.sh`). Skrypt:
+<https://lxhub.atomcode.pl/install.sh> oraz w repozytorium (`install.sh`). Skrypt:
 
 1. wykrywa dystrybucję, rodzinę pakietów i architekturę (x86_64),
 2. pobiera najnowsze stabilne wydanie z GitHub Releases (bez klonowania repozytorium),
@@ -24,10 +24,10 @@ wydania. Nie ma potrzeby publikowania w AUR ani tworzenia własnego repozytorium
 
 ```bash
 # Usuwa aplikację, zostawia konfigurację i dane użytkownika:
-curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall
+curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall
 
 # Usuwa także konfigurację, cache i dane użytkownika:
-curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall --purge
+curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall --purge
 ```
 
 ## Ręczne pakiety

@@ -1,6 +1,6 @@
 {
   // Cloudflare Pages configuration for the LX-Hub landing site.
-  // Attach the custom domain lxhub.atomicmc.pl to this Pages project in the
+  // Attach the custom domain lxhub.atomcode.pl to this Pages project in the
   // Cloudflare dashboard (Workers & Pages -> lx-hub-website -> Custom domains).
   "name": "lx-hub-website",
   "compatibility_date": "2026-12-16",

@@ -28,5 +28,5 @@ pub const APP_ID: &str = "pl.atomicmc.lxhub";
 /// Icon theme name matching the main binary / GTK application id on Linux.
 pub const APP_ICON: &str = "lxhub-gui";
 pub const MAINTAINER: &str = "ATOM (Atom-66)";
-pub const SITE_URL: &str = "https://lxhub.atomicmc.pl";
+pub const SITE_URL: &str = "https://lxhub.atomcode.pl";
 pub const REPO_URL: &str = "https://github.com/Atom-66/LX-Hub-Next";

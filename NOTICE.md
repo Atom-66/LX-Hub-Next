@@ -1,6 +1,6 @@
 # Legal Notices & Disclaimers
 
-LX-Hub-Next is an independent, community-oriented project maintained by **ATOM (Atom-66)** (<https://atomicmc.pl>). The project website is <https://lxhub.atomicmc.pl/>. This file collects the legal and privacy notices that apply to the project.
+LX-Hub-Next is an independent, community-oriented project maintained by **ATOM (Atom-66)** (<https://atomcode.pl>). The project website is <https://lxhub.atomcode.pl/>. This file collects the legal and privacy notices that apply to the project.
 
 ## Trademarks
 
@@ -31,4 +31,4 @@ RGB zone masks under `crates/lxhub-gui/frontend/public/zone-masks/<id>/` are ori
 - The optional live-lighting integrations (PipeWire screen/audio sampling and the Valve GSI HTTP server) run entirely on the local machine. The GSI server binds to `127.0.0.1` only and is disabled unless configured.
 - Optional desktop notifications use the local freedesktop D-Bus notification service.
 - The manual update checker contacts GitHub Releases only when the user clicks it; nothing polls in the background.
-- The static website at <https://lxhub.atomicmc.pl/> sets no cookies and loads no third-party trackers or analytics.
+- The static website at <https://lxhub.atomcode.pl/> sets no cookies and loads no third-party trackers or analytics.

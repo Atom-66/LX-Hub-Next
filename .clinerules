@@ -3,7 +3,7 @@
 ## Clean-room & Licensing
 - All Rust and frontend (Tauri v2 / TypeScript / CSS) source code in this workspace is written from scratch. Never copy/paste source code from external repositories.
 - You MAY use public HID++ 2.0 / 4.2 protocol specifications, hardware notes, USB VID/PID tables, button slot mappings, and onboard memory byte-layout documentation (e.g., Logitech `cpg-docs`, `libratbag`, `Solaar`, `cvuchener/hidpp`, `OpenRGB`, and hardware probes) as technical references for wire-format interoperability.
-- Brand owner & maintainer: ATOM (Atom-66), https://atomicmc.pl, App ID `pl.atomicmc.lxhub`.
+- Brand owner & maintainer: ATOM (Atom-66), https://atomcode.pl, App ID `pl.atomicmc.lxhub`.
 
 ## Project Language
 - English is the project's source and default language. Keep documentation, code comments, identifiers, and configuration examples in English. User-facing UI may be localized through translation resources; English must remain the default, with Polish supported by the localization stage in `PROMPTS.md`. Keep user conversations in the language the user uses unless they request otherwise.

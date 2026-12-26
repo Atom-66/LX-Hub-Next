@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 const DEFAULT_INDEX_URL: &str = "https://assets.openlogi.org/index.json";
-const USER_AGENT: &str = "LX-Hub-Next asset manager (https://lxhub.atomicmc.pl)";
+const USER_AGENT: &str = "LX-Hub-Next asset manager (https://lxhub.atomcode.pl)";
 const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_JSON_BYTES: u64 = 8 * 1024 * 1024;
 const LIGHTING_LAYOUTS: &str = include_str!("../assets/lighting-layouts.json");

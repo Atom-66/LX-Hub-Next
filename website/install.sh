@@ -2,11 +2,11 @@
 # LX-Hub-Next — official one-command Linux installer.
 #
 # Install/update (always latest stable GitHub Release, no clone needed):
-#   curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash
+#   curl -fsSL https://lxhub.atomcode.pl/install.sh | bash
 #
 # Uninstall (keeps user configuration/data):
-#   curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall
-#   curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall --purge
+#   curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall
+#   curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall --purge
 #
 # Options:
 #   --version <vX.Y.Z>   install a specific stable GitHub release tag (default: latest)
@@ -26,7 +26,7 @@ set -euo pipefail
 APP_NAME="${APP_NAME:-LX-Hub-Next}"
 APP_SLUG="${APP_SLUG:-lx-hub-next}"
 REPO="Atom-66/LX-Hub-Next"
-SITE="https://lxhub.atomicmc.pl"
+SITE="https://lxhub.atomcode.pl"
 APP_CMD="${APP_CMD:-lxhub-gui}"
 VERSION_ARG="${VERSION_ARG:---version}"
 ARCH_PKG="lx-hub-next"

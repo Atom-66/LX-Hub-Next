@@ -1,10 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 852 588" role="img" aria-label="LX-Hub-Next">
-  <g fill="#1394B1">
-    <path d="M173.3 337 L305.4 186.1 L350.9 234 L406 234 L317.7 337 Z"/>
-    <path d="M330.3 587 L473.2 397 L523.6 397 L552.6 433.9 L436.4 587 Z"/>
-  </g>
-  <g fill="#31CEE7">
-    <path d="M0 0 L141 152.2 L141 453 L430.8 453 L330.3 587 L0 587 Z"/>
-    <path d="M851.6 587 L700.8 587 L531.2 373 L453.2 373 L405.7 434 L280.3 434 L456.6 216 L358.3 216 L157.1 0 L352.3 0 L492.1 153.8 L629.9 0 L828.3 0 L596 268.1 Z"/>
-  </g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="2048" viewBox="0 0 2048 2048"><title>LX Hub | lxhub.atomcode.pl</title><g transform="translate(0.0 318.4976525821596) scale(1.2018779342723005)"><path fill-rule="evenodd" fill="#30cbe4" d="M0 0L282 304V906H862L661 1174H0Z M314 0H705L984 306 1259 0H1657L1193 536 1704 1174H1401L1062 746H908L813 868H560L913 432H716Z"/><path fill-rule="evenodd" fill="#1393ad" d="M346 674L611 372 703 468H813L637 674Z M661 1174L945 794H1048L1106 868 874 1174Z"/></g></svg>

@@ -7,18 +7,18 @@
 <meta name="description" content="LX-Hub-Next to natywny panel sterowania w Rust + Tauri v2 dla myszy, słuchawek, mikrofonów i klawiatur Logitech HID++ na Linuksie: profile wbudowane, suwak DPI, korektor PipeWire, automatyzacja, biblioteka makr, podświetlenie na żywo i diagnostyka. Zero telemetrii." />
 <meta name="color-scheme" content="dark" />
 <meta name="theme-color" content="#101214" />
-<link rel="canonical" href="https://lxhub.atomicmc.pl/pl/" />
-<link rel="alternate" hreflang="en" href="https://lxhub.atomicmc.pl/" />
-<link rel="alternate" hreflang="pl" href="https://lxhub.atomicmc.pl/pl/" />
-<link rel="alternate" hreflang="x-default" href="https://lxhub.atomicmc.pl/" />
+<link rel="canonical" href="https://lxhub.atomcode.pl/pl/" />
+<link rel="alternate" hreflang="en" href="https://lxhub.atomcode.pl/" />
+<link rel="alternate" hreflang="pl" href="https://lxhub.atomcode.pl/pl/" />
+<link rel="alternate" hreflang="x-default" href="https://lxhub.atomcode.pl/" />
 <meta property="og:title" content="LX-Hub-Next — natywna alternatywa dla Logitech G HUB na Linuksie" />
 <meta property="og:description" content="Natywne sterowanie Rust + Tauri v2 dla myszy, urządzeń audio i klawiatur Logitech z serii G. Zero telemetrii, zero plików cookie." />
 <meta property="og:type" content="website" />
-<meta property="og:url" content="https://lxhub.atomicmc.pl/pl/" />
+<meta property="og:url" content="https://lxhub.atomcode.pl/pl/" />
 <meta property="og:site_name" content="LX-Hub-Next" />
 <meta property="og:locale" content="pl_PL" />
 <meta property="og:locale:alternate" content="en_US" />
-<meta property="og:image" content="https://lxhub.atomicmc.pl/og-image.png?v=2" />
+<meta property="og:image" content="https://lxhub.atomcode.pl/og-image.png?v=2" />
 <meta property="og:image:type" content="image/png" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
@@ -26,7 +26,7 @@
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="LX-Hub-Next — natywna alternatywa dla Logitech G HUB na Linuksie" />
 <meta name="twitter:description" content="Natywne sterowanie Rust + Tauri v2 dla myszy, urządzeń audio i klawiatur Logitech z serii G. Zero telemetrii, zero plików cookie." />
-<meta name="twitter:image" content="https://lxhub.atomicmc.pl/og-image.png?v=2" />
+<meta name="twitter:image" content="https://lxhub.atomcode.pl/og-image.png?v=2" />
 <meta name="twitter:image:alt" content="LX-Hub-Next — natywna alternatywa dla Logitech G HUB na Linuksie" />
 <link rel="icon" type="image/svg+xml" href="../favicon.svg?v=2" />
 <link rel="icon" type="image/png" sizes="32x32" href="../favicon-32x32.png?v=2" />
@@ -476,9 +476,9 @@ section + section{border-top:1px solid var(--color-border)}
       <div class="install-primary">
         <div class="install-primary-head">
           <span class="install-label">Instalacja jedną komendą</span>
-          <button class="copy-btn" type="button" data-copy="curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash"><span class="copy-label">Kopiuj</span></button>
+          <button class="copy-btn" type="button" data-copy="curl -fsSL https://lxhub.atomcode.pl/install.sh | bash"><span class="copy-label">Kopiuj</span></button>
         </div>
-        <pre class="install-command"><code>curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash</code></pre>
+        <pre class="install-command"><code>curl -fsSL https://lxhub.atomcode.pl/install.sh | bash</code></pre>
       </div>
     </div>
     <aside class="hero-panel" aria-label="Skrót techniczny LX-Hub-Next">
@@ -495,7 +495,7 @@ section + section{border-top:1px solid var(--color-border)}
         <div><dt>Lokalne sterowanie</dt><dd>100%</dd></div>
         <div><dt>Interfejs</dt><dd>Polski · Angielski</dd></div>
       </dl>
-      <div class="panel-foot"><span>lxhub.atomicmc.pl</span><span>Linux</span></div>
+      <div class="panel-foot"><span>lxhub.atomcode.pl</span><span>Linux</span></div>
     </aside>
   </div>
 </section>
@@ -767,7 +767,7 @@ section + section{border-top:1px solid var(--color-border)}
         <h2>Trzy sposoby instalacji.</h2>
         <p>Instalator jednokomendowy zawsze pobiera najnowsze stabilne wydanie z GitHub Releases, weryfikuje podpisane sumy SHA-256 i dobiera natywny pakiet dla Twojej dystrybucji: <code>.pkg.tar.zst</code> przez pacman na Arch/Garuda/CachyOS/EndeavourOS/Manjaro, <code>.rpm</code> przez dnf na Fedorze, <code>.deb</code> przez apt na Debianie/Ubuntu albo przenośny AppImage na pozostałych systemach.</p>
       </div>
-      <p class="install-note">Instalator zapisuje zawężoną regułę udev w <code>/usr/lib/udev/rules.d/70-lx-hub.rules</code> i przeładowuje udev, nadając dostęp wyłącznie do VID/PID zadeklarowanych w <code>devices/**/*.toml</code>; zachowuje profile i ustawienia oraz obsługuje flagi <code>--uninstall</code> i <code>--purge</code>. Skrypt jest jawny i możesz go przejrzeć przed uruchomieniem pod adresem <a href="../install.sh">lxhub.atomicmc.pl/install.sh</a>.</p>
+      <p class="install-note">Instalator zapisuje zawężoną regułę udev w <code>/usr/lib/udev/rules.d/70-lx-hub.rules</code> i przeładowuje udev, nadając dostęp wyłącznie do VID/PID zadeklarowanych w <code>devices/**/*.toml</code>; zachowuje profile i ustawienia oraz obsługuje flagi <code>--uninstall</code> i <code>--purge</code>. Skrypt jest jawny i możesz go przejrzeć przed uruchomieniem pod adresem <a href="../install.sh">lxhub.atomcode.pl/install.sh</a>.</p>
     </div>
     <div class="install-methods">
       <div class="tabs" role="tablist" aria-label="Metody instalacji">
@@ -781,9 +781,9 @@ section + section{border-top:1px solid var(--color-border)}
           <div class="install-primary">
             <div class="install-primary-head">
               <span class="install-label">Instalacja jedną komendą</span>
-              <button class="copy-btn" type="button" data-copy="curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash"><span class="copy-label">Kopiuj</span></button>
+              <button class="copy-btn" type="button" data-copy="curl -fsSL https://lxhub.atomcode.pl/install.sh | bash"><span class="copy-label">Kopiuj</span></button>
             </div>
-            <pre class="install-command"><code>curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash</code></pre>
+            <pre class="install-command"><code>curl -fsSL https://lxhub.atomcode.pl/install.sh | bash</code></pre>
           </div>
 
           <details class="install-secondary">
@@ -791,23 +791,23 @@ section + section{border-top:1px solid var(--color-border)}
             <div class="secondary-command">
               <div class="secondary-command-copy">
                 <span class="secondary-command-label">Odinstaluj (zachowuje profile, ustawienia i cache)</span>
-                <code>curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall</code>
+                <code>curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall</code>
               </div>
-              <button class="copy-btn copy-btn-sm" type="button" data-copy="curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall"><span class="copy-label">Kopiuj</span></button>
+              <button class="copy-btn copy-btn-sm" type="button" data-copy="curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall"><span class="copy-label">Kopiuj</span></button>
             </div>
             <div class="secondary-command">
               <div class="secondary-command-copy">
                 <span class="secondary-command-label">Odinstaluj i usuń dane użytkownika</span>
-                <code>curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall --purge</code>
+                <code>curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall --purge</code>
               </div>
-              <button class="copy-btn copy-btn-sm" type="button" data-copy="curl -fsSL https://lxhub.atomicmc.pl/install.sh | bash -s -- --uninstall --purge"><span class="copy-label">Kopiuj</span></button>
+              <button class="copy-btn copy-btn-sm" type="button" data-copy="curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall --purge"><span class="copy-label">Kopiuj</span></button>
             </div>
             <div class="secondary-command">
               <div class="secondary-command-copy">
                 <span class="secondary-command-label">Przejrzyj instalator przed uruchomieniem</span>
-                <code>curl -fsSL https://lxhub.atomicmc.pl/install.sh | less</code>
+                <code>curl -fsSL https://lxhub.atomcode.pl/install.sh | less</code>
               </div>
-              <button class="copy-btn copy-btn-sm" type="button" data-copy="curl -fsSL https://lxhub.atomicmc.pl/install.sh | less"><span class="copy-label">Kopiuj</span></button>
+              <button class="copy-btn copy-btn-sm" type="button" data-copy="curl -fsSL https://lxhub.atomcode.pl/install.sh | less"><span class="copy-label">Kopiuj</span></button>
             </div>
           </details>
         </div>
@@ -897,7 +897,7 @@ section + section{border-top:1px solid var(--color-border)}
         <a href="legal.html">Informacje prawne</a>
       </div>
     </div>
-    <div class="footer-bottom"><span class="nowrap">© 2026 ATOM (Atom-66)</span> · lxhub.atomicmc.pl · <span class="nowrap">GPL-3.0-or-later</span></div>
+    <div class="footer-bottom"><span class="nowrap">© 2026 ATOM (Atom-66)</span> · lxhub.atomcode.pl · <span class="nowrap">GPL-3.0-or-later</span></div>
   </div>
 </footer>
 

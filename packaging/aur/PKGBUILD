@@ -1,11 +1,11 @@
-# Maintainer: ATOM (Atom-66) <https://atomicmc.pl>
+# Maintainer: ATOM (Atom-66) <https://atomcode.pl>
 # VCS package: builds lxhub + lxhub-gui from source via Cargo + npm.
 pkgname=lxhub-git
 pkgver=0.9.1
 pkgrel=1
 pkgdesc="Native Rust + Tauri v2 control panel for Logitech mice, audio devices and G-series keyboards"
 arch=('x86_64' 'aarch64')
-url="https://lxhub.atomicmc.pl"
+url="https://lxhub.atomcode.pl"
 license=('GPL-3.0-or-later')
 depends=('gtk3' 'webkit2gtk-4.1' 'libappindicator-gtk3' 'librsvg')
 makedepends=('git' 'rust' 'cargo' 'nodejs' 'npm' 'base-devel')
