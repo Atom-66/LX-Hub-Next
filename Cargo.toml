@@ -18,6 +18,13 @@ authors = ["ATOM (Atom-66)"]
 repository = "https://github.com/Atom-66/LX-Hub-Next"
 homepage = "https://lxhub.atomcode.pl"
 
+# Release binaries ship to end users: thin LTO trims dead code and speeds up
+# cold paths without the build-time cost of fat LTO, and stripping symbols
+# cuts the installed package size (crashes still report the file/line).
+[profile.release]
+lto = "thin"
+strip = "symbols"
+
 [workspace.dependencies]
 lxhub-core = { path = "crates/lxhub-core" }
 lxhub-hidpp = { path = "crates/lxhub-hidpp" }
@@ -27,4 +34,3 @@ lxhub-daemon = { path = "crates/lxhub-daemon" }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 thiserror = "2"
-tracing = "0.1"

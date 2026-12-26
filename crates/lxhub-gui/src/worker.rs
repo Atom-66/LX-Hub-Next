@@ -12,6 +12,7 @@ use lxhub_devices::DeviceRegistry;
 use lxhub_hidpp::{CancelSignal, CancelToken, HidrawDeviceInfo, LOGITECH_VID, discover_devices};
 
 use crate::audio::AudioControl;
+use crate::audio_events::AudioEventWatcher;
 use crate::automation::{AutomationManager, DeviceState, LightingFrame};
 use crate::backup;
 use crate::messages::{Command, DeviceEntry, Event};
@@ -20,6 +21,16 @@ use crate::session::Session;
 
 /// Delivers one event to the UI thread (wired to `invoke_from_event_loop`).
 pub type Emitter = Box<dyn Fn(Event) + Send + 'static>;
+
+/// Audio safety-net poll interval while the event-driven `pactl subscribe`
+/// watcher is running (changes normally wake the worker immediately).
+pub(crate) const AUDIO_POLL_EVENT_DRIVEN: Duration = Duration::from_secs(5);
+/// Faster audio poll interval when no watcher is available (or discovery fails).
+pub(crate) const AUDIO_POLL_FALLBACK: Duration = Duration::from_secs(1);
+/// Coalesces bursts of sound-server events into one audio refresh.
+pub(crate) const AUDIO_EVENT_DEBOUNCE: Duration = Duration::from_millis(80);
+/// Retry delay after the subscriber process ends or cannot be spawned.
+const AUDIO_WATCHER_RETRY: Duration = Duration::from_secs(30);
 
 /// Spawns the worker thread that consumes `rx` until shutdown.
 pub fn spawn_worker(
@@ -75,6 +86,10 @@ struct Worker {
     /// They keep running in the background so the PipeWire equalizer graph,
     /// routing and active preset never depend on the selected HID device/tab.
     background_audio: HashMap<String, AudioControl>,
+    /// Event-driven `pactl subscribe` helper, started lazily while audio
+    /// controllers exist and stopped when none remain.
+    audio_watcher: Option<AudioEventWatcher>,
+    next_audio_watcher: Instant,
     automation: AutomationManager,
     automation_lighting_driven: bool,
     last_devices: Option<Vec<DeviceEntry>>,
@@ -94,6 +109,8 @@ impl Worker {
             session: None,
             cancel,
             background_audio: HashMap::new(),
+            audio_watcher: None,
+            next_audio_watcher: Instant::now(),
             automation,
             automation_lighting_driven: false,
             last_devices: None,
@@ -120,10 +137,9 @@ impl Worker {
         use std::sync::mpsc::RecvTimeoutError;
         let discovery_interval = Duration::from_secs(2);
         let battery_interval = Duration::from_secs(60);
-        let audio_interval = Duration::from_secs(1);
         let mut next_discovery = Instant::now();
         let mut next_battery = Instant::now() + battery_interval;
-        let mut next_audio = Instant::now() + audio_interval;
+        let mut next_audio = Instant::now() + AUDIO_POLL_FALLBACK;
         self.publish_automation();
         loop {
             let main_deadline = next_discovery.min(next_battery).min(next_audio);
@@ -142,7 +158,7 @@ impl Worker {
                     }
                     if now >= next_audio {
                         self.tick_audio();
-                        next_audio = Instant::now() + audio_interval;
+                        next_audio = Instant::now() + self.audio_poll_interval();
                     }
                 }
                 Ok(Command::RefreshDevices) => {
@@ -152,6 +168,12 @@ impl Worker {
                 Ok(Command::SelectDevice { path, epoch }) => {
                     self.select_device(&path, epoch);
                     next_discovery = Instant::now() + discovery_interval;
+                }
+                Ok(Command::AudioEvents) => {
+                    let due = Instant::now() + AUDIO_EVENT_DEBOUNCE;
+                    if due < next_audio {
+                        next_audio = due;
+                    }
                 }
                 Ok(Command::Shutdown) | Err(_) => {
                     self.automation.stop();
@@ -175,6 +197,7 @@ impl Worker {
     /// device unplug/replug and new playback streams are handled without UI
     /// interaction. Emits a snapshot only when something actually changed.
     fn tick_audio(&mut self) {
+        self.sync_audio_watcher();
         let changed = self
             .session
             .as_mut()
@@ -185,6 +208,60 @@ impl Worker {
         if changed && let Some(session) = self.session.as_ref() {
             let snapshot = session.snapshot.clone();
             self.emit(Event::Snapshot(snapshot));
+        }
+    }
+
+    fn has_audio_controllers(&self) -> bool {
+        !self.background_audio.is_empty()
+            || self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.audio.is_some())
+    }
+
+    /// Starts or reaps the `pactl subscribe` helper depending on whether any
+    /// audio controller is active. Spawn failures are retried with backoff.
+    fn sync_audio_watcher(&mut self) {
+        if !self.has_audio_controllers() {
+            self.audio_watcher = None;
+            return;
+        }
+        if let Some(watcher) = self.audio_watcher.as_mut() {
+            if watcher.is_running() {
+                return;
+            }
+            self.audio_watcher = None;
+            self.next_audio_watcher = Instant::now() + AUDIO_WATCHER_RETRY;
+        }
+        if Instant::now() < self.next_audio_watcher {
+            return;
+        }
+        match AudioEventWatcher::spawn(self.cmd_tx.clone()) {
+            Some(watcher) => self.audio_watcher = Some(watcher),
+            None => self.next_audio_watcher = Instant::now() + AUDIO_WATCHER_RETRY,
+        }
+    }
+
+    /// Chooses how long until the next audio refresh. With a live subscriber
+    /// process the tick is only a slow safety net; without one (or while
+    /// discovery is failing) fall back to polling so behavior is unchanged.
+    fn audio_poll_interval(&mut self) -> Duration {
+        if !self.has_audio_controllers() || self.audio_watcher.is_some() {
+            return AUDIO_POLL_EVENT_DRIVEN;
+        }
+        let failing = self
+            .session
+            .as_ref()
+            .and_then(|session| session.audio.as_ref())
+            .is_some_and(|audio| audio.node_error.is_some())
+            || self
+                .background_audio
+                .values()
+                .any(|audio| audio.node_error.is_some());
+        if failing {
+            AUDIO_POLL_EVENT_DRIVEN
+        } else {
+            AUDIO_POLL_FALLBACK
         }
     }
 
@@ -224,13 +301,16 @@ impl Worker {
     /// Opens background audio controllers for connected audio devices with an
     /// equalizer so their persisted preset is restored at startup even while
     /// the UI is showing a mouse/keyboard or another selected device.
-    fn ensure_background_audio(&mut self, entries: &[DeviceEntry]) {
+    fn ensure_background_audio(
+        &mut self,
+        entries: &[DeviceEntry],
+        discovered: &[HidrawDeviceInfo],
+    ) {
         let active_audio_path = self
             .session
             .as_ref()
             .filter(|session| session.audio.is_some())
             .map(|session| session.snapshot.path.clone());
-        let discovered = discover_devices();
         let mut pending = Vec::new();
         for entry in entries {
             if !entry.accessible || !entry.supported {
@@ -298,6 +378,9 @@ impl Worker {
             let _ = audio.refresh_audio_nodes();
             audio.load_profiles(&model_id);
             self.background_audio.insert(path, audio);
+        }
+        if !self.background_audio.is_empty() {
+            self.sync_audio_watcher();
         }
     }
 
@@ -517,6 +600,7 @@ impl Worker {
             Command::AutomationStatusUpdated => self.publish_automation(),
             Command::AutomationFrameReady => self.apply_automation_frame(),
             Command::AutomationActivateProfile { slot } => self.apply_automation_profile(slot),
+            Command::AudioEvents => {}
             Command::BuildDiagnostics => self.build_diagnostics(),
             Command::Shutdown => {}
         }
@@ -861,7 +945,8 @@ pub(crate) fn collect_device_entries(
 
 impl Worker {
     fn refresh_devices(&mut self, announce: bool) {
-        let entries = collect_device_entries(discover_devices(), self.registry.as_ref());
+        let discovered = discover_devices();
+        let entries = collect_device_entries(discovered.clone(), self.registry.as_ref());
         let changed = self.last_devices.as_ref() != Some(&entries);
 
         if self
@@ -889,14 +974,17 @@ impl Worker {
             None
         };
         let empty = entries.is_empty();
-        if changed || announce {
+        let entries_changed = changed || announce;
+        if entries_changed {
             self.last_devices = Some(entries);
             self.emit(Event::Devices(
                 self.last_devices.clone().unwrap_or_default(),
             ));
         }
 
-        self.ensure_background_audio(&self.last_devices.clone().unwrap_or_default());
+        let entries = self.last_devices.take().unwrap_or_default();
+        self.ensure_background_audio(&entries, &discovered);
+        self.last_devices = Some(entries);
 
         if let Some(path) = auto {
             let token = self.cancel.token();
@@ -1031,7 +1119,11 @@ impl Worker {
                 }
                 let snapshot = session.snapshot.clone();
                 let name = snapshot.device_name.clone();
+                let has_audio = session.audio.is_some();
                 self.session = Some(session);
+                if has_audio {
+                    self.sync_audio_watcher();
+                }
                 self.retry_delay = Duration::from_secs(1);
                 self.last_open_error = None;
                 self.next_retry = Instant::now() + self.retry_delay;

@@ -156,6 +156,8 @@ pub enum Command {
     AutomationFrameReady,
     /// Internal: a background asset cache update finished for `model_id`.
     AssetsReady { model_id: String, success: bool },
+    /// Internal: the sound server reported an event; re-poll audio state soon.
+    AudioEvents,
     /// Internal: activate an onboard profile slot selected by a rule.
     AutomationActivateProfile { slot: u8 },
     /// Stop the worker loop.

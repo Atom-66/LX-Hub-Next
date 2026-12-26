@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 
 import { api } from "./api";
 import { Rail } from "./components/Rail";
@@ -7,20 +7,35 @@ import { TopBar } from "./components/TopBar";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { AboutPage } from "./pages/AboutPage";
 import { AssignmentsPage } from "./pages/AssignmentsPage";
-import { AutomationPage } from "./pages/AutomationPage";
-import { DiagnosticsPage } from "./pages/DiagnosticsPage";
-import { EqualizerPage } from "./pages/EqualizerPage";
 import { GameModePage } from "./pages/GameModePage";
 import { GKeysPage } from "./pages/GKeysPage";
-import { LightingPage } from "./pages/LightingPage";
-import { MacrosPage } from "./pages/MacrosPage";
 import { MicrophonePage } from "./pages/MicrophonePage";
-import { ProfilesPage } from "./pages/ProfilesPage";
 import { SensitivityPage } from "./pages/SensitivityPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { useLanguage } from "./i18n";
 import { supportsLighting } from "./navigation";
 import { useApp } from "./store";
+
+// Rarely used, heavier pages load on demand so the initial window only parses
+// the core tabs and device overview. Each returns a named export.
+const AutomationPage = lazy(() =>
+  import("./pages/AutomationPage").then((mod) => ({ default: mod.AutomationPage })),
+);
+const DiagnosticsPage = lazy(() =>
+  import("./pages/DiagnosticsPage").then((mod) => ({ default: mod.DiagnosticsPage })),
+);
+const EqualizerPage = lazy(() =>
+  import("./pages/EqualizerPage").then((mod) => ({ default: mod.EqualizerPage })),
+);
+const LightingPage = lazy(() =>
+  import("./pages/LightingPage").then((mod) => ({ default: mod.LightingPage })),
+);
+const MacrosPage = lazy(() =>
+  import("./pages/MacrosPage").then((mod) => ({ default: mod.MacrosPage })),
+);
+const ProfilesPage = lazy(() =>
+  import("./pages/ProfilesPage").then((mod) => ({ default: mod.ProfilesPage })),
+);
 
 function CurrentPage() {
   const { state } = useApp();
@@ -111,7 +126,9 @@ export function App() {
         <TopBar />
         <UpdateBanner />
         <main className="min-h-0 flex-1 overflow-hidden">
-          <CurrentPage />
+          <Suspense fallback={null}>
+            <CurrentPage />
+          </Suspense>
         </main>
       </div>
       <Toast />

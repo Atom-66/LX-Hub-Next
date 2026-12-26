@@ -583,6 +583,9 @@ struct RuntimeWorker {
     sampler_available: bool,
     sampler_error: Option<String>,
     started: Instant,
+    /// Set after an idle status was published; cleared on any runtime message
+    /// so idle ticks skip snapshot allocation and equality checks.
+    idle_published: bool,
 }
 
 impl RuntimeWorker {
@@ -633,6 +636,7 @@ impl RuntimeWorker {
             sampler_available: false,
             sampler_error: None,
             started: Instant::now(),
+            idle_published: false,
         }
     }
 
@@ -656,6 +660,7 @@ impl RuntimeWorker {
     }
 
     fn handle(&mut self, message: RuntimeMessage) {
+        self.idle_published = false;
         match message {
             RuntimeMessage::Stop => {}
             RuntimeMessage::UpdateSettings(settings) => {
@@ -691,10 +696,32 @@ impl RuntimeWorker {
     }
 
     fn tick(&mut self, now: Instant) {
+        if self.idle_published && self.is_idle() {
+            return;
+        }
         self.refresh_stale_gsi(now);
         self.recompute_rule();
         self.update_lighting(now);
         self.publish_status();
+        self.idle_published = self.is_idle();
+    }
+
+    /// True when no rule, GSI payload, sampler or lighting animation can
+    /// change the published status; idle ticks then do no work at all.
+    fn is_idle(&self) -> bool {
+        self.settings.live_lighting == LiveLightingMode::Off
+            && self.effective_mode == LiveLightingMode::Off
+            && self.last_mode == Some(LiveLightingMode::Off)
+            && self.active_rule_id.is_none()
+            && self.active_rule_name.is_none()
+            && self.applied_profile_request.is_none()
+            && self.apply_warning.is_none()
+            && self.gsi_summary.is_none()
+            && self.gsi_last.is_none()
+            && self.sampler.is_none()
+            && !self.sampler_active
+            && !self.driving
+            && self.last_published.is_none()
     }
 
     fn refresh_stale_gsi(&mut self, now: Instant) {

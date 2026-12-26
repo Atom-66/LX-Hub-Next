@@ -7,7 +7,7 @@
 //! [`Event`]s, so the unmodified frontend renders a fully populated, interactive
 //! device built from the real TOML descriptor. Values are synthetic demo data.
 
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -20,8 +20,14 @@ use lxhub_devices::DeviceRegistry;
 
 use crate::actions::token_to_action;
 use crate::audio::AudioControl;
+use crate::audio_events::AudioEventWatcher;
 use crate::messages::{Command, DeviceEntry, DeviceSnapshot, Event};
-use crate::worker::Emitter;
+use crate::worker::{
+    AUDIO_EVENT_DEBOUNCE, AUDIO_POLL_EVENT_DRIVEN, AUDIO_POLL_FALLBACK, Emitter,
+};
+
+/// Retry delay before respawning a lost `pactl subscribe` helper in the demo.
+const AUDIO_WATCHER_RETRY: Duration = Duration::from_secs(30);
 
 /// Pseudo path used for the virtual device in the device switcher.
 pub const DEMO_PATH: &str = "demo://lxhub-virtual-device";
@@ -35,9 +41,35 @@ pub fn spawn_worker(
     emitter: Emitter,
     model: String,
 ) -> Option<JoinHandle<()>> {
+    // Forward UI commands onto an internal channel the demo audio watcher can
+    // share, so `pactl subscribe` events wake the demo loop exactly like the
+    // real worker. The pump exits on Shutdown or when either side closes.
+    let (tx, worker_rx) = mpsc::channel::<Command>();
+    let forward_tx = tx.clone();
+    let _pump = std::thread::Builder::new()
+        .name("lxhub-demo-cmd".into())
+        .spawn(move || {
+            loop {
+                match rx.recv() {
+                    Ok(command) => {
+                        let stop = matches!(command, Command::Shutdown);
+                        if forward_tx.send(command).is_err() || stop {
+                            break;
+                        }
+                    }
+                    Err(_) => {
+                        // UI side gone: stop the demo worker even though its
+                        // own sender clone keeps the internal channel open.
+                        let _ = forward_tx.send(Command::Shutdown);
+                        break;
+                    }
+                }
+            }
+        })
+        .ok()?;
     std::thread::Builder::new()
         .name("lxhub-demo".into())
-        .spawn(move || DemoWorker::new(emitter, model).run(rx))
+        .spawn(move || DemoWorker::new(emitter, model).run(worker_rx, tx))
         .ok()
 }
 
@@ -105,6 +137,9 @@ struct DemoWorker {
     max_stages: usize,
     /// Real PipeWire-backed audio controller for audio-model demos.
     audio: Option<AudioControl>,
+    /// Event-driven sound-server subscriber while an audio controller exists.
+    audio_watcher: Option<AudioEventWatcher>,
+    next_audio_watcher: Instant,
     demo_sidetone: u8,
     demo_auto_sleep: u8,
 }
@@ -297,6 +332,8 @@ impl DemoWorker {
             max_profiles,
             max_stages: 5,
             audio,
+            audio_watcher: None,
+            next_audio_watcher: Instant::now(),
             demo_sidetone: 0,
             demo_auto_sleep: 0,
         };
@@ -318,10 +355,10 @@ impl DemoWorker {
         });
     }
 
-    fn run(mut self, rx: Receiver<Command>) {
+    fn run(mut self, rx: Receiver<Command>, cmd_tx: Sender<Command>) {
         let interval = Duration::from_secs(60);
         let mut deadline = Instant::now() + interval;
-        let mut next_audio = Instant::now() + Duration::from_secs(1);
+        let mut next_audio = Instant::now() + AUDIO_POLL_FALLBACK;
         // Publish the device list immediately, exactly like the real worker's
         // first `RefreshDevices` (which the UI also sends on startup).
         self.refresh_devices();
@@ -338,8 +375,14 @@ impl DemoWorker {
                         deadline = now + interval;
                     }
                     if self.audio.is_some() && now >= next_audio {
-                        next_audio = now + Duration::from_secs(1);
-                        self.tick_audio();
+                        self.tick_audio(&cmd_tx);
+                        next_audio = Instant::now() + self.audio_poll_interval();
+                    }
+                }
+                Ok(Command::AudioEvents) => {
+                    let due = Instant::now() + AUDIO_EVENT_DEBOUNCE;
+                    if due < next_audio {
+                        next_audio = due;
                     }
                 }
                 Ok(Command::Shutdown) | Err(_) => return,
@@ -387,10 +430,12 @@ impl DemoWorker {
         )
     }
 
-    fn tick_audio(&mut self) {
+    fn tick_audio(&mut self, cmd_tx: &Sender<Command>) {
         if self.audio.is_none() {
+            self.audio_watcher = None;
             return;
         }
+        self.sync_audio_watcher(cmd_tx);
         let before = self.audio_snapshot_key();
         if let Some(audio) = self.audio.as_mut() {
             let _ = audio.refresh_audio_nodes();
@@ -398,6 +443,42 @@ impl DemoWorker {
         self.apply_audio_snapshot();
         if self.audio_snapshot_key() != before {
             self.emit(Event::Snapshot(self.snapshot.clone()));
+        }
+    }
+
+    fn sync_audio_watcher(&mut self, cmd_tx: &Sender<Command>) {
+        if self.audio.is_none() {
+            self.audio_watcher = None;
+            return;
+        }
+        if let Some(watcher) = self.audio_watcher.as_mut() {
+            if watcher.is_running() {
+                return;
+            }
+            self.audio_watcher = None;
+            self.next_audio_watcher = Instant::now() + AUDIO_WATCHER_RETRY;
+        }
+        if Instant::now() < self.next_audio_watcher {
+            return;
+        }
+        match AudioEventWatcher::spawn(cmd_tx.clone()) {
+            Some(watcher) => self.audio_watcher = Some(watcher),
+            None => self.next_audio_watcher = Instant::now() + AUDIO_WATCHER_RETRY,
+        }
+    }
+
+    fn audio_poll_interval(&mut self) -> Duration {
+        if self.audio.is_none() || self.audio_watcher.is_some() {
+            return AUDIO_POLL_EVENT_DRIVEN;
+        }
+        let failing = self
+            .audio
+            .as_ref()
+            .is_some_and(|audio| audio.node_error.is_some());
+        if failing {
+            AUDIO_POLL_EVENT_DRIVEN
+        } else {
+            AUDIO_POLL_FALLBACK
         }
     }
 
@@ -514,7 +595,7 @@ impl DemoWorker {
                 self.opened = false;
                 self.refresh_devices();
             }
-            Command::AssetsReady { .. } => {}
+            Command::AssetsReady { .. } | Command::AudioEvents => {}
             Command::SetDpi(dpi) => {
                 let dpi = clamp_dpi(self.snapshot.capabilities.dpi, dpi);
                 self.snapshot.current_dpi = dpi;
@@ -720,7 +801,10 @@ impl DemoWorker {
                 }
             }
             Command::RefreshAudio => {
-                self.tick_audio();
+                if let Some(audio) = self.audio.as_mut() {
+                    let _ = audio.refresh_audio_nodes();
+                }
+                self.apply_audio_snapshot();
                 self.emit(Event::Snapshot(self.snapshot.clone()));
             }
             Command::SetEqEnabled(enabled) => self.with_audio(

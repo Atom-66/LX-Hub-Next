@@ -225,7 +225,13 @@ export function DeviceVisual({
         }
         if (core.style.opacity !== "1") core.style.opacity = "1";
         const boost = (i === selectedZone ? 1.12 : 1) * (i === hoveredRef.current ? 1.3 : 1);
-        if (glow) glow.style.opacity = Math.min(1, glowValue * boost).toFixed(3);
+        if (glow) {
+          const opacity = Math.min(1, glowValue * boost).toFixed(3);
+          if (glow.dataset.opacity !== opacity) {
+            glow.dataset.opacity = opacity;
+            glow.style.opacity = opacity;
+          }
+        }
       }
     },
     [rgbZones, zones, selectedZone],
@@ -248,8 +254,30 @@ export function DeviceVisual({
       }
       raf = requestAnimationFrame(step);
     };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
+    const stop = () => {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
+    const startLoop = () => {
+      if (!raf) raf = requestAnimationFrame(step);
+    };
+    // Do not burn frames while the window is hidden or minimised.
+    const onVisibility = () => {
+      if (document.hidden) {
+        stop();
+      } else {
+        last = 0;
+        startLoop();
+      }
+    };
+    if (!document.hidden) startLoop();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      stop();
+    };
   }, [photoUrl, zones, paint]);
 
   const zoneAt = useCallback((nx: number, ny: number): number | null => {
@@ -274,7 +302,10 @@ export function DeviceVisual({
   const handleMove = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (!onSelectZone) return;
     const { nx, ny } = relative(event);
-    setHovered(zoneAt(nx, ny));
+    const next = zoneAt(nx, ny);
+    // Only re-render when the hovered zone actually changes; mouse moves
+    // within one zone are ignored so the overlay tree stays untouched.
+    if (next !== hoveredRef.current) setHovered(next);
   };
 
   const handleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -305,7 +336,9 @@ export function DeviceVisual({
       role="img"
       aria-label={alt}
       onMouseMove={onSelectZone ? handleMove : undefined}
-      onMouseLeave={() => setHovered(null)}
+      onMouseLeave={() => {
+        if (hoveredRef.current !== null) setHovered(null);
+      }}
       onClick={onSelectZone ? handleClick : undefined}
     >
       <img

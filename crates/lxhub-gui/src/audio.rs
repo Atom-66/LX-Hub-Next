@@ -144,6 +144,13 @@ fn drain_pw_cli_output<R: Read>(
     log_path: Option<PathBuf>,
 ) {
     use std::io::BufRead;
+    let mut log_file = log_path.as_ref().and_then(|path| {
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .ok()
+    });
     let lines = std::io::BufReader::new(reader);
     for line in lines.lines().map_while(Result::ok) {
         if let Ok(mut buffer) = buffer.lock()
@@ -152,9 +159,7 @@ fn drain_pw_cli_output<R: Read>(
             buffer.push_str(&line);
             buffer.push('\n');
         }
-        if let Some(path) = &log_path
-            && let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path)
-        {
+        if let Some(file) = log_file.as_mut() {
             let _ = writeln!(file, "{line}");
         }
     }
@@ -1312,22 +1317,39 @@ impl AudioControl {
         if target == sink {
             return;
         }
-        self.move_streams_between(&target, &sink);
+        // The sink list was just refreshed for this tick, so its pactl index
+        // is already known; only `list sink-inputs` needs a fresh query.
+        let from_index = self
+            .sinks
+            .iter()
+            .find(|node| node.name == target)
+            .and_then(|node| node.index);
+        self.move_streams_from(&target, from_index, &sink);
     }
 
     fn move_streams_between(&mut self, from_sink: &str, to_sink: &str) {
+        self.move_streams_from(from_sink, None, to_sink);
+    }
+
+    fn move_streams_from(&mut self, from_sink: &str, known_from_index: Option<u32>, to_sink: &str) {
         if from_sink == to_sink || from_sink.is_empty() || to_sink.is_empty() {
             return;
         }
-        let Ok(sinks_json) = self.run_command(&json_list_args("sinks")) else {
-            return;
+        let from_index = match known_from_index {
+            Some(index) => index,
+            None => {
+                let Ok(sinks_json) = self.run_command(&json_list_args("sinks")) else {
+                    return;
+                };
+                let Some(index) = pactl_sink_index(&sinks_json, from_sink) else {
+                    return;
+                };
+                if pactl_sink_index(&sinks_json, to_sink).is_none() {
+                    return;
+                }
+                index
+            }
         };
-        let Some(from_index) = pactl_sink_index(&sinks_json, from_sink) else {
-            return;
-        };
-        if pactl_sink_index(&sinks_json, to_sink).is_none() {
-            return;
-        }
         let Ok(inputs_json) = self.run_command(&json_list_args("sink-inputs")) else {
             return;
         };
@@ -2471,6 +2493,49 @@ mod tests {
                 "lxhub_eq_sink_test".to_string()
             ]]
         );
+    }
+
+    #[test]
+    fn routing_reconciliation_reuses_discovered_sink_index() {
+        let mut control = AudioControl::new(0x0aaa, caps(), false);
+        control.eq.set_band(0, 6).unwrap();
+        control.default_sink = Some("sink0".into());
+        control.mark_graph_active_for_test(7);
+        control.sinks =
+            parse_nodes_json(r#"[{"index": 50, "name": "sink0"}]"#, AudioNodeKind::Sink).unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let recorded = calls.clone();
+        control.runner = Some(Box::new(move |args| {
+            recorded.lock().unwrap().push(args.to_vec());
+            if args.iter().map(String::as_str).collect::<Vec<_>>().as_slice()
+                == ["--format=json", "list", "sink-inputs"]
+            {
+                Ok(r#"[{"index": 77, "sink": 50, "properties": {"node.name": "Music", "media.name": "Track"}}]"#.to_string())
+            } else {
+                Err(AudioError::Mixer("unexpected pactl call".into()))
+            }
+        }));
+
+        control.reconcile_routing_best_effort();
+
+        assert_eq!(
+            move_calls(&calls),
+            vec![vec![
+                "move-sink-input".to_string(),
+                "77".to_string(),
+                "lxhub_eq_sink_test".to_string()
+            ]]
+        );
+        let list_sinks = calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|args| {
+                args.iter().map(String::as_str).collect::<Vec<_>>().as_slice()
+                    == ["--format=json", "list", "sinks"]
+            })
+            .count();
+        assert_eq!(list_sinks, 0, "reconciliation must not re-query the sink list");
     }
 
     #[test]

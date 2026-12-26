@@ -12,6 +12,7 @@
 mod actions;
 mod assets;
 mod audio;
+mod audio_events;
 mod automation;
 mod autostart;
 mod backup;
