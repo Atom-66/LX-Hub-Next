@@ -360,6 +360,7 @@ section + section{border-top:1px solid var(--color-border)}
 }
 .footer-links a:hover{color:var(--color-text); background:var(--color-surface)}
 .footer-bottom{margin-top:24px; padding-top:16px; border-top:1px solid var(--color-border); font-family:var(--font-mono); font-size:12px; line-height:1.6; color:var(--color-text-muted)}
+.nowrap{white-space:nowrap}
 
 /* Responsive */
 @media(max-width:1024px){
@@ -385,7 +386,7 @@ section + section{border-top:1px solid var(--color-border)}
   .nav-menu.is-open{display:flex}
   .nav-menu a{padding:10px 12px}
   .nav-menu .nav-cta{margin:6px 0 0; justify-content:center}
-  .lang-switch{margin:6px 0 0; padding:8px 0 0; border-left:0; border-top:1px solid var(--color-border)}
+  .nav-menu .lang-switch{align-self:flex-start; margin-top:6px; margin-left:0}
 }
 @media(max-width:640px){
   section{padding:var(--space-7) 0}
@@ -438,23 +439,23 @@ section + section{border-top:1px solid var(--color-border)}
 <a class="skip-link" href="#main">Przejdź do treści</a>
 <header class="site-header">
   <div class="wrap nav-inner">
-    <a class="brand" href="./" aria-label="LX-Hub-Next — strona główna">
-      <img src="../logo.svg?v=2" width="43" height="30" alt="" />
+    <a aria-label="LX-Hub-Next home" class="brand" href="/pl/">
+      <img alt="" height="30" src="../logo.svg?v=2" width="43"/>
       LX-Hub-Next
     </a>
-    <button class="nav-toggle" type="button" aria-label="Przełącz nawigację" aria-expanded="false" aria-controls="primary-nav">
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true" focusable="false"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+    <button aria-controls="primary-nav" aria-expanded="false" aria-label="Toggle navigation" class="nav-toggle" type="button">
+      <svg aria-hidden="true" fill="none" focusable="false" height="20" stroke="currentColor" stroke-linecap="round" stroke-width="1.75" viewBox="0 0 24 24" width="20"><line x1="4" x2="20" y1="7" y2="7"></line><line x1="4" x2="20" y1="12" y2="12"></line><line x1="4" x2="20" y1="17" y2="17"></line></svg>
     </button>
-    <nav id="primary-nav" class="nav-menu" aria-label="Nawigacja główna">
+    <nav aria-label="Nawigacja główna" class="nav-menu" id="primary-nav">
       <a href="#devices">Obsługiwany sprzęt</a>
       <a href="#features">Funkcje</a>
       <a href="#install">Instalacja</a>
       <a href="#faq">FAQ</a>
-      <a class="nav-cta" href="https://github.com/Atom-66/LX-Hub-Next" target="_blank" rel="noopener">GitHub ↗</a>
-      <div class="lang-switch" role="group" aria-label="Język">
-        <a href="../" lang="en" hreflang="en" data-lang-link data-base="../" data-lang-choice="en">EN</a>
-        <a href="./" lang="pl" hreflang="pl" aria-current="true" data-lang-choice="pl">PL</a>
+      <div aria-label="Language" class="lang-switch" role="group">
+        <a data-base="/" data-lang-choice="en" data-lang-link="" href="/" hreflang="en" lang="en">EN</a>
+        <a aria-current="true" data-lang-choice="pl" href="/pl/" hreflang="pl" lang="pl">PL</a>
       </div>
+      <a class="nav-cta" href="https://github.com/Atom-66/LX-Hub-Next" rel="noopener" target="_blank">GitHub ↗</a>
     </nav>
   </div>
 </header>
@@ -884,17 +885,19 @@ section + section{border-top:1px solid var(--color-border)}
   <div class="wrap">
     <div class="footer-inner">
       <div class="footer-brand">
-        <a class="brand" href="./" aria-label="LX-Hub-Next — strona główna">
-          <img src="../logo.svg?v=2" width="43" height="30" alt="" />
+        <a aria-label="LX-Hub-Next home" class="brand" href="/pl/">
+          <img alt="" height="30" src="../logo.svg?v=2" width="43"/>
           LX-Hub-Next
         </a>
         <p class="disclaimer">LX-Hub-Next to niezależny projekt tworzony przez <span class="nowrap">ATOM (Atom-66)</span> i nie jest powiązany z firmami Logitech ani Valve, nie jest przez nie wspierany ani sponsorowany. „Logitech”, „G”, „LIGHTSPEED”, „G502” i „G HUB” są znakami towarowymi ich właścicieli. „Steam” jest znakiem towarowym Valve Corporation.</p>
       </div>
       <div class="footer-links">
-        <a href="https://github.com/Atom-66/LX-Hub-Next" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://github.com/Atom-66/LX-Hub-Next/blob/main/README.md" target="_blank" rel="noopener">README</a>
-        <a href="https://github.com/Atom-66/LX-Hub-Next/blob/main/NOTICE.md" target="_blank" rel="noopener">Noty</a>
+        <a href="https://github.com/Atom-66/LX-Hub-Next" rel="noopener" target="_blank">GitHub</a>
+        <a href="https://github.com/Atom-66/LX-Hub-Next/releases" rel="noopener" target="_blank">Wydania</a>
+        <a href="https://github.com/Atom-66/LX-Hub-Next/blob/main/README.md" rel="noopener" target="_blank">Dokumentacja</a>
+        <a href="https://github.com/Atom-66/LX-Hub-Next/blob/main/NOTICE.md" rel="noopener" target="_blank">Noty</a>
         <a href="legal.html">Informacje prawne</a>
+        <a href="https://atomcode.pl" rel="noopener" target="_blank">Ekosystem Atom-66</a>
       </div>
     </div>
     <div class="footer-bottom"><span class="nowrap">© 2026 ATOM (Atom-66)</span> · lxhub.atomcode.pl · <span class="nowrap">GPL-3.0-or-later</span></div>
@@ -926,7 +929,7 @@ section + section{border-top:1px solid var(--color-border)}
       }
     });
     window.addEventListener("resize", function () {
-      if (window.innerWidth > 960 && navMenu.classList.contains("is-open")) { setNav(false); }
+      if (window.innerWidth > 860 && navMenu.classList.contains("is-open")) { setNav(false); }
     });
     document.addEventListener("click", function (event) {
       if (!navMenu.classList.contains("is-open")) { return; }

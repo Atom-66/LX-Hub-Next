@@ -143,23 +143,92 @@ li::marker{color:var(--color-accent)}
 .lang-switch a{display:inline-flex; align-items:center; justify-content:center; min-width:34px; min-height:32px; padding:6px 8px; border-radius:var(--radius-sm); font-family:var(--font-mono); font-size:12px; font-weight:600; line-height:1; text-decoration:none; color:var(--color-text-muted); letter-spacing:.04em}
 .lang-switch a:hover{color:var(--color-text); background:var(--color-surface)}
 .lang-switch [aria-current="true"]{color:var(--color-on-accent); background:var(--color-accent)}
+
+/* Unified site header/navigation/footer */
+.site-header{
+  position:sticky; top:0; z-index:50; height:var(--header-height); background:var(--color-bg);
+  border-bottom:1px solid var(--color-border);
+}
+.nav-inner{display:flex; align-items:center; justify-content:space-between; gap:16px; height:100%}
+.brand{
+  display:inline-flex; align-items:center; gap:10px; color:var(--color-text); font-size:16px;
+  font-weight:700; letter-spacing:-.01em; text-decoration:none; flex:none;
+}
+.brand:hover{color:var(--color-text)}
+.brand img{display:block; width:auto; height:30px}
+.nav-menu{display:flex; align-items:center; gap:2px}
+.nav-menu a{
+  display:inline-flex; align-items:center; padding:8px 12px; border-radius:var(--radius-button);
+  color:var(--color-text-muted); font-size:14px; font-weight:500; line-height:1.2; white-space:nowrap;
+  text-decoration:none; transition:color var(--transition-fast) ease, background-color var(--transition-fast) ease;
+}
+.nav-menu a:hover{color:var(--color-text); background:var(--color-surface)}
+.nav-menu .nav-cta{
+  margin-left:8px; padding:8px 12px; border:1px solid var(--color-border-strong); background:var(--color-surface);
+  color:var(--color-text); font-weight:600;
+}
+.nav-menu .nav-cta:hover{border-color:var(--color-accent); color:var(--color-accent-strong); background:var(--color-surface-hover)}
+.lang-switch{display:inline-flex; align-items:center; gap:2px; padding:2px; border:1px solid var(--color-border); border-radius:var(--radius-button); background:var(--color-surface)}
+.nav-menu .lang-switch{margin-left:8px}
+.nav-menu .lang-switch a{padding:5px 8px; font-family:var(--font-mono); font-size:12px; font-weight:600; min-height:28px; letter-spacing:.04em}
+.nav-menu .lang-switch a[aria-current="true"]{background:var(--color-surface-hover); color:var(--color-accent-strong)}
+.nav-toggle{
+  display:none; align-items:center; justify-content:center; width:40px; height:40px; flex:none;
+  border:1px solid var(--color-border-strong); border-radius:var(--radius-button); background:var(--color-surface);
+  color:var(--color-text); cursor:pointer; padding:0;
+  transition:background-color var(--transition-fast) ease, border-color var(--transition-fast) ease;
+}
+.nav-toggle:hover{background:var(--color-surface-hover); border-color:var(--color-accent)}
+.nav-toggle svg{display:block}
+
+@media(max-width:860px){
+  .nav-toggle{display:inline-flex}
+  .nav-menu{
+    display:none; position:absolute; left:0; right:0; top:100%; flex-direction:column; align-items:stretch; gap:2px;
+    padding:8px var(--space-5) 14px; background:var(--color-bg); border-bottom:1px solid var(--color-border);
+  }
+  .nav-menu.is-open{display:flex}
+  .nav-menu a{padding:10px 12px}
+  .nav-menu .nav-cta{margin:6px 0 0; justify-content:center}
+  .nav-menu .lang-switch{align-self:flex-start; margin-top:6px; margin-left:0}
+}
+.site-footer{border-top:1px solid var(--color-border); padding:40px 0 28px; background:var(--color-bg)}
+.footer-inner{display:flex; flex-wrap:wrap; justify-content:space-between; gap:24px; align-items:flex-start}
+.footer-brand{display:flex; flex-direction:column; gap:10px; max-width:560px}
+.disclaimer{font-size:12.5px; line-height:1.6; color:var(--color-text-muted); margin:0}
+.footer-links{display:flex; flex-wrap:wrap; gap:4px; font-size:14px}
+.footer-links a{
+  color:var(--color-text-muted); padding:8px 10px; border-radius:var(--radius-button); text-decoration:none;
+  transition:color var(--transition-fast) ease, background-color var(--transition-fast) ease;
+}
+.footer-links a:hover{color:var(--color-text); background:var(--color-surface)}
+.footer-bottom{margin-top:24px; padding-top:16px; border-top:1px solid var(--color-border); font-family:var(--font-mono); font-size:12px; line-height:1.6; color:var(--color-text-muted)}
+.nowrap{white-space:nowrap}
+
 </style>
 </head>
 <body>
 <a class="skip-link" href="#main">Przejdź do treści</a>
 <header class="site-header">
   <div class="wrap nav-inner">
-    <a class="brand" href="./" aria-label="LX-Hub-Next — strona główna">
-      <img src="../logo.svg?v=2" width="43" height="30" alt="" />
+    <a aria-label="LX-Hub-Next home" class="brand" href="/pl/">
+      <img alt="" height="30" src="../logo.svg?v=2" width="43"/>
       LX-Hub-Next
     </a>
-    <div class="nav-actions">
-      <nav aria-label="Nawigacja pomocnicza"><a class="nav-back" href="./">← Powrót na stronę główną</a></nav>
-      <div class="lang-switch" role="group" aria-label="Język">
-        <a href="../legal.html" lang="en" hreflang="en">EN</a>
-        <a href="legal.html" lang="pl" hreflang="pl" aria-current="true">PL</a>
+    <button aria-controls="primary-nav" aria-expanded="false" aria-label="Toggle navigation" class="nav-toggle" type="button">
+      <svg aria-hidden="true" fill="none" focusable="false" height="20" stroke="currentColor" stroke-linecap="round" stroke-width="1.75" viewBox="0 0 24 24" width="20"><line x1="4" x2="20" y1="7" y2="7"></line><line x1="4" x2="20" y1="12" y2="12"></line><line x1="4" x2="20" y1="17" y2="17"></line></svg>
+    </button>
+    <nav aria-label="Primary" class="nav-menu" id="primary-nav">
+      <a href="/pl/#devices">Obsługiwany sprzęt</a>
+      <a href="/pl/#features">Funkcje</a>
+      <a href="/pl/#install">Instalacja</a>
+      <a href="/pl/#faq">FAQ</a>
+      <div aria-label="Language" class="lang-switch" role="group">
+        <a data-base="/" data-lang-choice="en" data-lang-link="" href="/" hreflang="en" lang="en">EN</a>
+        <a aria-current="true" data-lang-choice="pl" href="/pl/" hreflang="pl" lang="pl">PL</a>
       </div>
-    </div>
+      <a class="nav-cta" href="https://github.com/Atom-66/LX-Hub-Next" rel="noopener" target="_blank">GitHub ↗</a>
+    </nav>
   </div>
 </header>
 <main id="main" class="wrap legal">
@@ -204,12 +273,25 @@ li::marker{color:var(--color-accent)}
   </div>
 </main>
 <footer class="site-footer">
-  <div class="wrap footer-inner">
-    <a class="brand" href="./" aria-label="LX-Hub-Next — strona główna">
-      <img src="../logo.svg?v=2" width="43" height="30" alt="" />
-      LX-Hub-Next
-    </a>
-    <span>© 2026 ATOM (Atom-66) · lxhub.atomcode.pl · <span class="nowrap">GPL-3.0-or-later</span></span>
+  <div class="wrap">
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <a aria-label="LX-Hub-Next home" class="brand" href="/pl/">
+          <img alt="" height="30" src="../logo.svg?v=2" width="43"/>
+          LX-Hub-Next
+        </a>
+        <p class="disclaimer">LX-Hub-Next to niezależny projekt tworzony przez <span class="nowrap">ATOM (Atom-66)</span> i nie jest powiązany z firmami Logitech ani Valve, nie jest przez nie wspierany ani sponsorowany. „Logitech”, „G”, „LIGHTSPEED”, „G502” i „G HUB” są znakami towarowymi ich właścicieli. „Steam” jest znakiem towarowym Valve Corporation.</p>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/Atom-66/LX-Hub-Next" rel="noopener" target="_blank">GitHub</a>
+        <a href="https://github.com/Atom-66/LX-Hub-Next/releases" rel="noopener" target="_blank">Wydania</a>
+        <a href="https://github.com/Atom-66/LX-Hub-Next/blob/main/README.md" rel="noopener" target="_blank">Dokumentacja</a>
+        <a href="https://github.com/Atom-66/LX-Hub-Next/blob/main/NOTICE.md" rel="noopener" target="_blank">Noty</a>
+        <a href="legal.html">Informacje prawne</a>
+        <a href="https://atomcode.pl" rel="noopener" target="_blank">Ekosystem Atom-66</a>
+      </div>
+    </div>
+    <div class="footer-bottom"><span class="nowrap">© 2026 ATOM (Atom-66)</span> · lxhub.atomcode.pl · <span class="nowrap">GPL-3.0-or-later</span></div>
   </div>
 </footer>
 </body>
