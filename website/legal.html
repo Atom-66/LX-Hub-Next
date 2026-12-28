@@ -183,10 +183,12 @@ li::marker{color:var(--color-accent)}
   color:var(--color-text); font-weight:600;
 }
 .nav-menu .nav-cta:hover{border-color:var(--color-accent); color:var(--color-accent-strong); background:var(--color-surface-hover)}
-.lang-switch{display:inline-flex; align-items:center; gap:2px; padding:2px; border:1px solid var(--color-border); border-radius:var(--radius-button); background:var(--color-surface)}
+.lang-switch{display:inline-flex; align-items:center; gap:2px; padding:2px; border:1px solid var(--color-border-strong); border-radius:var(--radius-button); background:var(--color-surface)}
 .nav-menu .lang-switch{margin-left:8px}
+.nav-sep{flex:0 0 auto; width:1px; height:20px; background:var(--color-border-strong)}
+.nav-menu .nav-sep{margin-left:8px}
 .nav-menu .lang-switch a{padding:5px 8px; font-family:var(--font-mono); font-size:12px; font-weight:600; min-height:28px; letter-spacing:.04em}
-.nav-menu .lang-switch a[aria-current="true"]{background:var(--color-surface-hover); color:var(--color-accent-strong)}
+.nav-menu .lang-switch a[aria-current="true"], .nav-menu .lang-switch a[aria-current="page"]{background:var(--color-accent); color:var(--color-on-accent)}
 .nav-toggle{
   display:none; align-items:center; justify-content:center; width:40px; height:40px; flex:none;
   border:1px solid var(--color-border-strong); border-radius:var(--radius-button); background:var(--color-surface);
@@ -206,6 +208,7 @@ li::marker{color:var(--color-accent)}
   .nav-menu a{padding:10px 12px}
   .nav-menu .nav-cta{margin:6px 0 0; justify-content:center}
   .nav-menu .lang-switch{align-self:flex-start; margin-top:6px; margin-left:0}
+  .nav-menu .nav-sep{display:none}
 }
 .site-footer{border-top:1px solid var(--color-border); padding:40px 0 28px; background:var(--color-bg)}
 .footer-inner{display:flex; flex-wrap:wrap; justify-content:space-between; gap:24px; align-items:flex-start}
@@ -238,6 +241,7 @@ li::marker{color:var(--color-accent)}
       <a href="/#features">Features</a>
       <a href="/#install">Install</a>
       <a href="/#faq">FAQ</a>
+      <span aria-hidden="true" class="nav-sep"></span>
       <div aria-label="Language" class="lang-switch" role="group">
         <a aria-current="true" data-lang-choice="en" href="/" hreflang="en" lang="en">EN</a>
         <a data-base="/pl/" data-lang-choice="pl" data-lang-link="" href="/pl/" hreflang="pl" lang="pl">PL</a>
