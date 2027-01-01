@@ -7,41 +7,82 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use lxhub_core::{
-    ButtonAction, Key, KeyModifiers, KeyboardBinding, Macro, MacroEvent, MouseAction,
-};
+use lxhub_core::{ButtonAction, Key, KeyModifiers, KeyboardBinding, MouseAction};
 use lxhub_daemon::PlannedStep;
 use lxhub_daemon::evdev::{
-    CapturedInput, CapturedInputKind, REL_HWHEEL, REL_WHEEL, key_to_evdev, mouse_action_from_evdev,
+    CapturedInput, CapturedInputKind, REL_HWHEEL, REL_WHEEL, action_events, binding_down_events,
+    binding_up_events, key_to_evdev, mouse_action_from_evdev,
 };
-use lxhub_daemon::macro_engine::MacroPlanner;
 
 /// How a saved macro is intended to be triggered.
+///
+/// The serialized names stay stable (`once`, `repeat`, `toggle`, `sequence`)
+/// so existing user libraries keep loading without migration. The editor shows
+/// the G HUB-style labels (No Repeat, Repeat While Holding, Toggle, Sequence).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MacroMode {
+    /// Play once when the button is pressed (No Repeat).
     Once,
+    /// Loop while the button is held down (Repeat While Holding).
     Repeat,
+    /// Toggle looping on each press (Toggle).
     Toggle,
+    /// Separate press / hold / release action phases (Sequence).
     Sequence,
+}
+
+/// Ordered actions for the three Logitech G HUB-style Sequence phases.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MacroSequence {
+    pub on_press: Vec<MacroStep>,
+    pub on_hold: Vec<MacroStep>,
+    pub on_release: Vec<MacroStep>,
+}
+
+impl MacroSequence {
+    pub fn is_empty(&self) -> bool {
+        self.on_press.is_empty() && self.on_hold.is_empty() && self.on_release.is_empty()
+    }
 }
 
 /// One editable step. `delayMs` is the pause after the step is performed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum MacroStep {
+    /// Press and release a key (or shortcut) as one step.
     Key {
         binding: KeyboardBinding,
         #[serde(rename = "delayMs")]
         delay_ms: u16,
     },
+    /// Press a key and keep it held until a matching Key Up step.
+    KeyDown {
+        binding: KeyboardBinding,
+        #[serde(rename = "delayMs")]
+        delay_ms: u16,
+    },
+    /// Release a key previously pressed by a Key Down step.
+    KeyUp {
+        binding: KeyboardBinding,
+        #[serde(rename = "delayMs")]
+        delay_ms: u16,
+    },
+    /// Click or scroll a mouse button.
     Button {
         action: MouseAction,
         #[serde(rename = "delayMs")]
         delay_ms: u16,
     },
+    /// Type a string of US-ASCII characters.
     Text {
         text: String,
+        #[serde(rename = "delayMs")]
+        delay_ms: u16,
+    },
+    /// Standalone pause step.
+    Delay {
         #[serde(rename = "delayMs")]
         delay_ms: u16,
     },
@@ -52,16 +93,22 @@ impl MacroStep {
     pub fn delay_ms(&self) -> u16 {
         match self {
             MacroStep::Key { delay_ms, .. }
+            | MacroStep::KeyDown { delay_ms, .. }
+            | MacroStep::KeyUp { delay_ms, .. }
             | MacroStep::Button { delay_ms, .. }
-            | MacroStep::Text { delay_ms, .. } => *delay_ms,
+            | MacroStep::Text { delay_ms, .. }
+            | MacroStep::Delay { delay_ms } => *delay_ms,
         }
     }
 
     fn set_delay_ms(&mut self, value: u16) {
         match self {
             MacroStep::Key { delay_ms, .. }
+            | MacroStep::KeyDown { delay_ms, .. }
+            | MacroStep::KeyUp { delay_ms, .. }
             | MacroStep::Button { delay_ms, .. }
-            | MacroStep::Text { delay_ms, .. } => *delay_ms = value,
+            | MacroStep::Text { delay_ms, .. }
+            | MacroStep::Delay { delay_ms } => *delay_ms = value,
         }
     }
 }
@@ -75,6 +122,25 @@ pub struct MacroDefinition {
     pub mode: MacroMode,
     #[serde(default)]
     pub steps: Vec<MacroStep>,
+    /// Extra Sequence phases. `None` on legacy macros and non-sequence modes.
+    /// Legacy `steps` are treated as the On Press phase for sequence macros.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<MacroSequence>,
+}
+
+impl MacroDefinition {
+    /// Returns the three sequence phases, falling back to `steps` as On Press
+    /// for libraries saved before sequence phases were supported.
+    pub fn sequence_phases(&self) -> MacroSequence {
+        match &self.sequence {
+            Some(sequence) => sequence.clone(),
+            None => MacroSequence {
+                on_press: self.steps.clone(),
+                on_hold: Vec::new(),
+                on_release: Vec::new(),
+            },
+        }
+    }
 }
 
 /// A create/update request from the frontend. An empty `id` creates a new macro.
@@ -87,6 +153,8 @@ pub struct MacroDraft {
     pub mode: MacroMode,
     #[serde(default)]
     pub steps: Vec<MacroStep>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<MacroSequence>,
 }
 
 /// On-disk wrapper for the macro library.
@@ -164,20 +232,36 @@ pub fn save_library(path: &Path, macros: &[MacroDefinition]) -> Result<(), Strin
     Ok(())
 }
 
-/// Checks a definition's name and steps.
+/// Checks a definition's name, steps and sequence phases.
 pub fn validate_definition(def: &MacroDefinition) -> Result<(), String> {
     if def.name.trim().is_empty() {
         return Err("Macro name cannot be empty".into());
     }
+    if def.mode == MacroMode::Sequence {
+        let phases = def.sequence_phases();
+        if phases.is_empty() {
+            return Err("A sequence macro needs at least one step in a phase".into());
+        }
+        validate_steps(&phases.on_press, "On Press")?;
+        validate_steps(&phases.on_hold, "While Held")?;
+        validate_steps(&phases.on_release, "On Release")?;
+        return Ok(());
+    }
     if def.steps.is_empty() {
         return Err("A macro needs at least one step".into());
     }
-    for (index, step) in def.steps.iter().enumerate() {
+    validate_steps(&def.steps, "Steps")
+}
+
+fn validate_steps(steps: &[MacroStep], phase: &str) -> Result<(), String> {
+    for (index, step) in steps.iter().enumerate() {
         match step {
-            MacroStep::Key { binding, .. } => {
+            MacroStep::Key { binding, .. }
+            | MacroStep::KeyDown { binding, .. }
+            | MacroStep::KeyUp { binding, .. } => {
                 if key_to_evdev(binding.key).is_none() {
                     return Err(format!(
-                        "Step {} uses a key that cannot be mapped to Linux input",
+                        "{phase} step {} uses a key that cannot be mapped to Linux input",
                         index + 1
                     ));
                 }
@@ -185,24 +269,25 @@ pub fn validate_definition(def: &MacroDefinition) -> Result<(), String> {
             MacroStep::Button { action, .. } => {
                 if !is_injectable_button(*action) {
                     return Err(format!(
-                        "Step {} uses a mouse action that is handled by the device, not injected",
+                        "{phase} step {} uses a mouse action that is handled by the device, not injected",
                         index + 1
                     ));
                 }
             }
             MacroStep::Text { text, .. } => {
                 if text.is_empty() {
-                    return Err(format!("Text step {} is empty", index + 1));
+                    return Err(format!("{phase} text step {} is empty", index + 1));
                 }
                 for ch in text.chars() {
                     if char_binding(ch).is_none() {
                         return Err(format!(
-                            "Text step {} contains unsupported character `{ch}` (US ASCII layout only)",
+                            "{phase} text step {} contains unsupported character `{ch}` (US ASCII layout only)",
                             index + 1
                         ));
                     }
                 }
             }
+            MacroStep::Delay { .. } => {}
         }
     }
     Ok(())
@@ -225,17 +310,29 @@ pub fn is_injectable_button(action: MouseAction) -> bool {
     )
 }
 
-fn to_core_macro(def: &MacroDefinition) -> Result<Macro, String> {
-    validate_definition(def)?;
-    let mut events = Vec::new();
-    for step in &def.steps {
+/// Compiles an ordered step list into timed Linux input event steps.
+pub fn compile_steps(steps: &[MacroStep]) -> Result<Vec<PlannedStep>, String> {
+    let mut planned = Vec::new();
+    for step in steps {
         match step {
-            MacroStep::Key { binding, delay_ms } => events.push(MacroEvent {
-                action: ButtonAction::Keyboard(*binding),
+            MacroStep::Key { binding, delay_ms } => planned.push(PlannedStep {
+                events: action_events(&ButtonAction::Keyboard(*binding)),
                 delay_ms: *delay_ms,
             }),
-            MacroStep::Button { action, delay_ms } => events.push(MacroEvent {
-                action: ButtonAction::Mouse(*action),
+            MacroStep::KeyDown { binding, delay_ms } => planned.push(PlannedStep {
+                events: binding_down_events(*binding),
+                delay_ms: *delay_ms,
+            }),
+            MacroStep::KeyUp { binding, delay_ms } => planned.push(PlannedStep {
+                events: binding_up_events(*binding),
+                delay_ms: *delay_ms,
+            }),
+            MacroStep::Button { action, delay_ms } => planned.push(PlannedStep {
+                events: action_events(&ButtonAction::Mouse(*action)),
+                delay_ms: *delay_ms,
+            }),
+            MacroStep::Delay { delay_ms } => planned.push(PlannedStep {
+                events: Vec::new(),
                 delay_ms: *delay_ms,
             }),
             MacroStep::Text { text, delay_ms } => {
@@ -244,8 +341,10 @@ fn to_core_macro(def: &MacroDefinition) -> Result<Macro, String> {
                     let (key, shift) = char_binding(*ch)
                         .ok_or_else(|| format!("Unsupported text character `{ch}`"))?;
                     let modifiers = KeyModifiers::new(false, shift, false, false);
-                    events.push(MacroEvent {
-                        action: ButtonAction::Keyboard(KeyboardBinding::new(modifiers, key)),
+                    planned.push(PlannedStep {
+                        events: action_events(&ButtonAction::Keyboard(KeyboardBinding::new(
+                            modifiers, key,
+                        ))),
                         delay_ms: if index + 1 == chars.len() {
                             *delay_ms
                         } else {
@@ -256,27 +355,24 @@ fn to_core_macro(def: &MacroDefinition) -> Result<Macro, String> {
             }
         }
     }
-    Ok(Macro {
-        id: def.id.clone(),
-        name: def.name.clone(),
-        events,
-    })
+    Ok(planned)
 }
 
-/// Plans one macro through the daemon engine using the supplied library for
-/// validation and future nested expansion.
+/// Plans the primary/phases step sequence of one macro.
+///
+/// Legacy callers use this for validation and summary; actual playback compiles
+/// all sequence phases separately in `macro_playback`.
 pub fn plan_macro(
     def: &MacroDefinition,
-    library: &[MacroDefinition],
+    _library: &[MacroDefinition],
 ) -> Result<Vec<PlannedStep>, String> {
-    to_core_macro(def)?;
-    let macros = library
-        .iter()
-        .map(to_core_macro)
-        .collect::<Result<Vec<_>, _>>()?;
-    MacroPlanner::new(macros)
-        .plan(&def.id)
-        .map_err(|err| err.to_string())
+    validate_definition(def)?;
+    let steps = if def.mode == MacroMode::Sequence {
+        def.sequence_phases().on_press
+    } else {
+        def.steps.clone()
+    };
+    compile_steps(&steps)
 }
 
 /// Validates every entry in a candidate library and plans each macro.
@@ -367,6 +463,25 @@ pub fn button_slot(action: MouseAction) -> Option<u8> {
     })
 }
 
+/// Delay policy used while recording physical input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum RecordDelayMode {
+    /// Preserve the real elapsed time between events.
+    #[default]
+    Actual,
+    /// Give every recorded step the same fixed delay in milliseconds.
+    Fixed(u16),
+}
+
+/// Options supplied with a Record request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordOptions {
+    #[serde(default)]
+    pub delay_mode: RecordDelayMode,
+}
+
 /// Result of feeding one passive input event to the recorder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecorderControl {
@@ -374,34 +489,31 @@ pub enum RecorderControl {
     Stop,
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Pending {
-    Key {
-        code: u16,
-        binding: KeyboardBinding,
-        press_ms: u64,
-    },
-    Button {
-        code: u16,
-        action: MouseAction,
-        press_ms: u64,
-    },
-}
-
-/// Converts timestamped key/button presses into macro steps. A pending press is
-/// only committed on release, so a Stop click can be discarded cleanly.
+/// Converts timestamped key/button/scroll events into an ordered macro timeline.
+///
+/// Keys are recorded as explicit Key Down / Key Up pairs so held modifiers and
+/// holds work exactly like the recorded gesture. Mouse buttons are recorded as
+/// click steps and wheel motion as scroll steps.
 #[derive(Debug, Default)]
 pub struct Recorder {
     steps: Vec<MacroStep>,
     skipped: u32,
-    held_modifiers: HashSet<u16>,
-    pending: Option<Pending>,
-    last_press_ms: Option<u64>,
+    /// Key codes currently held down, in recording order.
+    held_keys: Vec<u16>,
+    last_event_ms: Option<u64>,
+    delay_mode: RecordDelayMode,
 }
 
 impl Recorder {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_options(options: RecordOptions) -> Self {
+        Self {
+            delay_mode: options.delay_mode,
+            ..Self::default()
+        }
     }
 
     /// Processes one captured event, returning `Stop` for the reserved Pause key.
@@ -418,18 +530,44 @@ impl Recorder {
                         RecorderControl::Continue
                     };
                 }
-                if is_modifier_code(code) {
+                if let Some(action) = mouse_action_from_evdev(code) {
                     if state == 1 {
-                        self.held_modifiers.insert(code);
-                    } else {
-                        self.held_modifiers.remove(&code);
+                        self.commit(
+                            MacroStep::Button {
+                                action,
+                                delay_ms: 0,
+                            },
+                            event.timestamp_ms,
+                        );
                     }
                     return RecorderControl::Continue;
                 }
+                let Some(key) = lxhub_daemon::evdev::evdev_to_key(code) else {
+                    self.skipped = self.skipped.saturating_add(1);
+                    return RecorderControl::Continue;
+                };
+                let binding = KeyboardBinding::new(KeyModifiers::NONE, key);
                 if state == 1 {
-                    self.on_press(code, event.timestamp_ms);
-                } else {
-                    self.on_release(code);
+                    if !self.held_keys.contains(&code) {
+                        self.held_keys.push(code);
+                        self.commit(
+                            MacroStep::KeyDown {
+                                binding,
+                                delay_ms: 0,
+                            },
+                            event.timestamp_ms,
+                        );
+                    }
+                } else if let Some(position) = self.held_keys.iter().position(|held| *held == code)
+                {
+                    self.held_keys.remove(position);
+                    self.commit(
+                        MacroStep::KeyUp {
+                            binding,
+                            delay_ms: 0,
+                        },
+                        event.timestamp_ms,
+                    );
                 }
             }
             CapturedInputKind::Relative { code, value } => {
@@ -437,7 +575,6 @@ impl Recorder {
                     self.skipped = self.skipped.saturating_add(1);
                     return RecorderControl::Continue;
                 }
-                self.flush_pending();
                 let action = match (code, value.signum()) {
                     (REL_WHEEL, 1) => MouseAction::ScrollUp,
                     (REL_WHEEL, -1) => MouseAction::ScrollDown,
@@ -460,93 +597,46 @@ impl Recorder {
         RecorderControl::Continue
     }
 
-    fn on_press(&mut self, code: u16, timestamp_ms: u64) {
-        if self.pending.is_some() {
-            self.flush_pending();
-        }
-        if let Some(action) = mouse_action_from_evdev(code) {
-            self.pending = Some(Pending::Button {
-                code,
-                action,
-                press_ms: timestamp_ms,
-            });
-            return;
-        }
-        let Some(key) = lxhub_daemon::evdev::evdev_to_key(code) else {
-            self.skipped = self.skipped.saturating_add(1);
-            return;
-        };
-        self.pending = Some(Pending::Key {
-            code,
-            binding: KeyboardBinding::new(self.modifiers(), key),
-            press_ms: timestamp_ms,
-        });
-    }
-
-    fn on_release(&mut self, code: u16) {
-        let matches = match self.pending {
-            Some(Pending::Key { code: pending, .. }) => pending == code,
-            Some(Pending::Button { code: pending, .. }) => pending == code,
-            None => false,
-        };
-        if matches {
-            self.flush_pending();
-        }
-    }
-
-    fn flush_pending(&mut self) {
-        if let Some(pending) = self.pending.take() {
-            let press_ms = match pending {
-                Pending::Key { press_ms, .. } | Pending::Button { press_ms, .. } => press_ms,
-            };
-            let step = match pending {
-                Pending::Key { binding, .. } => MacroStep::Key {
-                    binding,
-                    delay_ms: 0,
-                },
-                Pending::Button { action, .. } => MacroStep::Button {
-                    action,
-                    delay_ms: 0,
-                },
-            };
-            self.commit(step, press_ms);
-        }
-    }
-
-    fn commit(&mut self, step: MacroStep, press_ms: u64) {
-        if let Some(previous_press) = self.last_press_ms {
-            let gap = press_ms.saturating_sub(previous_press).min(u16::MAX as u64) as u16;
+    fn commit(&mut self, mut step: MacroStep, event_ms: u64) {
+        if let Some(previous_ms) = self.last_event_ms {
+            let gap = event_ms.saturating_sub(previous_ms).min(u16::MAX as u64) as u16;
             if let Some(last) = self.steps.last_mut() {
-                last.set_delay_ms(gap);
+                match self.delay_mode {
+                    RecordDelayMode::Actual => last.set_delay_ms(gap),
+                    RecordDelayMode::Fixed(_) => {}
+                }
             }
         }
+        if let RecordDelayMode::Fixed(delay) = self.delay_mode {
+            step.set_delay_ms(delay);
+        }
         self.steps.push(step);
-        self.last_press_ms = Some(press_ms);
+        self.last_event_ms = Some(event_ms);
     }
 
-    fn modifiers(&self) -> KeyModifiers {
-        let has = |code: u16| self.held_modifiers.contains(&code);
-        KeyModifiers::new(
-            has(29) || has(97),
-            has(42) || has(54),
-            has(56) || has(100),
-            has(125) || has(126),
-        )
-    }
-
-    /// Discards any still-pending press and returns the committed steps.
+    /// Releases still-held keys and returns the recorded timeline.
     pub fn finish(&mut self) -> (Vec<MacroStep>, u32) {
-        self.pending = None;
-        self.held_modifiers.clear();
-        self.last_press_ms = None;
+        let held = std::mem::take(&mut self.held_keys);
+        for code in held {
+            if let Some(key) = lxhub_daemon::evdev::evdev_to_key(code) {
+                let now = self
+                    .last_event_ms
+                    .map(|last| last.saturating_add(1))
+                    .unwrap_or(0);
+                self.commit(
+                    MacroStep::KeyUp {
+                        binding: KeyboardBinding::new(KeyModifiers::NONE, key),
+                        delay_ms: 0,
+                    },
+                    now,
+                );
+            }
+        }
+        self.last_event_ms = None;
         let skipped = self.skipped;
         self.skipped = 0;
         (std::mem::take(&mut self.steps), skipped)
     }
-}
-
-fn is_modifier_code(code: u16) -> bool {
-    matches!(code, 29 | 97 | 42 | 54 | 56 | 100 | 125 | 126)
 }
 
 #[cfg(test)]
@@ -582,6 +672,7 @@ mod tests {
                 id: "once".into(),
                 name: "Once".into(),
                 mode: MacroMode::Once,
+                sequence: None,
                 steps: vec![
                     key_step(Key::A, false, 25),
                     MacroStep::Button {
@@ -598,12 +689,14 @@ mod tests {
                 id: "repeat".into(),
                 name: "Repeat".into(),
                 mode: MacroMode::Repeat,
+                sequence: None,
                 steps: vec![key_step(Key::Enter, false, 0)],
             },
             MacroDefinition {
                 id: "toggle".into(),
                 name: "Toggle".into(),
                 mode: MacroMode::Toggle,
+                sequence: None,
                 steps: vec![MacroStep::Button {
                     action: MouseAction::ScrollDown,
                     delay_ms: 5,
@@ -613,6 +706,7 @@ mod tests {
                 id: "seq".into(),
                 name: "Sequence".into(),
                 mode: MacroMode::Sequence,
+                sequence: None,
                 steps: vec![key_step(Key::Escape, true, 65535)],
             },
         ];
@@ -643,6 +737,7 @@ mod tests {
             id: "text".into(),
             name: "Type".into(),
             mode: MacroMode::Once,
+            sequence: None,
             steps: vec![
                 MacroStep::Text {
                     text: "A!".into(),
@@ -665,6 +760,7 @@ mod tests {
             id: "x".into(),
             name: " ".into(),
             mode: MacroMode::Once,
+            sequence: None,
             steps: vec![key_step(Key::A, false, 0)],
         };
         assert!(validate_definition(&def).is_err());
@@ -682,7 +778,7 @@ mod tests {
     }
 
     #[test]
-    fn recorder_combines_chords_records_gaps_and_discards_pending_press() {
+    fn recorder_combines_chords_records_gaps_and_releases_held_keys() {
         let mut recorder = Recorder::new();
         recorder.feed(CapturedInput {
             timestamp_ms: 100,
@@ -705,14 +801,30 @@ mod tests {
         });
         let (steps, skipped) = recorder.finish();
         assert_eq!(skipped, 0);
-        assert_eq!(steps.len(), 1);
-        assert_eq!(steps[0].delay_ms(), 0);
+        assert_eq!(steps.len(), 5);
+        assert_eq!(steps[0].delay_ms(), 10);
         match &steps[0] {
-            MacroStep::Key { binding, .. } => {
+            MacroStep::KeyDown { binding, .. } => assert_eq!(binding.key, Key::LeftCtrl),
+            _ => panic!("expected ctrl key down"),
+        }
+        match &steps[1] {
+            MacroStep::KeyDown { binding, .. } => {
                 assert_eq!(binding.key, Key::C);
-                assert!(binding.modifiers.ctrl);
+                assert_eq!(steps[1].delay_ms(), 30);
             }
-            _ => panic!("expected key step"),
+            _ => panic!("expected C key down"),
+        }
+        match &steps[2] {
+            MacroStep::KeyUp { binding, .. } => assert_eq!(binding.key, Key::C),
+            _ => panic!("expected C key up"),
+        }
+        match &steps[3] {
+            MacroStep::Button { action, .. } => assert_eq!(*action, MouseAction::Left),
+            _ => panic!("expected mouse button step"),
+        }
+        match &steps[4] {
+            MacroStep::KeyUp { binding, .. } => assert_eq!(binding.key, Key::LeftCtrl),
+            _ => panic!("expected ctrl key up release"),
         }
     }
 
@@ -766,6 +878,7 @@ mod tests {
             id: "copy".into(),
             name: "Copy".into(),
             mode: MacroMode::Once,
+            sequence: None,
             steps: vec![key_step(Key::C, true, 20)],
         };
         let planned = plan_macro(&def, std::slice::from_ref(&def)).unwrap();
@@ -776,6 +889,7 @@ mod tests {
             id: "unused".into(),
             name: "Unused".into(),
             mode: MacroMode::Once,
+            sequence: None,
             steps: vec![MacroStep::Key {
                 binding: KeyboardBinding::new(KeyModifiers::NONE, Key::Raw(0x9999)),
                 delay_ms: 0,

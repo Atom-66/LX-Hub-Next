@@ -17,7 +17,7 @@ use crate::automation::{LiveLightingMode, RuleDraft};
 use crate::autostart;
 use crate::desktop;
 use crate::macro_service::{MacroCommand, MacroSender};
-use crate::macros::MacroDraft;
+use crate::macros::{MacroDraft, RecordOptions};
 use crate::messages::Command;
 use crate::update::{UpdateManager, UpdatePreferences, UpdateStatus};
 use crate::view::{AutostartView, BootstrapView};
@@ -278,6 +278,16 @@ pub async fn assign_action(
         layer,
         token,
     })
+}
+
+/// Remove a software macro binding and restore the previous hardware action.
+#[tauri::command]
+pub async fn unbind_macro(
+    button: u8,
+    layer: u8,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::UnassignMacro { button, layer })
 }
 
 /// Rebind one physical button to a keyboard shortcut.
@@ -691,8 +701,17 @@ pub async fn delete_macro(id: String, state: State<'_, MacroChannel>) -> Result<
 
 /// Start passive input recording on the macro service.
 #[tauri::command]
-pub async fn start_macro_recording(state: State<'_, MacroChannel>) -> Result<(), String> {
-    state.send(MacroCommand::StartRecording)
+pub async fn start_macro_recording(
+    options: Option<RecordOptions>,
+    state: State<'_, MacroChannel>,
+) -> Result<(), String> {
+    state.send(MacroCommand::StartRecording(options.unwrap_or_default()))
+}
+
+/// Preview a saved macro once through the playback engine.
+#[tauri::command]
+pub async fn play_macro(id: String, state: State<'_, MacroChannel>) -> Result<(), String> {
+    state.send(MacroCommand::PlayTest(id))
 }
 
 /// Stop passive input recording and emit the captured draft.

@@ -45,7 +45,7 @@ Skrypt jest publiczny i można go przejrzeć przed uruchomieniem pod adresem
 - **HID++ 2.0 / 4.2 transport** — clean-room short (7-byte) and long (20-byte) framing with `IRoot` / `IFeatureSet` discovery and request/response matching.
 - **DPI ruler** — interactive sensitivity-stage editor with draggable glowing nodes across the sensor's full range, default and sniper markers, numeric steppers, and per-stage add/remove/reset controls.
 - **Polling rate** — read and set supported rates through `AdjustableReportRate` (`0x8060`) and extended report rate (`0x8061`), from 125 Hz up to 1000 Hz on most gaming mice and up to 2000 Hz where the descriptor/device supports it.
-- **Assignments & G-Shift** — editable Primary and G-Shift layers covering mouse buttons/clicks, media keys, keyboard combos and hardware DPI/profile actions. Macro action tokens can be stored, but macro playback is not wired yet.
+- **Assignments & G-Shift** — editable Primary and G-Shift layers covering mouse buttons/clicks, media keys, keyboard combos and hardware DPI/profile actions. Software macros can be bound to any physical button on either layer: the application stores the macro binding locally, writes a reserved trigger marker to onboard memory and restores the previous hardware action when the macro is unbound.
 - **Onboard profiles** — read, decode, copy, export, import, auto-initialize empty slots, back up, restore and encode profile formats 2, 3 and 4 (CRC-16/CCITT-FALSE, sector read/write). Exported profiles use a native LX-Hub-Next file, with `.g502profile` import support.
 - **Audio & PipeWire** — 5-band equalizer matching Logitech G HUB's curve (`80 / 240 / 750 / 2200 / 6600 Hz`, bipolar `-12` to `+12 dB`) loaded live into the running PipeWire daemon through `pw-cli` without overwriting user PipeWire configuration. The Equalizer page pairs a live frequency-response chart with draggable bands, an explicit on/off toggle, and a filter chain that routes playback streams from the selected physical sink only while that sink is the system default output; switching the system default to another device, disabling the equalizer, a flat curve, disconnect or exit terminates the `pw-cli` helper, removes the virtual sink and returns active streams to the current default output. Selected sink/source, EQ profile, curve and enabled state are restored after reconnect and app restart. Explicit sink/source routing, playback volume/mute, sidetone, microphone gain/mute and supported auto-sleep controls are available; a `pactl` PipeWire/PulseAudio mixer fallback covers controls not exposed over HID++ and devices without a HID++ interface.
 - **G-series keyboards** — HID++ Game Mode (`0x4522`), G-Keys (`0x8010`), M-Keys (`0x8020`), brightness/effects through `ColorLedEffects` (`0x8070`) and basic per-key RGB through `0x8081`, shown only when the device exposes the capability. Protocol handlers are covered by mock-transport tests; physical-hardware verification varies by model.
@@ -53,7 +53,7 @@ Skrypt jest publiczny i można go przejrzeć przed uruchomieniem pod adresem
 - **Universal device asset manager & live lighting preview** — real Logitech G HUB device renders, button marker metadata and model-specific RGB zone masks drive every visual surface. The app fetches packs at the user's request from the OpenLogi asset mirror (`https://assets.openlogi.org`, validated by size/SHA-256 and image dimensions) into a per-user cache (`$XDG_DATA_HOME/lxhub/assets`) or imports them from a local G HUB installation, serves them offline through a restricted `lxasset://` protocol, and never redistributes them in source or release artifacts. Each RGB zone has an original mask aligned to the physical light guide; the preview paints per-zone colour, brightness, effect and period (off, static, breathing, cycle, wave) at a throttled 30 fps loop, clicking a lit area selects that zone, and SVG/PNG masks scale with the device box so window resizing never drifts. Button pages show real front + side renders with clickable hotspots taken from Logitech's button metadata; keyboards use the same engine on their Lighting page. Devices without physical lighting never show the tab. Settings → Device visuals offers **Refresh asset packs** and **Import** from a local G HUB depot/extracted folder; proxy/offline use is supported after the first sync. Models whose markers or lighting zones still need hardware verification keep `partial` status and are tracked in [`docs/device-assets.md`](docs/device-assets.md).
 - **Localization** — English is the default interface language; Polish is available from a persistent switcher (saved under `lxhub.language`).
 - **Automation & live lighting** — animated effects driven by color wave, DPI state, PipeWire screen/audio sampling and a Valve GSI HTTP server on `127.0.0.1`. Rules can match the GSI game name to switch onboard profiles or lighting; focused-window detection is not wired yet, so process and Steam app ID triggers are schema-only and disabled in the UI.
-- **Macro library, recorder & Button Spy** — local macro library, step editor, key/mouse binding storage, passive input recording and physical-button Button Spy. **Macro playback and input grabbing are not implemented yet**; saved macros and button bindings are not executed by LX-Hub-Next, and uinput injection is not wired to a playback engine.
+- **Macro playback & editor** — the local library stores macros in `$XDG_CONFIG_HOME/lx-hub/macros.json` with backward-compatible legacy step migration. The editor offers all four G HUB playback modes (**No Repeat**, **Repeat While Holding**, **Toggle**, **Sequence** with On Press / While Held / On Release phases), explicit Key Down / Key Up / Key Tap / Mouse Button / Scroll / Delay / Text steps, step reordering and removal, key-combination capture, inline delay editing, delay cleanup, and live recording with actual or fixed delays. Playback runs on a dedicated engine that emits real Linux input events through a virtual `/dev/uinput` device; physical trigger markers from the mouse are grabbed and swallowed so a macro that emits the same button never loops. The **Macro binding** card uses a themed physical-button picker for Primary/G-Shift, shows the currently assigned macro or hardware action, and supports assigning, replacing and unbinding without losing the previous hardware binding. Needs read access to `/dev/input/event*` and write access to `/dev/uinput` (provided by the generated udev rules); the UI reports concrete permission problems and Button Spy highlights pressed buttons.
 - **Automatic updates & notifications** — checks GitHub Releases after startup and every 6 hours in the background, with stable and prerelease channels, a discreet in-app banner and a Settings update card showing current/available versions, release notes and download/install progress. Settings control automatic checking, downloading and installing; downloads are cancellable and verified. AppImage installs use the signed Tauri Updater (minisign signatures, cached package, atomic replace, previous-AppImage backup and rollback); official Arch/Deb/RPM packages installed by the one-command installer download the release package, verify its SHA-256 checksum and format, and install it through `pkexec` plus the system package manager (`pacman`/`apt-get`/`dnf`), showing clear progress/errors and the exact manual command; AUR/source installs show the package-manager command instead of bypassing it. Optional freedesktop desktop notifications via D-Bus announce profile and DPI stage changes.
 - **Diagnostics** — privacy-safe hardware / HID++ / udev report with one-click copy; no serial numbers or raw descriptor dumps.
 - **Modular TOML descriptors** — devices live in `devices/*.toml` (mice), `devices/audio/*.toml` (audio) and `devices/keyboards/*.toml` (keyboards); add a supported model without touching core code.
@@ -167,9 +167,9 @@ curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall
 curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall --purge
 
 # Manual package links (verified by SHA256SUMS.txt and its Ed25519 signature)
-sudo apt install ./LX-Hub-Next_0.9.2_amd64.deb
-sudo dnf install ./LX-Hub-Next-0.9.2-1.x86_64.rpm
-chmod +x LX-Hub-Next_0.9.2_amd64.AppImage && ./LX-Hub-Next_0.9.2_amd64.AppImage
+sudo apt install ./LX-Hub-Next_0.10.0_amd64.deb
+sudo dnf install ./LX-Hub-Next-0.10.0-1.x86_64.rpm
+chmod +x LX-Hub-Next_0.10.0_amd64.AppImage && ./LX-Hub-Next_0.10.0_amd64.AppImage
 ```
 
 The public installer script is readable before running at
@@ -235,14 +235,31 @@ Headless verification commands are available for automation:
 
 ## udev setup
 
-HID++ access needs read/write permission on the matching `hidraw*` nodes. The generated rule set in [`udev/70-lx-hub.rules`](udev/70-lx-hub.rules) is scoped strictly to the VID/PIDs declared across `devices/**/*.toml` — mice, audio devices and keyboards — so unrelated HID hardware is never touched:
+HID++ access needs read/write permission on the matching `hidraw*` nodes. Macro
+playback and recording additionally need read access to the matching
+`/dev/input/event*` nodes (to observe Button Spy/recording and grab reserved
+trigger markers) and write access to `/dev/uinput` (to create the virtual
+keyboard/mouse used for playback). The generated rule set in
+[`udev/70-lx-hub.rules`](udev/70-lx-hub.rules) covers `hidraw*`, `event*` and
+`uinput`, scoped to the VID/PIDs declared across `devices/**/*.toml` — mice,
+audio devices and keyboards — so unrelated hardware is never touched. Install
+it and make sure your user can use the nodes (the rule grants the `input`
+group and `uaccess`; membership in `input` or an active logind session
+provides access):
 
 ```bash
 sudo install -Dm644 udev/70-lx-hub.rules /etc/udev/rules.d/70-lx-hub.rules
 sudo udevadm control --reload-rules
 sudo udevadm trigger
 # Replug the device (or log out/in) to apply the new group and uaccess permissions.
+# If your session still lacks uaccess, add yourself to the input group:
+sudo usermod -aG input "$USER"
 ```
+
+If `/dev/uinput` or the mouse event node is still unreadable/unwritable, the
+Macros page shows the concrete error and explains which permission is missing;
+macros still save/load, but button-triggered playback and recording stay
+disabled until access is granted.
 
 ## CLI examples
 

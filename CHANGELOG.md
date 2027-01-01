@@ -6,6 +6,50 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2027-01-01
+
+### Added
+
+- Macro playback engine: saved macros now execute for real through a dedicated
+  playback thread that creates a virtual Linux input device via `/dev/uinput`
+  and emits key down/up, shortcut, mouse button, scroll, delay and text events.
+  All four Logitech G HUB-style modes are supported: **No Repeat**, **Repeat
+  While Holding**, **Toggle** and **Sequence** (On Press / While Held / On
+  Release phases).
+- Physical button trigger path: binding a macro writes a reserved keyboard
+  marker into the onboard profile, the input listener grabs the matching
+  Logitech `/dev/input/event*` node, swallows the marker and forwards all other
+  input through a virtual proxy device so the mouse keeps working and a macro
+  that emits the same button can never create an input feedback loop.
+- Persistent macro-to-button bindings stored in
+  `$XDG_CONFIG_HOME/lx-hub/macro-bindings.json` per model, profile slot, button
+  and Primary/G-Shift layer. Unbinding restores the previous hardware action
+  instead of leaving a dead button.
+- Rebuilt macro editor and recorder: explicit Key Tap / Key Down / Key Up /
+  Mouse Button / Scroll / Delay / Text steps, step reordering and removal, key
+  combination capture, inline delay editing, delay cleanup, live recording with
+  either real recorded delays or a fixed delay, and inline validation before
+  saving.
+- The **Macro binding** card now offers a themed physical-button picker for
+  Primary and G-Shift, shows the currently assigned macro or hardware action,
+  supports assigning, replacing and unbinding, and highlights Button Spy
+  presses. Playback readiness and concrete `/dev/input`/`/dev/uinput`
+  permission problems are shown in the Macros page; the generated udev rule now
+  covers `event*` nodes for supported devices and marks `uinput` with `uaccess`.
+
+### Fixed
+
+- Macro keys outside the original limited set (Insert/Delete/Home/End/Page
+  Up/Page Down/Pause/Print Screen, keypad keys, F13–F24 and nav/editing keys)
+  are now mapped from HID usages to Linux evdev codes, and the virtual uinput
+  device declares the full key range, so recorded shortcuts and sequences
+  actually replay correctly.
+- Input capture ignores LX-Hub-Next's own virtual devices and the macro
+  playback device, preventing recording/Button Spy feedback loops.
+- Existing macro libraries remain compatible: legacy step kinds still load,
+  legacy sequence macros use their steps as the On Press phase, and unknown
+  libraries remain untouched when malformed.
+
 ## [0.9.2] - 2026-12-26
 
 ### Fixed

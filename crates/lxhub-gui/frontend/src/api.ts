@@ -10,6 +10,7 @@ import type {
   KeyModifiers,
   LiveLightingMode,
   MacroDraft,
+  RecordOptions,
   RuleDraft,
   UiEvent,
   UpdatePreferences,
@@ -193,8 +194,12 @@ export const api = {
   listMacros: () => invoke<void>("list_macros"),
   saveMacro: (draft: MacroDraft) => invoke<void>("save_macro", { draft }),
   deleteMacro: (id: string) => invoke<void>("delete_macro", { id }),
-  startMacroRecording: () => invoke<void>("start_macro_recording"),
+  startMacroRecording: (options: RecordOptions) =>
+    invoke<void>("start_macro_recording", { options }),
   stopMacroRecording: () => invoke<void>("stop_macro_recording"),
+  playMacro: (id: string) => invoke<void>("play_macro", { id }),
+  unbindMacro: (button: number, layer: number) =>
+    invoke<void>("unbind_macro", { button, layer }),
   setButtonSpyEnabled: (enabled: boolean) =>
     invoke<void>("set_button_spy_enabled", { enabled }),
 

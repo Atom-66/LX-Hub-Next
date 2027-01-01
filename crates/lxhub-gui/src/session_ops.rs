@@ -11,6 +11,7 @@ use lxhub_hidpp::features::smart_shift::{SmartShiftMode, SmartShiftState};
 use lxhub_hidpp::{HidppDevice, HidrawTransport};
 
 use crate::actions::token_to_action;
+use crate::macro_bindings::{MacroBindingEntry, MacroBindingStore};
 use crate::session::Session;
 use crate::session_probe::profile_name;
 
@@ -129,6 +130,11 @@ impl Session {
 
     /// Writes one binding into the primary (`layer == 0`) or G-Shift (`layer == 1`)
     /// table and mirrors both tables back into the snapshot.
+    ///
+    /// Software macro actions are stored in the local macro binding table while
+    /// onboard memory receives a reserved keyboard trigger marker. Assigning a
+    /// regular action removes the macro entry; `clear_macro_binding` restores
+    /// the hardware action that was active before the macro was assigned.
     fn assign_binding(
         &mut self,
         button: u8,
@@ -145,10 +151,39 @@ impl Session {
         if button == 0 || button > self.snapshot.capabilities.button_count {
             return Err(format!("button {button} is out of range"));
         }
+        let model_id = self.snapshot.model_id.clone();
+        let profile_slot = self.snapshot.active_profile_slot;
+        let mut store = MacroBindingStore::load_default();
         let profile = self
             .active_profile
             .as_mut()
             .ok_or("no active profile is loaded")?;
+        let existing_binding = {
+            let list = if layer == 0 {
+                &profile.buttons
+            } else {
+                &profile.gshift_buttons
+            };
+            list.iter()
+                .find(|assignment| assignment.button == button)
+                .map(|assignment| assignment.action.clone())
+        };
+        let macro_id = match &action {
+            ButtonAction::Macro(id) => Some(id.clone()),
+            _ => None,
+        };
+        let previous = if macro_id.is_some() {
+            store
+                .get(&model_id, profile_slot, button, layer)
+                .and_then(|entry| entry.previous.clone())
+                .or_else(|| {
+                    existing_binding
+                        .clone()
+                        .filter(|current| !matches!(current, ButtonAction::Macro(_)))
+                })
+        } else {
+            None
+        };
         let assignments = if layer == 0 {
             &mut profile.buttons
         } else {
@@ -156,7 +191,7 @@ impl Session {
         };
         assignments.retain(|assignment| assignment.button != button);
         if action != ButtonAction::Disabled {
-            assignments.push(ButtonAssignment::new(button, action));
+            assignments.push(ButtonAssignment::new(button, action.clone()));
         }
         assignments.sort_by_key(|assignment| assignment.button);
         let to_write = profile.clone();
@@ -168,14 +203,42 @@ impl Session {
         self.hidpp()?
             .write_profile(format, sector, size, &to_write)
             .map_err(|err| err.to_string())?;
+        if let Some(macro_id) = macro_id {
+            store.set(MacroBindingEntry {
+                model_id,
+                profile_slot,
+                button,
+                layer,
+                macro_id,
+                previous,
+            });
+        } else {
+            store.remove(&model_id, profile_slot, button, layer);
+        }
+        store.save_default()?;
         self.snapshot.buttons = to_write.buttons.clone();
         self.snapshot.gshift_buttons = to_write.gshift_buttons.clone();
         Ok(())
     }
 
+    /// Removes a macro binding and restores the hardware action it replaced
+    /// (or disables the slot when no previous action was recorded).
+    pub fn clear_macro_binding(&mut self, button: u8, layer: u8) -> Result<(), String> {
+        let model_id = self.snapshot.model_id.clone();
+        let profile_slot = self.snapshot.active_profile_slot;
+        let store = MacroBindingStore::load_default();
+        let previous = store
+            .get(&model_id, profile_slot, button, layer)
+            .and_then(|entry| entry.previous.clone())
+            .unwrap_or(ButtonAction::Disabled);
+        self.assign_binding(button, layer, previous)
+    }
+
     pub fn read_all_profiles(&mut self) -> Result<Vec<Profile>, String> {
         let format = self.profile_format;
         let size = self.sector_size;
+        let model_id = self.snapshot.model_id.clone();
+        let store = MacroBindingStore::load_default();
         let mut profiles = Vec::new();
         if self.active_read_only {
             let entries = self.factory_directory.clone();
@@ -189,6 +252,12 @@ impl Session {
                 });
                 if let Ok(mut profile) = profile {
                     profile.index = slot as u8;
+                    crate::macro_bindings::apply_macro_bindings(
+                        &mut profile,
+                        &store,
+                        &model_id,
+                        slot as u8,
+                    );
                     profiles.push(profile);
                 }
             }
@@ -206,6 +275,12 @@ impl Session {
                 });
                 if let Ok(mut profile) = profile {
                     profile.index = slot as u8;
+                    crate::macro_bindings::apply_macro_bindings(
+                        &mut profile,
+                        &store,
+                        &model_id,
+                        slot as u8,
+                    );
                     profiles.push(profile);
                 }
             }
@@ -246,6 +321,13 @@ impl Session {
             .read_profile(format, sector, size)
             .map_err(|err| err.to_string())?;
         profile.index = slot;
+        let store = MacroBindingStore::load_default();
+        crate::macro_bindings::apply_macro_bindings(
+            &mut profile,
+            &store,
+            &self.snapshot.model_id,
+            slot,
+        );
         self.active_sector = Some(sector);
         self.active_profile = Some(profile.clone());
         self.snapshot.active_profile_slot = slot;

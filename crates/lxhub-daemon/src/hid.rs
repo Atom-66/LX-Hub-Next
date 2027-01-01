@@ -33,10 +33,39 @@ pub fn hid_usage_to_evdev(usage: u16) -> Option<u16> {
         0x3A..=0x43 => Some(59 + (usage - 0x3A)),
         0x44 => Some(87),
         0x45 => Some(88),
+        0x46 => Some(99),
+        0x47 => Some(70),
+        0x48 => Some(119),
+        0x49 => Some(110),
+        0x4A => Some(102),
+        0x4B => Some(104),
+        0x4C => Some(111),
+        0x4D => Some(107),
+        0x4E => Some(109),
         0x4F => Some(106),
         0x50 => Some(105),
         0x51 => Some(108),
         0x52 => Some(103),
+        0x53 => Some(69),
+        0x54 => Some(98),
+        0x55 => Some(55),
+        0x56 => Some(74),
+        0x57 => Some(78),
+        0x58 => Some(96),
+        0x59 => Some(79),
+        0x5A => Some(80),
+        0x5B => Some(81),
+        0x5C => Some(75),
+        0x5D => Some(76),
+        0x5E => Some(77),
+        0x5F => Some(71),
+        0x60 => Some(72),
+        0x61 => Some(73),
+        0x62 => Some(82),
+        0x63 => Some(83),
+        0x65 => Some(127),
+        0x67 => Some(117),
+        0x68..=0x73 => Some(183 + (usage - 0x68)),
         0xE0 => Some(29),
         0xE1 => Some(42),
         0xE2 => Some(56),
@@ -68,6 +97,22 @@ mod tests {
         assert_eq!(hid_usage_to_evdev(0x43), Some(68)); // F10
         assert_eq!(hid_usage_to_evdev(0x44), Some(87)); // F11
         assert_eq!(hid_usage_to_evdev(0x45), Some(88)); // F12
+        assert_eq!(hid_usage_to_evdev(0x68), Some(183)); // F13
+        assert_eq!(hid_usage_to_evdev(0x73), Some(194)); // F24
+        assert_eq!(hid_usage_to_evdev(0x59), Some(79)); // Keypad 1
+        assert_eq!(hid_usage_to_evdev(0x49), Some(110)); // Insert
+        assert_eq!(hid_usage_to_evdev(0x4C), Some(111)); // Delete
+    }
+
+    #[test]
+    fn every_macro_marker_usage_maps_to_a_distinct_linux_key() {
+        let mut codes = std::collections::HashSet::new();
+        for usage in lxhub_core::MARKER_USAGES {
+            let code = hid_usage_to_evdev(usage)
+                .unwrap_or_else(|| panic!("marker usage 0x{usage:02X} must map to evdev"));
+            assert!(codes.insert(code), "duplicate evdev code {code}");
+        }
+        assert_eq!(codes.len(), lxhub_core::MARKER_USAGES.len());
     }
 
     #[test]

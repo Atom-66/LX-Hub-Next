@@ -3,7 +3,42 @@
 //! The GUI never hardcodes per-model mouse geometry: hotspots are derived from
 //! `button_count` alone so any `devices/*.toml` entry renders sensibly.
 
-use lxhub_core::{ButtonAction, Key, KeyboardBinding, MediaKey, MouseAction};
+use lxhub_core::{
+    ButtonAction, ButtonAssignment, Key, KeyboardBinding, MediaKey, MouseAction,
+    macro_marker_binding,
+};
+
+use crate::macro_service::MacroTrigger;
+
+/// Builds worker trigger bindings for every macro-bound physical button in both
+/// Primary and G-Shift layers. The evdev key code is derived from the reserved
+/// marker binding written to onboard memory.
+pub fn macro_triggers_from_bindings(
+    buttons: &[ButtonAssignment],
+    gshift_buttons: &[ButtonAssignment],
+) -> Vec<MacroTrigger> {
+    let mut triggers = Vec::new();
+    for (layer, assignments) in [(0u8, buttons), (1u8, gshift_buttons)] {
+        for assignment in assignments {
+            let ButtonAction::Macro(macro_id) = &assignment.action else {
+                continue;
+            };
+            let Some(marker) = macro_marker_binding(assignment.button, layer) else {
+                continue;
+            };
+            let Some(key_code) = lxhub_daemon::evdev::key_to_evdev(marker.key) else {
+                continue;
+            };
+            triggers.push(MacroTrigger {
+                key_code,
+                macro_id: macro_id.clone(),
+            });
+        }
+    }
+    triggers.sort_by_key(|trigger| trigger.key_code);
+    triggers.dedup_by_key(|trigger| trigger.key_code);
+    triggers
+}
 
 /// One assignable action option offered by the picker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -576,6 +611,30 @@ mod tests {
             "raw(86) must never be exposed as a debug value"
         );
         assert!(!action_label(&ButtonAction::Keyboard(plus)).contains("Raw("));
+    }
+
+    #[test]
+    fn macro_triggers_map_each_layer_to_its_reserved_evdev_marker() {
+        let buttons = vec![
+            ButtonAssignment::new(5, ButtonAction::Macro("copy".into())),
+            ButtonAssignment::new(4, ButtonAction::Mouse(lxhub_core::MouseAction::Back)),
+        ];
+        let gshift = vec![ButtonAssignment::new(5, ButtonAction::Macro("paste".into()))];
+        let triggers = macro_triggers_from_bindings(&buttons, &gshift);
+        assert_eq!(triggers.len(), 2);
+        let primary_marker = lxhub_core::macro_marker_binding(5, 0).unwrap();
+        let gshift_marker = lxhub_core::macro_marker_binding(5, 1).unwrap();
+        let primary_code = lxhub_daemon::evdev::key_to_evdev(primary_marker.key).unwrap();
+        let gshift_code = lxhub_daemon::evdev::key_to_evdev(gshift_marker.key).unwrap();
+        assert_ne!(primary_code, gshift_code, "layers must use distinct markers");
+        assert_eq!(
+            triggers.iter().find(|t| t.macro_id == "copy").unwrap().key_code,
+            primary_code
+        );
+        assert_eq!(
+            triggers.iter().find(|t| t.macro_id == "paste").unwrap().key_code,
+            gshift_code
+        );
     }
 
     #[test]

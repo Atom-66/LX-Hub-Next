@@ -11,10 +11,12 @@ use lxhub_core::DeviceCategory;
 use lxhub_devices::DeviceRegistry;
 use lxhub_hidpp::{CancelSignal, CancelToken, HidrawDeviceInfo, LOGITECH_VID, discover_devices};
 
+use crate::actions::macro_triggers_from_bindings;
 use crate::audio::AudioControl;
 use crate::audio_events::AudioEventWatcher;
 use crate::automation::{AutomationManager, DeviceState, LightingFrame};
 use crate::backup;
+use crate::macro_service::{MacroCommand, MacroSender, MacroTrigger};
 use crate::messages::{Command, DeviceEntry, Event};
 use crate::report::{FeatureLine, KNOWN_FEATURES, ReportInput, build_report};
 use crate::session::Session;
@@ -38,6 +40,7 @@ pub fn spawn_worker(
     tx: Sender<Command>,
     emitter: Emitter,
     cancel: CancelSignal,
+    macro_tx: Option<MacroSender>,
 ) -> Option<JoinHandle<()>> {
     // Opt-in virtual device for hardware-less previews and UI tests.
     // `LXHUB_DEMO_DEVICE=<model-id>` (or `1` for the default model, G502 X PLUS)
@@ -68,11 +71,11 @@ pub fn spawn_worker(
         });
     if let Some(model) = demo_model {
         let model = if model == "1" { String::new() } else { model };
-        return crate::demo::spawn_worker(rx, emitter, model);
+        return crate::demo::spawn_worker(rx, emitter, model, macro_tx);
     }
     std::thread::Builder::new()
         .name("lxhub-hidpp".into())
-        .spawn(move || Worker::new(emitter, tx, cancel).run(rx))
+        .spawn(move || Worker::new(emitter, tx, cancel, macro_tx).run(rx))
         .ok()
 }
 
@@ -94,6 +97,8 @@ struct Worker {
     automation_lighting_driven: bool,
     last_devices: Option<Vec<DeviceEntry>>,
     cmd_tx: Sender<Command>,
+    macro_tx: Option<MacroSender>,
+    last_macro_triggers: Vec<MacroTrigger>,
     asset_attempts: HashSet<String>,
     next_retry: Instant,
     retry_delay: Duration,
@@ -101,7 +106,12 @@ struct Worker {
 }
 
 impl Worker {
-    fn new(emitter: Emitter, tx: Sender<Command>, cancel: CancelSignal) -> Self {
+    fn new(
+        emitter: Emitter,
+        tx: Sender<Command>,
+        cancel: CancelSignal,
+        macro_tx: Option<MacroSender>,
+    ) -> Self {
         let automation = AutomationManager::new(crate::audio::config_dir(), tx.clone());
         Self {
             emitter,
@@ -115,6 +125,8 @@ impl Worker {
             automation_lighting_driven: false,
             last_devices: None,
             cmd_tx: tx,
+            macro_tx,
+            last_macro_triggers: Vec::new(),
             asset_attempts: HashSet::new(),
             next_retry: Instant::now(),
             retry_delay: Duration::from_secs(1),
@@ -177,10 +189,36 @@ impl Worker {
                 }
                 Ok(Command::Shutdown) | Err(_) => {
                     self.automation.stop();
+                    self.publish_macro_triggers(Vec::new());
                     return;
                 }
                 Ok(command) => self.handle(command),
             }
+            self.sync_macro_triggers();
+        }
+    }
+
+    fn sync_macro_triggers(&mut self) {
+        let triggers = self
+            .session
+            .as_ref()
+            .map(|session| {
+                macro_triggers_from_bindings(
+                    &session.snapshot.buttons,
+                    &session.snapshot.gshift_buttons,
+                )
+            })
+            .unwrap_or_default();
+        self.publish_macro_triggers(triggers);
+    }
+
+    fn publish_macro_triggers(&mut self, triggers: Vec<MacroTrigger>) {
+        if triggers == self.last_macro_triggers {
+            return;
+        }
+        self.last_macro_triggers = triggers.clone();
+        if let Some(sender) = &self.macro_tx {
+            let _ = sender.send(MacroCommand::SetTriggers(triggers));
         }
     }
 
@@ -431,6 +469,11 @@ impl Worker {
             } => self.with_session(Some("Button shortcut saved"), |session| {
                 session.assign_keybind(button, layer, binding)
             }),
+            Command::UnassignMacro { button, layer } => {
+                self.with_session(Some("Macro binding removed"), |session| {
+                    session.clear_macro_binding(button, layer)
+                })
+            }
             Command::ActivateProfile(slot) => self
                 .with_session(Some("Profile activated"), |session| {
                     session.activate_profile(slot)
@@ -1500,7 +1543,7 @@ mod tests {
     #[test]
     fn switching_from_headset_to_mouse_keeps_equalizer_and_live_graph() {
         let (tx, _rx) = std::sync::mpsc::channel();
-        let mut worker = Worker::new(Box::new(|_| {}), tx, CancelSignal::new());
+        let mut worker = Worker::new(Box::new(|_| {}), tx, CancelSignal::new(), None);
         let mut audio = AudioControl::new(0x0aaa, eq_caps(), false);
         audio.config_dir = None;
         audio.apply_preset("bass").unwrap();
@@ -1544,6 +1587,7 @@ mod tests {
             Box::new(move |event| captured.lock().unwrap().push(event)),
             tx,
             CancelSignal::new(),
+            None,
         );
         let mut audio = AudioControl::new(0x0aaa, eq_caps(), false);
         audio.config_dir = None;
@@ -1596,6 +1640,7 @@ mod tests {
             Box::new(move |event| captured.lock().unwrap().push(event)),
             tx,
             CancelSignal::new(),
+            None,
         );
         worker.session = Some(session_with("/dev/hidraw0", None));
 

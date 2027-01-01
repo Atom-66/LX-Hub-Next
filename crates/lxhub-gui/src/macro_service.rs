@@ -4,19 +4,26 @@
 //! with the HID++ worker. Passive input capture only runs while recording or
 //! Button Spy is active and communicates over channels; it never grabs devices.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Mutex, RwLock};
 use std::thread::JoinHandle;
-use std::time::Duration;
 
 use serde::Serialize;
 
-use lxhub_daemon::evdev::{InputCapture, InputDeviceError, open_input_capture};
+use lxhub_daemon::evdev::{InputCapture, InputDeviceError};
 
+use crate::macro_input::{
+    ListenerEvent, ListenerStatus, TriggerKeys, run_listener as run_input_listener,
+};
+use crate::macro_playback::{
+    CompiledMacro, PlayerCommand, PlayerHandle, PlayerNotice, UinputSink, start_player,
+};
 use crate::macros::{
-    MacroDefinition, MacroDraft, MacroStep, Recorder, RecorderControl, button_slot,
+    MacroDefinition, MacroDraft, MacroStep, RecordOptions, Recorder, RecorderControl, button_slot,
     default_library_path, is_injectable_button, load_library, save_library, validate_library,
 };
 
@@ -39,6 +46,18 @@ pub struct MacroUinputStatus {
     pub message: Option<String>,
 }
 
+/// Playback readiness and trigger binding pipeline state shown in the UI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MacroTriggerStatus {
+    /// True when every bound macro can be played (input readable, uinput
+    /// writable and the physical Logitech device grabbed).
+    pub ready: bool,
+    pub grab_active: bool,
+    pub bound_triggers: usize,
+    pub message: Option<String>,
+}
+
 /// Snapshot of the whole macro subsystem pushed to the frontend.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,8 +67,17 @@ pub struct MacroState {
     pub spy_enabled: bool,
     pub input: MacroInputStatus,
     pub uinput: MacroUinputStatus,
+    pub trigger: MacroTriggerStatus,
     pub error: Option<String>,
     pub library_locked: bool,
+}
+
+/// One macro trigger binding sent by the device worker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MacroTrigger {
+    /// Linux evdev key code of the reserved marker emitted by the button.
+    pub key_code: u16,
+    pub macro_id: String,
 }
 
 /// Internal events projected to `UiEvent` by the view layer.
@@ -77,9 +105,11 @@ pub enum MacroCommand {
     List,
     SaveMacro(MacroDraft),
     DeleteMacro(String),
-    StartRecording,
+    StartRecording(RecordOptions),
     StopRecording,
     SetButtonSpyEnabled(bool),
+    SetTriggers(Vec<MacroTrigger>),
+    PlayTest(String),
     Shutdown,
 }
 
@@ -99,8 +129,8 @@ enum ServiceInput {
 
 enum CaptureMessage {
     Input(lxhub_daemon::evdev::CapturedInput),
-    Status(MacroInputStatus),
-    Failed(String),
+    Trigger { key_code: u16, pressed: bool },
+    Status(ListenerStatus),
 }
 
 /// Cloneable sender stored in Tauri managed state.
@@ -164,7 +194,7 @@ pub(crate) fn public_input_status(capture: &InputCapture) -> MacroInputStatus {
 }
 
 fn probe_input_status() -> MacroInputStatus {
-    let capture = open_input_capture();
+    let capture = lxhub_daemon::evdev::open_input_capture_filtered(&[], true);
     public_input_status(&capture)
 }
 
@@ -178,6 +208,7 @@ fn probe_uinput_capability() -> Result<(), String> {
     Err("uinput is only available on Linux".into())
 }
 
+#[cfg(test)]
 fn unavailable_input(message: impl Into<String>) -> MacroInputStatus {
     MacroInputStatus {
         available: false,
@@ -204,12 +235,19 @@ struct MacroRuntime {
     spy_enabled: bool,
     input: MacroInputStatus,
     uinput: MacroUinputStatus,
+    triggers: Vec<MacroTrigger>,
+    trigger_keys: TriggerKeys,
+    grab_active: bool,
+    trigger_error: Option<String>,
     recorder: Recorder,
     next_id: u64,
+    test_request: u64,
     capture_stop: Option<Arc<AtomicBool>>,
     capture_handle: Option<JoinHandle<()>>,
     generation: u64,
-    emitter: MacroEmitter,
+    player: Option<PlayerHandle>,
+    player_handle: Option<JoinHandle<()>>,
+    emitter: Arc<Mutex<MacroEmitter>>,
     input_probe: InputProbe,
     uinput_probe: UinputProbe,
 }
@@ -225,6 +263,8 @@ impl MacroRuntime {
             Ok(macros) => (macros, None, false),
             Err(err) => (Vec::new(), Some(err), true),
         };
+        let emitter: Arc<Mutex<MacroEmitter>> = Arc::new(Mutex::new(emitter));
+        let (player, player_handle) = spawn_runtime_player(emitter.clone());
         Self {
             path: Some(path),
             macros,
@@ -240,11 +280,18 @@ impl MacroRuntime {
                 },
                 Err(err) => unavailable_uinput(err),
             },
+            triggers: Vec::new(),
+            trigger_keys: Arc::new(RwLock::new(HashSet::new())),
+            grab_active: false,
+            trigger_error: None,
             recorder: Recorder::new(),
             next_id: 1,
+            test_request: 0,
             capture_stop: None,
             capture_handle: None,
             generation: 0,
+            player,
+            player_handle,
             emitter,
             input_probe,
             uinput_probe,
@@ -265,6 +312,8 @@ impl MacroRuntime {
             },
             Err(err) => unavailable_uinput(err),
         };
+        let emitter: Arc<Mutex<MacroEmitter>> = Arc::new(Mutex::new(emitter));
+        let (player, player_handle) = spawn_runtime_player(emitter.clone());
         Self {
             path: None,
             macros: Vec::new(),
@@ -274,11 +323,18 @@ impl MacroRuntime {
             spy_enabled: false,
             input,
             uinput,
+            triggers: Vec::new(),
+            trigger_keys: Arc::new(RwLock::new(HashSet::new())),
+            grab_active: false,
+            trigger_error: None,
             recorder: Recorder::new(),
             next_id: 1,
+            test_request: 0,
             capture_stop: None,
             capture_handle: None,
             generation: 0,
+            player,
+            player_handle,
             emitter,
             input_probe,
             uinput_probe,
@@ -286,7 +342,9 @@ impl MacroRuntime {
     }
 
     fn emit(&self, event: MacroEvent) {
-        (self.emitter)(event);
+        if let Ok(emitter) = self.emitter.lock() {
+            emitter(event);
+        }
     }
 
     fn toast(&self, message: impl Into<String>, error: bool) {
@@ -303,8 +361,42 @@ impl MacroRuntime {
             spy_enabled: self.spy_enabled,
             input: self.input.clone(),
             uinput: self.uinput.clone(),
+            trigger: self.trigger_status(),
             error: self.error.clone(),
             library_locked: self.locked,
+        }
+    }
+
+    fn trigger_status(&self) -> MacroTriggerStatus {
+        let bound_triggers = self.triggers.len();
+        let ready = bound_triggers > 0
+            && self.uinput.available
+            && self.input.available
+            && self.grab_active;
+        let message = if bound_triggers == 0 {
+            None
+        } else if !self.uinput.available {
+            self.uinput.message.clone().or_else(|| {
+                Some("Input injection requires /dev/uinput access".into())
+            })
+        } else if !self.input.available {
+            self.input.message.clone().or_else(|| {
+                Some("Physical trigger input is not readable".into())
+            })
+        } else if !self.grab_active {
+            self.trigger_error.clone().or_else(|| {
+                Some(
+                    "The Logitech input device could not be grabbed for macro triggers".into(),
+                )
+            })
+        } else {
+            self.trigger_error.clone()
+        };
+        MacroTriggerStatus {
+            ready,
+            grab_active: self.grab_active,
+            bound_triggers,
+            message,
         }
     }
 
@@ -329,6 +421,15 @@ impl MacroRuntime {
         self.capture_stop.is_some()
     }
 
+    fn sync_trigger_keys(&self) {
+        if let Ok(mut keys) = self.trigger_keys.write() {
+            keys.clear();
+            for trigger in &self.triggers {
+                keys.insert(trigger.key_code);
+            }
+        }
+    }
+
     fn ensure_listener(&mut self, tx: &Sender<ServiceInput>) -> Result<(), String> {
         if self.listener_active() {
             return Ok(());
@@ -338,9 +439,23 @@ impl MacroRuntime {
         let stop = Arc::new(AtomicBool::new(false));
         let sender = tx.clone();
         let stop_thread = stop.clone();
+        let keys = self.trigger_keys.clone();
+        let send: Arc<dyn Fn(ListenerEvent) + Send + Sync> = Arc::new(move |event| {
+            let message = match event {
+                ListenerEvent::Input(input) => CaptureMessage::Input(input),
+                ListenerEvent::Trigger { key_code, pressed } => {
+                    CaptureMessage::Trigger { key_code, pressed }
+                }
+                ListenerEvent::Status(status) => CaptureMessage::Status(status),
+            };
+            let _ = sender.send(ServiceInput::Capture {
+                generation,
+                message,
+            });
+        });
         match std::thread::Builder::new()
             .name("lxhub-input-spy".into())
-            .spawn(move || run_listener(sender, generation, stop_thread))
+            .spawn(move || run_input_listener(send, stop_thread, keys))
         {
             Ok(handle) => {
                 self.capture_stop = Some(stop);
@@ -364,6 +479,18 @@ impl MacroRuntime {
             let _ = handle.join();
         }
         self.generation = self.generation.wrapping_add(1);
+        self.grab_active = false;
+    }
+
+    fn stop_player(&mut self) {
+        if let Some(player) = &self.player {
+            let _ = player.send(PlayerCommand::StopAll);
+            let _ = player.send(PlayerCommand::Shutdown);
+        }
+        self.player = None;
+        if let Some(handle) = self.player_handle.take() {
+            let _ = handle.join();
+        }
     }
 
     fn run(&mut self, rx: Receiver<ServiceInput>, tx: Sender<ServiceInput>) {
@@ -373,6 +500,7 @@ impl MacroRuntime {
             match message {
                 ServiceInput::Command(MacroCommand::Shutdown) => {
                     self.stop_listener();
+                    self.stop_player();
                     return;
                 }
                 ServiceInput::Command(command) => self.handle_command(command, &tx),
@@ -387,20 +515,121 @@ impl MacroRuntime {
             }
         }
         self.stop_listener();
+        self.stop_player();
     }
 
     fn handle_command(&mut self, command: MacroCommand, tx: &Sender<ServiceInput>) {
         match command {
-            MacroCommand::Shutdown => self.stop_listener(),
+            MacroCommand::Shutdown => {
+                self.stop_listener();
+                self.stop_player();
+            }
             MacroCommand::List => {
                 self.refresh_probes();
                 self.publish();
             }
             MacroCommand::SaveMacro(draft) => self.save_macro(draft),
             MacroCommand::DeleteMacro(id) => self.delete_macro(&id),
-            MacroCommand::StartRecording => self.start_recording(tx),
+            MacroCommand::StartRecording(options) => self.start_recording(tx, options),
             MacroCommand::StopRecording => self.stop_recording(),
             MacroCommand::SetButtonSpyEnabled(enabled) => self.set_spy_enabled(enabled, tx),
+            MacroCommand::SetTriggers(triggers) => self.set_triggers(triggers, tx),
+            MacroCommand::PlayTest(id) => self.play_test(&id),
+        }
+    }
+
+    fn set_triggers(&mut self, triggers: Vec<MacroTrigger>, tx: &Sender<ServiceInput>) {
+        self.triggers = triggers;
+        self.sync_trigger_keys();
+        if !self.triggers.is_empty() {
+            if let Err(err) = self.ensure_listener(tx) {
+                self.toast(err, true);
+            }
+        } else if !self.recording && !self.spy_enabled {
+            self.stop_listener();
+        }
+        self.refresh_probes();
+        self.publish();
+    }
+
+    fn play_test(&mut self, id: &str) {
+        let Some(definition) = self
+            .macros
+            .iter()
+            .find(|entry| entry.id == id)
+            .cloned()
+        else {
+            self.toast(format!("Macro `{id}` was not found"), true);
+            return;
+        };
+        let compiled = match CompiledMacro::compile(&definition) {
+            Ok(compiled) => compiled,
+            Err(err) => {
+                self.toast(err, true);
+                return;
+            }
+        };
+        self.test_request = self.test_request.wrapping_add(1);
+        let Some(player) = &self.player else {
+            self.toast("Macro playback thread is not running", true);
+            return;
+        };
+        match player.send(PlayerCommand::PlayTest {
+            request: self.test_request,
+            macro_: Arc::new(compiled),
+        }) {
+            Ok(()) => self.toast(format!("Playing macro `{}`", definition.name), false),
+            Err(err) => self.toast(err, true),
+        }
+    }
+
+    fn trigger_press(&mut self, key_code: u16, pressed: bool) {
+        let Some(trigger) = self
+            .triggers
+            .iter()
+            .find(|trigger| trigger.key_code == key_code)
+            .cloned()
+        else {
+            return;
+        };
+        let trigger_id = format!("trigger:{key_code}");
+        if !pressed {
+            if let Some(player) = &self.player {
+                let _ = player.send(PlayerCommand::Release { id: trigger_id });
+            }
+            return;
+        }
+        let Some(definition) = self
+            .macros
+            .iter()
+            .find(|entry| entry.id == trigger.macro_id)
+            .cloned()
+        else {
+            self.toast(
+                format!(
+                    "Macro `{}` bound to this button no longer exists",
+                    trigger.macro_id
+                ),
+                true,
+            );
+            return;
+        };
+        let compiled = match CompiledMacro::compile(&definition) {
+            Ok(compiled) => compiled,
+            Err(err) => {
+                self.toast(err, true);
+                return;
+            }
+        };
+        let Some(player) = &self.player else {
+            self.toast("Macro playback thread is not running", true);
+            return;
+        };
+        if let Err(err) = player.send(PlayerCommand::Press {
+            id: trigger_id,
+            macro_: Arc::new(compiled),
+        }) {
+            self.toast(err, true);
         }
     }
 
@@ -416,6 +645,15 @@ impl MacroRuntime {
         }
         let mut candidate = self.macros.clone();
         let name = draft.name.trim().to_string();
+        let sequence = if draft.mode == crate::macros::MacroMode::Sequence {
+            Some(draft.sequence.unwrap_or_else(|| crate::macros::MacroSequence {
+                on_press: draft.steps.clone(),
+                on_hold: Vec::new(),
+                on_release: Vec::new(),
+            }))
+        } else {
+            None
+        };
         if draft.id.trim().is_empty() {
             let id = self.next_id(&candidate);
             candidate.push(MacroDefinition {
@@ -423,6 +661,7 @@ impl MacroRuntime {
                 name,
                 mode: draft.mode,
                 steps: draft.steps,
+                sequence,
             });
         } else {
             let Some(existing) = candidate.iter_mut().find(|entry| entry.id == draft.id) else {
@@ -432,6 +671,7 @@ impl MacroRuntime {
             existing.name = name;
             existing.mode = draft.mode;
             existing.steps = draft.steps;
+            existing.sequence = sequence;
         }
         if let Err(err) = validate_library(&candidate) {
             self.toast(err, true);
@@ -480,7 +720,7 @@ impl MacroRuntime {
         self.toast("Macro deleted", false);
     }
 
-    fn start_recording(&mut self, tx: &Sender<ServiceInput>) {
+    fn start_recording(&mut self, tx: &Sender<ServiceInput>, options: RecordOptions) {
         if self.recording {
             return;
         }
@@ -496,7 +736,7 @@ impl MacroRuntime {
             return;
         }
         self.recording = true;
-        self.recorder = Recorder::new();
+        self.recorder = Recorder::with_options(options);
         self.publish();
         self.toast("Recording started. Press Pause to finish.", false);
     }
@@ -512,7 +752,7 @@ impl MacroRuntime {
         } else {
             self.emit(MacroEvent::Capture { steps, skipped });
         }
-        if !self.spy_enabled {
+        if !self.spy_enabled && self.triggers.is_empty() {
             self.stop_listener();
         }
         self.publish();
@@ -536,18 +776,26 @@ impl MacroRuntime {
             self.spy_enabled = true;
         } else {
             self.spy_enabled = false;
-            if !self.recording {
+            if !self.recording && self.triggers.is_empty() {
                 self.stop_listener();
             }
         }
         self.publish();
     }
 
-    fn handle_capture(&mut self, message: CaptureMessage, tx: &Sender<ServiceInput>) {
+    fn handle_capture(&mut self, message: CaptureMessage, _tx: &Sender<ServiceInput>) {
         match message {
             CaptureMessage::Input(input) => self.handle_input(input),
+            CaptureMessage::Trigger { key_code, pressed } => {
+                self.trigger_press(key_code, pressed);
+            }
             CaptureMessage::Status(status) => {
-                self.input = status;
+                let changed = macro_input_status(&status) != self.input
+                    || self.grab_active != status.grab_active
+                    || self.trigger_error != status.trigger_error;
+                self.input = macro_input_status(&status);
+                self.grab_active = status.grab_active;
+                self.trigger_error = status.trigger_error;
                 if !self.input.available && (self.recording || self.spy_enabled) {
                     if self.recording {
                         self.recording = false;
@@ -557,7 +805,9 @@ impl MacroRuntime {
                         }
                     }
                     self.spy_enabled = false;
-                    self.stop_listener();
+                    if self.triggers.is_empty() {
+                        self.stop_listener();
+                    }
                     let message = self
                         .input
                         .message
@@ -565,22 +815,9 @@ impl MacroRuntime {
                         .unwrap_or_else(|| "Input capture is unavailable".into());
                     self.publish();
                     self.toast(message, true);
+                } else if changed {
+                    self.publish();
                 }
-            }
-            CaptureMessage::Failed(message) => {
-                self.input = unavailable_input(message.clone());
-                if self.recording {
-                    self.recording = false;
-                    let (steps, skipped) = self.recorder.finish();
-                    if !steps.is_empty() {
-                        self.emit(MacroEvent::Capture { steps, skipped });
-                    }
-                }
-                self.spy_enabled = false;
-                self.stop_listener();
-                self.publish();
-                self.toast(message, true);
-                let _ = tx;
             }
         }
     }
@@ -615,44 +852,32 @@ impl MacroRuntime {
     }
 }
 
-fn run_listener(sender: Sender<ServiceInput>, generation: u64, stop: Arc<AtomicBool>) {
-    let mut capture = open_input_capture();
-    if !capture.is_available() {
-        let _ = sender.send(ServiceInput::Capture {
-            generation,
-            message: CaptureMessage::Status(public_input_status(&capture)),
-        });
-        return;
+fn macro_input_status(status: &ListenerStatus) -> MacroInputStatus {
+    MacroInputStatus {
+        available: status.available,
+        devices: status.devices,
+        denied: status.denied,
+        permission_denied: status.permission_denied,
+        message: status.message.clone(),
     }
-    while !stop.load(Ordering::Relaxed) {
-        if let Err(err) = capture.wait(50) {
-            let _ = sender.send(ServiceInput::Capture {
-                generation,
-                message: CaptureMessage::Failed(err),
+}
+
+fn spawn_runtime_player(
+    emitter: Arc<Mutex<MacroEmitter>>,
+) -> (Option<PlayerHandle>, Option<JoinHandle<()>>) {
+    let notice = Box::new(move |notice: PlayerNotice| {
+        if let PlayerNotice::Error(message) = notice
+            && let Ok(emitter) = emitter.lock()
+        {
+            emitter(MacroEvent::Toast {
+                message,
+                error: true,
             });
-            return;
         }
-        if stop.load(Ordering::Relaxed) {
-            break;
-        }
-        match capture.drain() {
-            Ok(events) => {
-                for input in events {
-                    let _ = sender.send(ServiceInput::Capture {
-                        generation,
-                        message: CaptureMessage::Input(input),
-                    });
-                }
-            }
-            Err(err) => {
-                let _ = sender.send(ServiceInput::Capture {
-                    generation,
-                    message: CaptureMessage::Failed(err),
-                });
-                return;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(1));
+    });
+    match start_player(Box::new(UinputSink::new()), notice) {
+        Some((player, handle)) => (Some(player), Some(handle)),
+        None => (None, None),
     }
 }
 
@@ -711,6 +936,7 @@ mod tests {
                 binding: KeyboardBinding::new(KeyModifiers::NONE, Key::A),
                 delay_ms: 20,
             }],
+            sequence: None,
         });
         assert_eq!(rt.state().macros.len(), 1);
         assert_eq!(load_library(&path).unwrap()[0].name, "Saved");
@@ -747,6 +973,7 @@ mod tests {
                 binding: KeyboardBinding::new(KeyModifiers::NONE, Key::A),
                 delay_ms: 0,
             }],
+            sequence: None,
         });
         assert_eq!(std::fs::read(&path).unwrap(), b"not-json");
     }
@@ -758,7 +985,7 @@ mod tests {
         let events = Arc::new(Mutex::new(Vec::new()));
         let mut rt = runtime(&path, events.clone());
         let (tx, _rx) = mpsc::channel();
-        rt.handle_command(MacroCommand::StartRecording, &tx);
+        rt.handle_command(MacroCommand::StartRecording(RecordOptions::default()), &tx);
         assert!(!rt.state().recording);
         assert!(!rt.listener_active());
         rt.handle_command(MacroCommand::SetButtonSpyEnabled(true), &tx);
@@ -822,6 +1049,7 @@ mod tests {
                 action: MouseAction::DpiUp,
                 delay_ms: 0,
             }],
+            sequence: None,
         });
         assert!(rt.state().macros.is_empty());
         rt.save_macro(MacroDraft {
@@ -832,6 +1060,7 @@ mod tests {
                 binding: KeyboardBinding::new(KeyModifiers::NONE, Key::A),
                 delay_ms: 0,
             }],
+            sequence: None,
         });
         assert!(rt.state().macros.is_empty());
         let _ = Key::Pause;

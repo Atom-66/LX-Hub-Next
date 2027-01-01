@@ -3,6 +3,7 @@
 //! Event type/code values follow the public Linux `input-event-codes.h` ABI.
 
 use std::io::Read;
+use std::path::Path;
 #[cfg(target_os = "linux")]
 use std::os::unix::io::AsRawFd;
 
@@ -215,6 +216,62 @@ pub fn key_to_evdev(key: Key) -> Option<u16> {
         Key::Raw(usage) => return hid_usage_to_evdev(usage),
     };
     Some(code)
+}
+
+/// Public wrapper mapping a domain key to its Linux evdev keycode.
+pub fn key_code(key: Key) -> Option<u16> {
+    key_to_evdev(key)
+}
+
+/// Events for pressing a keyboard binding (modifiers down, key down, sync).
+///
+/// Used by recorded Key Down steps and by sequence phases where a key stays
+/// held across other actions until a matching Key Up step.
+pub fn binding_down_events(binding: KeyboardBinding) -> Vec<InputEvent> {
+    let Some(code) = key_to_evdev(binding.key) else {
+        return Vec::new();
+    };
+    let mods = binding.modifiers;
+    let mut events = Vec::new();
+    if mods.ctrl {
+        events.push(InputEvent::key(KEY_LEFTCTRL, 1));
+    }
+    if mods.shift {
+        events.push(InputEvent::key(KEY_LEFTSHIFT, 1));
+    }
+    if mods.alt {
+        events.push(InputEvent::key(KEY_LEFTALT, 1));
+    }
+    if mods.gui {
+        events.push(InputEvent::key(KEY_LEFTMETA, 1));
+    }
+    events.push(InputEvent::key(code, 1));
+    events.push(InputEvent::syn());
+    events
+}
+
+/// Events for releasing a keyboard binding (key up, modifiers up, sync).
+pub fn binding_up_events(binding: KeyboardBinding) -> Vec<InputEvent> {
+    let Some(code) = key_to_evdev(binding.key) else {
+        return Vec::new();
+    };
+    let mods = binding.modifiers;
+    let mut events = Vec::new();
+    events.push(InputEvent::key(code, 0));
+    if mods.gui {
+        events.push(InputEvent::key(KEY_LEFTMETA, 0));
+    }
+    if mods.alt {
+        events.push(InputEvent::key(KEY_LEFTALT, 0));
+    }
+    if mods.shift {
+        events.push(InputEvent::key(KEY_LEFTSHIFT, 0));
+    }
+    if mods.ctrl {
+        events.push(InputEvent::key(KEY_LEFTCTRL, 0));
+    }
+    events.push(InputEvent::syn());
+    events
 }
 
 fn keyboard_events(binding: KeyboardBinding) -> Vec<InputEvent> {
@@ -487,6 +544,12 @@ struct InputDevice {
 
 /// Opens every readable `/dev/input/event*` node without grabbing it.
 pub fn open_input_capture() -> InputCapture {
+    open_input_capture_filtered(&[], true)
+}
+
+/// Opens readable `/dev/input/event*` nodes, skipping `skip_paths` and any
+/// virtual device created by LX-Hub-Next when `skip_virtual` is set.
+pub fn open_input_capture_filtered(skip_paths: &[String], skip_virtual: bool) -> InputCapture {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -499,7 +562,11 @@ pub fn open_input_capture() -> InputCapture {
                 for entry in entries.flatten() {
                     let name = entry.file_name().to_string_lossy().into_owned();
                     if name.starts_with("event") {
-                        paths.push(entry.path());
+                        let path = entry.path();
+                        if skip_paths.iter().any(|skip| skip == &path.display().to_string()) {
+                            continue;
+                        }
+                        paths.push(path);
                     }
                 }
             }
@@ -519,10 +586,19 @@ pub fn open_input_capture() -> InputCapture {
                 .custom_flags(libc::O_NONBLOCK)
                 .open(&path)
             {
-                Ok(file) => devices.push(InputDevice {
-                    path: display,
-                    file,
-                }),
+                Ok(file) => {
+                    if skip_virtual {
+                        if let Some(name) = device_name(&file) {
+                            if name.starts_with("LX-Hub-Next") {
+                                continue;
+                            }
+                        }
+                    }
+                    devices.push(InputDevice {
+                        path: display,
+                        file,
+                    })
+                }
                 Err(err) => errors.push(InputDeviceError {
                     path: display,
                     permission_denied: err.kind() == std::io::ErrorKind::PermissionDenied,
@@ -534,6 +610,7 @@ pub fn open_input_capture() -> InputCapture {
     }
     #[cfg(not(target_os = "linux"))]
     {
+        let _ = (skip_paths, skip_virtual);
         InputCapture {
             devices: Vec::new(),
             errors: vec![InputDeviceError {
@@ -543,6 +620,33 @@ pub fn open_input_capture() -> InputCapture {
             }],
         }
     }
+}
+
+/// Reads the evdev device name through `EVIOCGNAME`.
+#[cfg(target_os = "linux")]
+pub fn device_name(file: &std::fs::File) -> Option<String> {
+    use std::os::unix::io::AsRawFd;
+    const EVIOCGNAME_128: libc::c_ulong = 0x8080_4506;
+    let mut buffer = [0u8; 128];
+    let rc = unsafe {
+        libc::ioctl(
+            file.as_raw_fd(),
+            EVIOCGNAME_128,
+            buffer.as_mut_ptr().cast::<libc::c_char>(),
+        )
+    };
+    if rc < 0 {
+        return None;
+    }
+    let len = buffer.iter().position(|byte| *byte == 0).unwrap_or(buffer.len());
+    Some(String::from_utf8_lossy(&buffer[..len]).into_owned())
+}
+
+/// Reads the evdev device name for `path` without keeping the node open.
+#[cfg(target_os = "linux")]
+pub fn device_name_at(path: &Path) -> Option<String> {
+    let file = std::fs::File::open(path).ok()?;
+    device_name(&file)
 }
 
 /// Decodes raw `input_event` records into timestamped key/relative events.

@@ -228,6 +228,21 @@ impl Session {
         let active_sector = resolved.active_sector;
         let read_only = resolved.read_only;
         let active_profile_data = resolved.active_profile.clone();
+        let active_profile_data = match active_profile_data {
+            Some(mut profile) => {
+                if !model_id.is_empty() {
+                    let store = crate::macro_bindings::MacroBindingStore::load_default();
+                    crate::macro_bindings::apply_macro_bindings(
+                        &mut profile,
+                        &store,
+                        &model_id,
+                        active_slot,
+                    );
+                }
+                Some(profile)
+            }
+            None => None,
+        };
         let directory = resolved.directory;
         let sectors = resolved.sectors;
         let factory_directory = resolved.factory_directory;

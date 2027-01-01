@@ -8,6 +8,7 @@ mod device_category;
 mod dpi;
 mod keyboard;
 mod lighting;
+mod macro_trigger;
 mod profile;
 mod report_rate;
 
@@ -19,6 +20,7 @@ pub use device_category::*;
 pub use dpi::*;
 pub use keyboard::*;
 pub use lighting::*;
+pub use macro_trigger::*;
 pub use profile::*;
 pub use report_rate::*;
 

@@ -55,6 +55,8 @@ pub struct ButtonView {
     pub button: u8,
     pub label: String,
     pub action: String,
+    /// Macro id when this button is bound to a software macro.
+    pub macro_id: Option<String>,
 }
 
 /// One button hotspot on the mouse stage, positioned as a percentage of the
@@ -644,11 +646,16 @@ fn button_views(
 ) -> Vec<ButtonView> {
     (1..=button_count)
         .map(|button| {
-            let action = assignments
+            let assignment = assignments
                 .iter()
-                .find(|assignment| assignment.button == button)
+                .find(|assignment| assignment.button == button);
+            let action = assignment
                 .map(|assignment| action_label(&assignment.action))
                 .unwrap_or_else(|| "Unassigned".to_string());
+            let macro_id = assignment.and_then(|assignment| match &assignment.action {
+                lxhub_core::ButtonAction::Macro(id) => Some(id.clone()),
+                _ => None,
+            });
             let spot_label = spots
                 .iter()
                 .find(|spot| spot.button == button)
@@ -658,6 +665,7 @@ fn button_views(
                 button,
                 label,
                 action,
+                macro_id,
             }
         })
         .collect()
@@ -1355,6 +1363,7 @@ mod tests {
                     binding: KeyboardBinding::new(KeyModifiers::NONE, Key::A),
                     delay_ms: 25,
                 }],
+                sequence: None,
             }],
             recording: false,
             spy_enabled: true,
@@ -1368,6 +1377,12 @@ mod tests {
             uinput: MacroUinputStatus {
                 available: false,
                 message: Some("denied".into()),
+            },
+            trigger: crate::macro_service::MacroTriggerStatus {
+                ready: false,
+                grab_active: false,
+                bound_triggers: 0,
+                message: None,
             },
             error: None,
             library_locked: false,

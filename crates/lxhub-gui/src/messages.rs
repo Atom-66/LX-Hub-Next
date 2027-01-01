@@ -45,6 +45,8 @@ pub enum Command {
         layer: u8,
         binding: KeyboardBinding,
     },
+    /// Remove a software macro binding and restore the hardware action.
+    UnassignMacro { button: u8, layer: u8 },
     /// Make an onboard profile slot active.
     ActivateProfile(u8),
     /// Create a profile in the first free onboard slot and activate it.

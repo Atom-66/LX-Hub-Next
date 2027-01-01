@@ -7,6 +7,7 @@
 //! [`Event`]s, so the unmodified frontend renders a fully populated, interactive
 //! device built from the real TOML descriptor. Values are synthetic demo data.
 
+use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -18,9 +19,11 @@ use lxhub_core::{
 };
 use lxhub_devices::DeviceRegistry;
 
-use crate::actions::token_to_action;
+use crate::actions::{macro_triggers_from_bindings, token_to_action};
 use crate::audio::AudioControl;
 use crate::audio_events::AudioEventWatcher;
+use crate::macro_bindings::{MacroBindingEntry, MacroBindingStore, apply_macro_bindings};
+use crate::macro_service::{MacroCommand, MacroSender, MacroTrigger};
 use crate::messages::{Command, DeviceEntry, DeviceSnapshot, Event};
 use crate::worker::{
     AUDIO_EVENT_DEBOUNCE, AUDIO_POLL_EVENT_DRIVEN, AUDIO_POLL_FALLBACK, Emitter,
@@ -40,6 +43,7 @@ pub fn spawn_worker(
     rx: Receiver<Command>,
     emitter: Emitter,
     model: String,
+    macro_tx: Option<MacroSender>,
 ) -> Option<JoinHandle<()>> {
     // Forward UI commands onto an internal channel the demo audio watcher can
     // share, so `pactl subscribe` events wake the demo loop exactly like the
@@ -69,7 +73,11 @@ pub fn spawn_worker(
         .ok()?;
     std::thread::Builder::new()
         .name("lxhub-demo".into())
-        .spawn(move || DemoWorker::new(emitter, model).run(worker_rx, tx))
+        .spawn(move || {
+            let mut worker = DemoWorker::new(emitter, model);
+            worker.macro_tx = macro_tx;
+            worker.run(worker_rx, tx)
+        })
         .ok()
 }
 
@@ -142,6 +150,11 @@ struct DemoWorker {
     next_audio_watcher: Instant,
     demo_sidetone: u8,
     demo_auto_sleep: u8,
+    macro_tx: Option<MacroSender>,
+    last_macro_triggers: Vec<MacroTrigger>,
+    /// Previous hardware actions replaced by macro bindings, keyed by
+    /// `(profile index, layer, button)`.
+    macro_previous: HashMap<(u8, u8, u8), ButtonAction>,
 }
 
 impl DemoWorker {
@@ -242,12 +255,16 @@ impl DemoWorker {
         .to_string();
 
         let profile_spots = profile_spots(&spots, &button_defs);
-        let profiles = default_profiles(
+        let mut profiles = default_profiles(
             &model_id,
             &profile_spots,
             capabilities.has_gshift,
             max_profiles,
         );
+        let binding_store = MacroBindingStore::load_default();
+        for profile in &mut profiles {
+            apply_macro_bindings(profile, &binding_store, &model_id, profile.index);
+        }
         let active = 0u8;
 
         let mut model_ids = if models.is_empty() {
@@ -336,6 +353,9 @@ impl DemoWorker {
             next_audio_watcher: Instant::now(),
             demo_sidetone: 0,
             demo_auto_sleep: 0,
+            macro_tx: None,
+            last_macro_triggers: Vec::new(),
+            macro_previous: HashMap::new(),
         };
         worker.apply_active_profile();
         if let Some(audio) = worker.audio.as_mut() {
@@ -388,6 +408,21 @@ impl DemoWorker {
                 Ok(Command::Shutdown) | Err(_) => return,
                 Ok(command) => self.handle(command),
             }
+            self.sync_macro_triggers();
+        }
+    }
+
+    fn sync_macro_triggers(&mut self) {
+        let triggers = macro_triggers_from_bindings(
+            &self.snapshot.buttons,
+            &self.snapshot.gshift_buttons,
+        );
+        if triggers == self.last_macro_triggers {
+            return;
+        }
+        self.last_macro_triggers = triggers.clone();
+        if let Some(sender) = &self.macro_tx {
+            let _ = sender.send(MacroCommand::SetTriggers(triggers));
         }
     }
 
@@ -509,6 +544,7 @@ impl DemoWorker {
         if !self.opened {
             self.open();
         }
+        self.sync_macro_triggers();
     }
 
     fn open(&mut self) {
@@ -525,6 +561,7 @@ impl DemoWorker {
             active: self.active,
         });
         self.emit(Event::Busy(false));
+        self.sync_macro_triggers();
     }
 
     fn active_profile(&self) -> Option<&Profile> {
@@ -559,6 +596,7 @@ impl DemoWorker {
             profiles: self.profiles.clone(),
             active: self.active,
         });
+        self.sync_macro_triggers();
     }
 
     fn publish_both(&mut self) {
@@ -568,6 +606,7 @@ impl DemoWorker {
         let active = self.active;
         self.emit(Event::Profiles { profiles, active });
         self.emit(Event::Snapshot(snapshot));
+        self.sync_macro_triggers();
     }
 
     fn handle(&mut self, command: Command) {
@@ -589,8 +628,11 @@ impl DemoWorker {
                     .map(|entry| entry.short.clone())
                 {
                     let models = self.model_ids.clone();
+                    let macro_tx = self.macro_tx.clone();
                     let emitter = std::mem::replace(&mut self.emitter, Box::new(|_| {}));
                     *self = DemoWorker::with_models(emitter, target, models);
+                    self.macro_tx = macro_tx;
+                    self.last_macro_triggers.clear();
                 }
                 self.opened = false;
                 self.refresh_devices();
@@ -695,6 +737,16 @@ impl DemoWorker {
                 binding,
             } => {
                 self.assign(button, layer, ButtonAction::Keyboard(binding));
+            }
+            Command::UnassignMacro { button, layer } => {
+                let key = (self.active, layer, button);
+                let store = MacroBindingStore::load_default();
+                let previous = store
+                    .get(&self.model_id, self.active, button, layer)
+                    .and_then(|entry| entry.previous.clone())
+                    .or_else(|| self.macro_previous.remove(&key))
+                    .unwrap_or(ButtonAction::Disabled);
+                self.assign(button, layer, previous);
             }
             Command::ActivateProfile(slot) => {
                 if self.profiles.iter().any(|p| p.index == slot) {
@@ -937,6 +989,15 @@ impl DemoWorker {
 
     fn assign(&mut self, button: u8, layer: u8, action: ButtonAction) {
         let active = self.active;
+        let key = (active, layer, button);
+        let macro_id = match &action {
+            ButtonAction::Macro(id) => Some(id.clone()),
+            _ => None,
+        };
+        let store = MacroBindingStore::load_default();
+        let stored_previous = store
+            .get(&self.model_id, active, button, layer)
+            .and_then(|entry| entry.previous.clone());
         let Some(profile) = self.profiles.iter_mut().find(|p| p.index == active) else {
             return;
         };
@@ -945,10 +1006,48 @@ impl DemoWorker {
         } else {
             &mut profile.buttons
         };
+        let previous_action = list
+            .iter()
+            .find(|b| b.button == button)
+            .map(|b| b.action.clone());
+        let previous = if macro_id.is_some() {
+            stored_previous
+                .or_else(|| self.macro_previous.get(&key).cloned())
+                .or_else(|| {
+                    previous_action
+                        .clone()
+                        .filter(|current| !matches!(current, ButtonAction::Macro(_)))
+                })
+        } else {
+            None
+        };
+        if macro_id.is_some() {
+            if let Some(previous) = previous.clone() {
+                self.macro_previous.insert(key, previous);
+            }
+        } else {
+            self.macro_previous.remove(&key);
+        }
         if let Some(existing) = list.iter_mut().find(|b| b.button == button) {
             existing.action = action;
         } else {
             list.push(ButtonAssignment::new(button, action));
+        }
+        let mut store = store;
+        if let Some(id) = macro_id {
+            store.set(MacroBindingEntry {
+                model_id: self.model_id.clone(),
+                profile_slot: active,
+                button,
+                layer,
+                macro_id: id,
+                previous,
+            });
+        } else {
+            store.remove(&self.model_id, active, button, layer);
+        }
+        if let Err(err) = store.save_default() {
+            self.toast(format!("Could not save macro binding: {err}"), true);
         }
         self.publish_profiles();
         let snapshot = self.snapshot.clone();

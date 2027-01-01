@@ -71,9 +71,11 @@ fn media_usage(media: MediaKey) -> u16 {
 
 /// Encodes a button action into its 4-byte onboard binding.
 ///
-/// `Macro` references a macro library entry and has no onboard address here,
-/// so it is serialised as disabled; custom firmware macro execution is not
-/// modelled in this stage.
+/// `Macro` references a software macro library entry. Onboard memory cannot
+/// store a software macro, so callers that know the slot should use
+/// [`action_to_bytes_at`], which writes the reserved trigger marker key for the
+/// `(layer, button)` slot. Calling this function directly preserves the old
+/// disabled encoding.
 pub fn action_to_bytes(action: &ButtonAction) -> [u8; 4] {
     match action {
         ButtonAction::Disabled | ButtonAction::Macro(_) => DISABLED,
@@ -162,6 +164,21 @@ fn special_action(id: u8) -> Option<ButtonAction> {
     Some(action)
 }
 
+/// Encodes a button action for a concrete physical slot and layer.
+///
+/// Software macros are written to onboard memory as a deterministic reserved
+/// keyboard marker key (see `lxhub_core::macro_marker_binding`). The macro
+/// runtime intercepts that marker and replays the saved macro through uinput.
+pub fn action_to_bytes_at(action: &ButtonAction, button: u8, layer: u8) -> [u8; 4] {
+    match action {
+        ButtonAction::Macro(_) => match lxhub_core::macro_marker_binding(button, layer) {
+            Some(binding) => action_to_bytes(&ButtonAction::Keyboard(binding)),
+            None => DISABLED,
+        },
+        other => action_to_bytes(other),
+    }
+}
+
 /// Decodes a 4-byte onboard binding. Returns `None` for disabled, macro, or
 /// unrecognised bindings.
 pub fn action_from_bytes(bytes: [u8; 4]) -> Option<ButtonAction> {
@@ -237,6 +254,34 @@ mod tests {
             action_to_bytes(&ButtonAction::Media(MediaKey::PlayPause)),
             [0x80, 0x03, 0x00, 0xCD]
         );
+    }
+
+    #[test]
+    fn macro_bindings_encode_reserved_trigger_markers_per_slot_and_layer() {
+        for layer in 0..2u8 {
+            for button in 1..=16u8 {
+                let raw = action_to_bytes_at(
+                    &ButtonAction::Macro("copy".into()),
+                    button,
+                    layer,
+                );
+                assert_eq!(raw[0], TYPE_HID);
+                assert_eq!(raw[1], HID_KEYBOARD);
+                assert_eq!(raw[2], 0);
+                let usage = u16::from(raw[3]);
+                let binding = KeyboardBinding::new(KeyModifiers::NONE, Key::Raw(usage));
+                assert_eq!(
+                    lxhub_core::macro_marker_slot(&binding),
+                    Some((layer, button))
+                );
+            }
+        }
+        // Regular keyboard shortcuts are never turned into markers.
+        let shortcut = ButtonAction::Keyboard(KeyboardBinding::new(
+            KeyModifiers::new(true, false, false, false),
+            Key::C,
+        ));
+        assert_eq!(action_to_bytes_at(&shortcut, 3, 1), action_to_bytes(&shortcut));
     }
 
     #[test]

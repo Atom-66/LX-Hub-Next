@@ -116,20 +116,38 @@ pub fn pid_alternation(pids: &[u16]) -> String {
         .join("|")
 }
 
-/// Builds the rule set for the given devices: one hidraw rule per supported
-/// vendor plus the uinput rule required by the macro engine.
+/// Builds the rule set for the given devices: hidraw + evdev input rules per
+/// supported vendor plus the uinput rule required by the macro runtime.
+///
+/// The evdev rule grants read/write access to the physical mouse event nodes so
+/// the macro runtime can detect trigger markers (and grab/proxy input when
+/// injecting software macros), and the uinput rule allows creating the virtual
+/// input device used for playback.
 pub fn collect_rules(acl: &DeviceAcl, devices: &[MouseDescriptor]) -> Vec<UdevRule> {
     let mut rules = Vec::new();
     for (vendor, pids) in scoped_ids(devices) {
         if pids.is_empty() {
             continue;
         }
+        let attrs = vec![
+            ("idVendor".to_string(), format!("{vendor:04x}")),
+            ("idProduct".to_string(), pid_alternation(&pids)),
+        ];
         rules.push(UdevRule {
             kernel: "hidraw*".to_string(),
             subsystem: "hidraw".to_string(),
+            attrs: attrs.clone(),
+            owner: Some(acl.user.clone()),
+            group: Some(acl.group.clone()),
+            mode: Some(acl.mode.clone()),
+            tags: vec!["uaccess".to_string()],
+        });
+        rules.push(UdevRule {
+            kernel: "event*".to_string(),
+            subsystem: "input".to_string(),
             attrs: vec![
-                ("idVendor".to_string(), format!("{vendor:04x}")),
-                ("idProduct".to_string(), pid_alternation(&pids)),
+                ("id/vendor".to_string(), format!("{vendor:04x}")),
+                ("id/product".to_string(), pid_alternation(&pids)),
             ],
             owner: Some(acl.user.clone()),
             group: Some(acl.group.clone()),
@@ -145,7 +163,7 @@ pub fn collect_rules(acl: &DeviceAcl, devices: &[MouseDescriptor]) -> Vec<UdevRu
         owner: None,
         group: Some(acl.group.clone()),
         mode: Some(acl.mode.clone()),
-        tags: Vec::new(),
+        tags: vec!["uaccess".to_string()],
     });
 
     rules
@@ -230,7 +248,7 @@ mod tests {
         ];
         let acl = DeviceAcl::new("atom", "input");
         let rules = collect_rules(&acl, &devices);
-        assert_eq!(rules.len(), 2);
+        assert_eq!(rules.len(), 3);
 
         let hidraw = &rules[0];
         assert_eq!(hidraw.kernel, "hidraw*");
@@ -246,10 +264,23 @@ mod tests {
         assert_eq!(hidraw.mode.as_deref(), Some("0660"));
         assert_eq!(hidraw.tags, vec!["uaccess".to_string()]);
 
-        let uinput = &rules[1];
+        let input = &rules[1];
+        assert_eq!(input.kernel, "event*");
+        assert_eq!(input.subsystem, "input");
+        assert_eq!(
+            input.attrs,
+            vec![
+                ("id/vendor".to_string(), "046d".to_string()),
+                ("id/product".to_string(), "c099|c539|c548".to_string()),
+            ]
+        );
+        assert_eq!(input.tags, vec!["uaccess".to_string()]);
+
+        let uinput = &rules[2];
         assert_eq!(uinput.kernel, "uinput");
         assert_eq!(uinput.subsystem, "misc");
         assert!(uinput.attrs.is_empty());
+        assert_eq!(uinput.tags, vec!["uaccess".to_string()]);
 
         let text = render_rules(&acl, &devices);
         assert!(text.contains(
@@ -257,13 +288,17 @@ mod tests {
              ATTRS{idProduct}==\"c099|c539|c548\", OWNER=\"atom\", GROUP=\"input\", \
              MODE=\"0660\", TAG+=\"uaccess\""
         ));
-        assert!(
-            text.contains(
-                "KERNEL==\"uinput\", SUBSYSTEM==\"misc\", GROUP=\"input\", MODE=\"0660\""
-            )
-        );
-        // No catch-all hidraw rule without VID/PID matching.
+        assert!(text.contains(
+            "KERNEL==\"event*\", SUBSYSTEM==\"input\", ATTRS{id/vendor}==\"046d\", \
+             ATTRS{id/product}==\"c099|c539|c548\", OWNER=\"atom\", GROUP=\"input\", \
+             MODE=\"0660\", TAG+=\"uaccess\""
+        ));
+        assert!(text.contains(
+            "KERNEL==\"uinput\", SUBSYSTEM==\"misc\", GROUP=\"input\", MODE=\"0660\", TAG+=\"uaccess\""
+        ));
+        // No catch-all hidraw/input rule without VID/PID matching.
         assert!(!text.contains("KERNEL==\"hidraw*\", SUBSYSTEM==\"hidraw\", OWNER="));
+        assert!(!text.contains("KERNEL==\"event*\", SUBSYSTEM==\"input\", OWNER="));
     }
 
     #[test]
@@ -273,6 +308,7 @@ mod tests {
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].kernel, "uinput");
         assert!(!render_rules(&acl, &[]).contains("KERNEL==\"hidraw*\""));
+        assert!(!render_rules(&acl, &[]).contains("KERNEL==\"event*\""));
     }
 
     #[test]

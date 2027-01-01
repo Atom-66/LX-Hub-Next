@@ -43,3 +43,36 @@ instalator pobiera je do `~/.local/share/lxhub/assets` (32 modele) i od tej chwi
 działają offline. Odświeżenie: `lxhub-gui --assets-sync` albo **Settings
 → Device visuals → Refresh asset packs**. Import z lokalnego G HUB:
 `lxhub-gui --assets-import <ścieżka>` lub pole **Import** w tej samej karcie.
+
+## Makra i uprawnienia (udev / uinput)
+
+Makr nie da się zapisać w pamięci onboard myszy, dlatego LX-Hub-Next trzyma
+bibliotekę (`~/.config/lx-hub/macros.json`) i przypisania klawiszy
+(`~/.config/lx-hub/macro-bindings.json`) lokalnie, a w profilu urządzenia zapisuje
+zarezerwowany znacznik klawiatury dla danego przycisku i warstwy (Primary/G-Shift).
+Odtwarzanie makr tworzy wirtualne urządzenie wejścia przez `/dev/uinput`, a
+wyzwalanie przycisków wymaga czytania i przechwytywania zdarzeń z
+`/dev/input/event*` dla urządzenia Logitech. Reguła udev generowana przez projekt
+obejmuje `hidraw*`, `event*` (po VID/PID wspieranych urządzeń) oraz `uinput` i
+nadaje grupie `input` uprawnienia odczytu/zapisu oraz `uaccess`.
+
+Po instalacji pakietu lub budowie ze źródeł:
+
+```bash
+sudo install -Dm644 udev/70-lx-hub.rules /etc/udev/rules.d/70-lx-hub.rules
+sudo udevadm control --reload-rules
+sudo udevadm trigger
+# Wyloguj się i zaloguj ponownie (lub podłącz ponownie mysz), aby odświeżyć uprawnienia.
+# Gdy sesja nie przydziela uaccess, dodaj użytkownika do grupy input:
+sudo usermod -aG input "$USER"
+```
+
+Jeśli `/dev/uinput` lub węzeł `event*` pozostaje niedostępny, strona **Makra**
+pokazuje dokładny komunikat błędu i blokuje wyzwalanie/nagrywanie, ale nadal
+pozwala zapisywać i edytować makra. Tryby odtwarzania: **Bez powtarzania**,
+**Powtarzaj przy przytrzymaniu**, **Przełącznik** i **Sekwencja** (akcje po
+naciśnięciu, podczas przytrzymania i po puszczeniu). Edytor wspiera kroki
+`Key Down` / `Key Up` / klawisz, przyciski myszy, przewijanie, opóźnienia i tekst,
+nagrywanie z rzeczywistymi lub stałymi opóźnieniami oraz ręczne porządkowanie i
+czyszczenie kroków. Podgląd makra (**Play**) i testy odtwarzania wymagają dostępu
+do `/dev/uinput`.

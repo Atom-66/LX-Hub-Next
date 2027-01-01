@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.10.0" date="2027-01-01">
+      <description>
+        <p>Rebuilt the macro system end to end: real playback through uinput with No Repeat, Repeat While Holding, Toggle and Sequence modes, explicit key down/up, mouse, scroll, delay and text steps, live recording with actual or fixed delays, reserved trigger markers with loop-free input grabbing, and persisted per-button macro bindings for Primary and G-Shift that restore the previous hardware action on unbind. The Macro binding card now uses a themed physical-button picker with current-assignment display, assign/replace/unbind actions and clear permission diagnostics for /dev/input and /dev/uinput.</p>
+      </description>
+    </release>
     <release version="0.9.2" date="2026-12-26">
       <description>
         <p>The KDE Plasma system tray entry now sets the StatusNotifierItem Title to LX Hub and Id to lx-hub, so the application name is shown next to the tray icon and the tooltip has a proper title.</p>

@@ -60,9 +60,9 @@ fn rendered_rules_cover_the_six_audio_pids() {
             "rendered hidraw rule is missing audio PID {pid}"
         );
     }
-    assert!(
-        text.contains("KERNEL==\"uinput\", SUBSYSTEM==\"misc\", GROUP=\"input\", MODE=\"0660\"")
-    );
+    assert!(text.contains(
+        "KERNEL==\"uinput\", SUBSYSTEM==\"misc\", GROUP=\"input\", MODE=\"0660\", TAG+=\"uaccess\""
+    ));
 }
 
 #[test]

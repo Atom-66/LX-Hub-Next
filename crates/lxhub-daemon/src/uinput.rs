@@ -18,6 +18,18 @@ const INPUT_PROP_POINTER: libc::c_int = 0x00;
 
 const REL_X: u16 = 0x00;
 const REL_Y: u16 = 0x01;
+const REL_HWHEEL_HI_RES: u16 = 0x0b;
+const REL_WHEEL_HI_RES: u16 = 0x0c;
+
+/// Display name used by every virtual input device created by LX-Hub-Next.
+///
+/// Input capture ignores devices whose name starts with [`VIRTUAL_PREFIX`] so
+/// injected macro events never feed back into the recorder or trigger listener.
+pub const VIRTUAL_PREFIX: &str = "LX-Hub-Next";
+/// Virtual device used for macro playback events.
+pub const MACRO_DEVICE_NAME: &str = "LX-Hub-Next Macro Input";
+/// Virtual device used to proxy grabbed physical mouse input.
+pub const PROXY_DEVICE_NAME: &str = "LX-Hub-Next Virtual Input";
 
 /// `UI_DEV_CREATE` ioctl request (`_IO('U', 1)`).
 const UI_DEV_CREATE: u32 = 0x5501;
@@ -100,13 +112,19 @@ impl UinputDevice {
 
         ioctl_bits(fd, UI_SET_EVBIT, EV_KEY as libc::c_int)?;
         ioctl_bits(fd, UI_SET_EVBIT, EV_REL as libc::c_int)?;
-        for key in 0x110..=0x117u16 {
+        // Declare the full Linux key/button range so macros can replay any key,
+        // mouse button or media key and the input proxy can forward them.
+        for key in 1..=0x2ffu16 {
             ioctl_bits(fd, UI_SET_KEYBIT, key as libc::c_int)?;
         }
-        for key in 1..=255u16 {
-            ioctl_bits(fd, UI_SET_KEYBIT, key as libc::c_int)?;
-        }
-        for rel in [REL_X, REL_Y, REL_HWHEEL, REL_WHEEL] {
+        for rel in [
+            REL_X,
+            REL_Y,
+            REL_HWHEEL,
+            REL_WHEEL,
+            REL_HWHEEL_HI_RES,
+            REL_WHEEL_HI_RES,
+        ] {
             ioctl_bits(fd, UI_SET_RELBIT, rel as libc::c_int)?;
         }
         match unsafe { libc::ioctl(fd, UI_SET_PROPBIT as libc::c_ulong, INPUT_PROP_POINTER) } {
@@ -160,6 +178,29 @@ impl UinputDevice {
             ev.type_ = event.ev_type;
             ev.code = event.code;
             ev.value = event.value;
+            raw.push(ev);
+        }
+        let slice = raw.as_slice();
+        let bytes = unsafe {
+            std::slice::from_raw_parts(slice.as_ptr().cast::<u8>(), std::mem::size_of_val(slice))
+        };
+        self.file
+            .write_all(bytes)
+            .map_err(|e| DaemonError::Uinput(format!("write events: {e}")))
+    }
+
+    /// Writes raw `(type, code, value)` triples to the virtual device.
+    ///
+    /// Used by the input proxy to forward the physical mouse's movement, wheel
+    /// and button stream without filtering.
+    pub fn emit_raw(&mut self, events: &[(u16, u16, i32)]) -> Result<()> {
+        let mut raw: Vec<libc::input_event> = Vec::with_capacity(events.len());
+        for &(ev_type, code, value) in events {
+            // SAFETY: `input_event` is a plain-old-data kernel struct.
+            let mut ev: libc::input_event = unsafe { std::mem::zeroed() };
+            ev.type_ = ev_type;
+            ev.code = code;
+            ev.value = value;
             raw.push(ev);
         }
         let slice = raw.as_slice();

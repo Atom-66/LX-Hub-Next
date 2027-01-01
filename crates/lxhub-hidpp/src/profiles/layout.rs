@@ -25,7 +25,7 @@ use crate::crc16::{crc16_ccitt_false, verify_crc16};
 use crate::error::HidppError;
 use crate::features::report_rate::{interval_ms_to_rate, rate_to_interval_ms};
 use crate::led::{LED_ENCODED_LEN, decode_effect, encode_effect};
-use crate::profiles::buttons::{action_from_bytes, action_to_bytes};
+use crate::profiles::buttons::{action_from_bytes, action_to_bytes_at};
 
 pub const MAX_DPI_STAGES: usize = 5;
 pub const BUTTON_SLOTS: usize = 16;
@@ -138,8 +138,8 @@ pub fn encode_sector(
     sector[ANGLE_SNAP_OFFSET] = 0;
     sector[WRITE_COUNT_OFFSET..WRITE_COUNT_OFFSET + 2].copy_from_slice(&0u16.to_le_bytes());
 
-    encode_buttons(&mut sector, BUTTONS_OFFSET, &profile.buttons)?;
-    encode_buttons(&mut sector, GSHIFT_BUTTONS_OFFSET, &profile.gshift_buttons)?;
+    encode_buttons(&mut sector, BUTTONS_OFFSET, &profile.buttons, 0)?;
+    encode_buttons(&mut sector, GSHIFT_BUTTONS_OFFSET, &profile.gshift_buttons, 1)?;
 
     let name = encode_name(&profile.name);
     sector[NAME_OFFSET..NAME_OFFSET + NAME_BYTES].copy_from_slice(&name);
@@ -252,6 +252,7 @@ fn encode_buttons(
     sector: &mut [u8],
     base: usize,
     assignments: &[ButtonAssignment],
+    layer: u8,
 ) -> Result<(), HidppError> {
     for assignment in assignments {
         let slot = usize::from(assignment.button);
@@ -262,7 +263,11 @@ fn encode_buttons(
             )));
         }
         let offset = base + (slot - 1) * 4;
-        sector[offset..offset + 4].copy_from_slice(&action_to_bytes(&assignment.action));
+        sector[offset..offset + 4].copy_from_slice(&action_to_bytes_at(
+            &assignment.action,
+            assignment.button,
+            layer,
+        ));
     }
     Ok(())
 }

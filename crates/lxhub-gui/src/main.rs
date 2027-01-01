@@ -21,6 +21,9 @@ mod calibration;
 mod demo;
 mod desktop;
 mod ipc;
+mod macro_bindings;
+mod macro_input;
+mod macro_playback;
 mod macro_service;
 mod macros;
 mod messages;
@@ -240,6 +243,7 @@ fn main() {
             ipc::set_rate,
             ipc::assign_action,
             ipc::assign_keybind,
+            ipc::unbind_macro,
             ipc::activate_profile,
             ipc::create_profile,
             ipc::delete_profile,
@@ -295,6 +299,7 @@ fn main() {
             ipc::delete_macro,
             ipc::start_macro_recording,
             ipc::stop_macro_recording,
+            ipc::play_macro,
             ipc::set_button_spy_enabled,
         ])
         .on_window_event(move |window, event| {
@@ -315,26 +320,6 @@ fn main() {
 
             let handle = app.handle().clone();
             let macro_handle = handle.clone();
-            let emitter: worker::Emitter = Box::new(move |event: Event| {
-                match &event {
-                    Event::Snapshot(snapshot) => tray::update_tooltip(&handle, Some(snapshot)),
-                    Event::Disconnected => tray::update_tooltip(&handle, None),
-                    _ => {}
-                }
-                let payload = view::from_event(event);
-                let _ = handle.emit("lxhub://event", payload);
-            });
-            match worker::spawn_worker(rx_cmd, tx_cmd.clone(), emitter, cancel) {
-                Some(handle) => {
-                    if let Ok(mut slot) = worker_handle_setup.lock() {
-                        *slot = Some(handle);
-                    }
-                }
-                None => eprintln!("LX-Hub-Next: failed to start the HID++ worker thread"),
-            }
-            // Kick off initial discovery once the worker is running.
-            let _ = tx_cmd.send(Command::RefreshDevices);
-
             let macro_emitter: macro_service::MacroEmitter = Box::new(move |event| {
                 let payload = view::from_macro_event(event);
                 let _ = macro_handle.emit("lxhub://event", payload);
@@ -349,7 +334,28 @@ fn main() {
             if let Ok(mut slot) = macro_shutdown_setup.lock() {
                 *slot = Some(macro_sender.clone());
             }
-            app.manage(ipc::MacroChannel::new(macro_sender));
+            app.manage(ipc::MacroChannel::new(macro_sender.clone()));
+
+            let handle = app.handle().clone();
+            let emitter: worker::Emitter = Box::new(move |event: Event| {
+                match &event {
+                    Event::Snapshot(snapshot) => tray::update_tooltip(&handle, Some(snapshot)),
+                    Event::Disconnected => tray::update_tooltip(&handle, None),
+                    _ => {}
+                }
+                let payload = view::from_event(event);
+                let _ = handle.emit("lxhub://event", payload);
+            });
+            match worker::spawn_worker(rx_cmd, tx_cmd.clone(), emitter, cancel, Some(macro_sender)) {
+                Some(handle) => {
+                    if let Ok(mut slot) = worker_handle_setup.lock() {
+                        *slot = Some(handle);
+                    }
+                }
+                None => eprintln!("LX-Hub-Next: failed to start the HID++ worker thread"),
+            }
+            // Kick off initial discovery once the worker is running.
+            let _ = tx_cmd.send(Command::RefreshDevices);
 
             // Show the window unless we were launched hidden *and* the tray exists;
             // a hidden launch without a tray would otherwise strand the user.

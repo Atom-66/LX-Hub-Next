@@ -125,6 +125,8 @@ export interface ButtonView {
   button: number;
   label: string;
   action: string;
+  /** Macro id when a software macro is bound to this button. */
+  macroId?: string | null;
 }
 
 export interface SpotView {
@@ -388,7 +390,7 @@ export type MacroMouseButton =
 export type MacroKey = string | { raw: number };
 
 export interface MacroStepKey {
-  kind: "key";
+  kind: "key" | "keyDown" | "keyUp";
   binding: {
     modifiers: KeyModifiers;
     key: MacroKey;
@@ -408,13 +410,29 @@ export interface MacroStepText {
   delayMs: number;
 }
 
-export type MacroStep = MacroStepKey | MacroStepButton | MacroStepText;
+export interface MacroStepDelay {
+  kind: "delay";
+  delayMs: number;
+}
+
+export type MacroStep =
+  | MacroStepKey
+  | MacroStepButton
+  | MacroStepText
+  | MacroStepDelay;
+
+export interface MacroSequence {
+  onPress: MacroStep[];
+  onHold: MacroStep[];
+  onRelease: MacroStep[];
+}
 
 export interface MacroDefinition {
   id: string;
   name: string;
   mode: MacroMode;
   steps: MacroStep[];
+  sequence?: MacroSequence | null;
 }
 
 export interface MacroDraft {
@@ -423,6 +441,13 @@ export interface MacroDraft {
   name: string;
   mode: MacroMode;
   steps: MacroStep[];
+  sequence?: MacroSequence | null;
+}
+
+export type RecordDelayMode = "actual" | { fixed: number };
+
+export interface RecordOptions {
+  delayMode: RecordDelayMode;
 }
 
 export interface MacroInputStatus {
@@ -438,12 +463,20 @@ export interface MacroUinputStatus {
   message: string | null;
 }
 
+export interface MacroTriggerStatus {
+  ready: boolean;
+  grabActive: boolean;
+  boundTriggers: number;
+  message: string | null;
+}
+
 export interface MacroState {
   macros: MacroDefinition[];
   recording: boolean;
   spyEnabled: boolean;
   input: MacroInputStatus;
   uinput: MacroUinputStatus;
+  trigger: MacroTriggerStatus;
   error: string | null;
   libraryLocked: boolean;
 }
