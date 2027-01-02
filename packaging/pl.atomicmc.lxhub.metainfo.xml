@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.14.1" date="2027-01-02">
+      <description>
+        <p>Synchronizes the published website/install.sh with the root install.sh so the AppImage fallback installs the packaged 70-lx-hub.rules (active-seat uaccess, no input group) and cleans it up on uninstall; CI now verifies byte-identical installers, shell syntax, udev rule content and absence of manual usermod/input-group instructions.</p>
+      </description>
+    </release>
     <release version="0.14.0" date="2027-01-02">
       <description>
         <p>Separates HID++/hidraw device control from the optional software-macro input backend: startup, DPI, lighting, onboard profiles and HID++ button assignments never open /dev/input/event* or /dev/uinput and need no input group; the macro listener/uinput proxy probes and starts only on demand for recording, Button Spy, trigger playback or macro tests. Udev rules now grant active-seat uaccess only (no GROUP=input/MODE), scope event* to ID_INPUT_MOUSE, add static_node=uinput, and are installed automatically by deb/rpm/Arch/AUR installers and install.sh (including AppImage fallback) with automatic udev reload. UI warnings no longer request manual input-group/usermod setup.</p>

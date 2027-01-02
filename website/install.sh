@@ -227,7 +227,8 @@ legacy_cleanup() {
   for p in /usr/local/bin/lxhub /usr/local/bin/lxhub-gui \
            /usr/local/share/applications/lxhub-gui.desktop \
            /usr/local/share/applications/pl.atomicmc.lxhub.desktop \
-           /etc/udev/rules.d/70-lx-hub.rules; do
+           /etc/udev/rules.d/70-lx-hub.rules \
+           /usr/lib/udev/rules.d/70-lx-hub.rules; do
     [ -e "$p" ] && run_root rm -f -- "$p" 2>/dev/null || true
   done
   for s in 16 24 32 48 64 128 256 512; do
@@ -294,12 +295,18 @@ install_appimage_fallback() {
     run_root install -Dm644 "/opt/${APP_SLUG}/tileset-map-maker.png" "/usr/share/icons/hicolor/512x512/apps/${APP_SLUG}.png"
   fi
   run_root mkdir -p "/var/lib/${APP_SLUG}"
-  {
-    echo "/opt/${APP_SLUG}"
-    echo "/usr/bin/${APP_CMD}"
-    echo "/usr/share/applications/${APP_SLUG}.desktop"
-    echo "/usr/share/icons/hicolor/512x512/apps/${APP_SLUG}.png"
-  } | run_root tee "/var/lib/${APP_SLUG}/fallback-files.txt" >/dev/null
+  local fallback_files=()
+  fallback_files+=("/opt/${APP_SLUG}" "/usr/bin/${APP_CMD}" "/usr/share/applications/${APP_SLUG}.desktop" "/usr/share/icons/hicolor/512x512/apps/${APP_SLUG}.png")
+  # Install the packaged udev rule automatically for the AppImage fallback too
+  # (active-seat uaccess only; no input group membership required).
+  for rule in "$root/usr/lib/udev/rules.d/70-lx-hub.rules" "$root/etc/udev/rules.d/70-lx-hub.rules"; do
+    if [ -f "$rule" ]; then
+      run_root install -Dm644 "$rule" /usr/lib/udev/rules.d/70-lx-hub.rules
+      fallback_files+=(/usr/lib/udev/rules.d/70-lx-hub.rules)
+      break
+    fi
+  done
+  printf '%s\n' "${fallback_files[@]}" | run_root tee "/var/lib/${APP_SLUG}/fallback-files.txt" >/dev/null
 }
 
 refresh_desktop() {
@@ -420,7 +427,7 @@ do_uninstall() {
       [ -n "$path" ] || continue
       case "$path" in
         /opt/${APP_SLUG}*) run_root rm -rf -- "$path" ;;
-        /usr/bin/${APP_CMD}*|/usr/share/applications/${APP_SLUG}.desktop|/usr/share/icons/hicolor/512x512/apps/${APP_SLUG}.png)
+        /usr/bin/${APP_CMD}*|/usr/share/applications/${APP_SLUG}.desktop|/usr/share/icons/hicolor/512x512/apps/${APP_SLUG}.png|/usr/lib/udev/rules.d/70-lx-hub.rules|/etc/udev/rules.d/70-lx-hub.rules)
           run_root rm -f -- "$path" ;;
         *) warn "Skipping unexpected path: $path" ;;
       esac
@@ -433,6 +440,10 @@ do_uninstall() {
     warn "$APP_NAME is not installed by a package or fallback installer"
   fi
   refresh_desktop
+  if [ "$HAS_UDEV" -eq 1 ] && command -v udevadm >/dev/null 2>&1; then
+    run_root udevadm control --reload-rules >/dev/null 2>&1 || true
+    run_root udevadm trigger >/dev/null 2>&1 || true
+  fi
   if [ "$HAS_APPLET" -eq 1 ]; then
     rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/plasmashell/qmlcache" 2>/dev/null || true
   fi

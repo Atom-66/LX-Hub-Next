@@ -6,6 +6,21 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.14.1] - 2027-01-02
+
+### Fixed
+
+- The published `website/install.sh` is now synchronized with the root
+  `install.sh`, so the AppImage fallback installed by
+  `https://lxhub.atomcode.pl/install.sh` installs the packaged
+  `70-lx-hub.rules` (`uaccess`, no `GROUP="input"`) and removes/reloads it on
+  uninstall like the source installer.
+- CI now validates shell syntax for both installers, requires
+  `install.sh`/`website/install.sh` to be byte-identical, and asserts the
+  generated udev rule grants `uaccess`, includes `static_node=uinput` and
+  `ID_INPUT_MOUSE`, has no `GROUP="input"`, and that no installer, doc or UI
+  locale contains the removed manual `usermod -aG input` instruction.
+
 ## [0.14.0] - 2027-01-02
 
 ### Changed
