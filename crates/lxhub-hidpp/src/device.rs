@@ -95,10 +95,7 @@ impl<T: Transport> HidppDevice<T> {
 
     pub fn dpi_list(&mut self, sensor: u8) -> Result<Vec<u16>, HidppError> {
         if self.has_feature(AdjustableDpi::FEATURE_ID) {
-            let mut values = AdjustableDpi::sensor_dpi_list(&mut self.client, sensor)?;
-            values.sort_unstable();
-            values.dedup();
-            Ok(values)
+            AdjustableDpi::sensor_dpi_list(&mut self.client, sensor)
         } else if self.has_feature(ExtendedAdjustableDpi::FEATURE_ID) {
             ExtendedAdjustableDpi::supported_values(&mut self.client, sensor)
         } else {
@@ -106,6 +103,12 @@ impl<T: Transport> HidppDevice<T> {
         }
     }
 
+    /// Reads the current sensor DPI and, when the protocol/firmware reports
+    /// one, the sensor's default DPI.
+    ///
+    /// `0x2201` only carries the default field from feature version 1 and
+    /// treats zero as "no default"; `0x2202` does not report a default when
+    /// its default-X field is zero. Both map to `SensorDpi::default = None`.
     pub fn sensor_dpi(&mut self, sensor: u8) -> Result<SensorDpi, HidppError> {
         if self.has_feature(AdjustableDpi::FEATURE_ID) {
             return AdjustableDpi::sensor_dpi(&mut self.client, sensor);
@@ -115,7 +118,10 @@ impl<T: Transport> HidppDevice<T> {
             return Ok(SensorDpi {
                 sensor: reading.sensor,
                 current: reading.dpi_x,
-                default: reading.default_dpi_x,
+                default: match reading.default_dpi_x {
+                    0 => None,
+                    value => Some(value),
+                },
             });
         }
         Err(HidppError::UnsupportedFeature(AdjustableDpi::FEATURE_ID))

@@ -113,7 +113,7 @@ impl EmuState {
             push(0x1982, 3);
         }
         if self.dpi_adjustable {
-            push(0x2201, 0);
+            push(0x2201, 2);
         }
         if self.dpi_extended {
             push(0x2202, 0);
@@ -1674,6 +1674,133 @@ fn g502x_adjustable_dpi_uses_sensor_zero_big_endian_and_preserves_stage_index() 
             .expect("macro on Forward button");
         assert_eq!(session.snapshot.current_dpi, 1600);
         assert_eq!(device.state().dpi_current, 1600);
+    });
+}
+
+#[test]
+fn g502x_adjustable_dpi_list_read_set_rounding_and_macro_bindings_preserve_dpi() {
+    with_lighting_config(|| {
+        let mut state = blank_state(4, false);
+        state.dpi_adjustable = true;
+        state.dpi_current = 1600;
+        state.dpi_default = 1600;
+        // Real wired G502 X (c099) five-stage ladder: default slot 2 (1600),
+        // DPI 800 / 1200 / 1600 / 2400 / 3200.
+        let mut profile = factory_profile();
+        profile.dpi_levels = vec![
+            DpiLevel::uniform(800),
+            DpiLevel::uniform(1200),
+            DpiLevel::uniform(1600),
+            DpiLevel::uniform(2400),
+            DpiLevel::uniform(3200),
+        ];
+        profile.active_dpi = 2;
+        for (index, level) in profile.dpi_levels.iter_mut().enumerate() {
+            level.is_default = index == 2;
+        }
+        let sector = formatted_profile(4, &profile);
+        state.sectors.insert(0x0001, sector.clone());
+        state.sectors.insert(0x0002, sector);
+        let mut directory = Vec::new();
+        directory.extend_from_slice(&[0x00, 0x01, 1, 0]);
+        directory.extend_from_slice(&[0x00, 0x02, 1, 0]);
+        directory.extend_from_slice(&[0xFF, 0xFF, 0, 0]);
+        directory.resize(253, 0xFF);
+        append_crc16(&mut directory);
+        state.sectors.insert(0x0000, directory);
+
+        let mut device = PtyDevice::new(state, 4, false);
+        let mut session = open_session(&mut device);
+        session.snapshot.model_id = "g502x".into();
+
+        // 0x2201 v2 getSensorDpi: sensor echo, current and default.
+        let reading = session
+            .hidpp()
+            .expect("HID++ device handle")
+            .sensor_dpi(0)
+            .expect("0x2201 getSensorDpi");
+        assert_eq!(reading.sensor, 0);
+        assert_eq!(reading.current, 1600);
+        assert_eq!(reading.default, Some(1600));
+
+        // 0x2201 getSensorDpiList expands the 100..25600 step-50 range.
+        assert_eq!(session.supported_dpi.first().copied(), Some(100));
+        assert_eq!(session.supported_dpi.last().copied(), Some(25600));
+        assert_eq!(session.supported_dpi.len(), 511);
+        assert!(session.supported_dpi.contains(&150));
+        assert!(session.supported_dpi.contains(&1600));
+        assert_eq!(session.snapshot.capabilities.dpi.min, 100);
+        assert_eq!(session.snapshot.capabilities.dpi.max, 25600);
+        assert_eq!(session.snapshot.capabilities.dpi.step, 50);
+
+        // Rounding to the supported grid (251 -> 250) and persistence in the
+        // active onboard DPI stage.
+        session
+            .set_dpi(251)
+            .expect("0x2201 DPI rounded to supported grid");
+        assert_eq!(session.snapshot.current_dpi, 250);
+        assert_eq!(session.snapshot.active_stage, 2);
+        {
+            let st = device.state();
+            assert_eq!(st.dpi_current, 250);
+            let sector = st.sectors.get(&0x0001).expect("user profile sector");
+            let stored = profiles::decode_profile(4, sector).unwrap();
+            assert_eq!(stored.dpi_levels[2].x, 250);
+            assert_eq!(stored.active_dpi, 2);
+            assert_eq!(sector[1], 2, "default-slot byte stays at 2");
+        }
+
+        session.set_dpi(3000).expect("0x2201 DPI set and verified");
+        assert_eq!(session.snapshot.current_dpi, 3000);
+        assert_eq!(session.snapshot.active_stage, 2);
+        {
+            let st = device.state();
+            assert_eq!(st.dpi_current, 3000);
+            let sector = st.sectors.get(&0x0001).expect("user profile sector");
+            let stored = profiles::decode_profile(4, sector).unwrap();
+            assert_eq!(stored.dpi_levels[2].x, 3000);
+        }
+
+        // The mouse's own DPI button moved the live stage to 0 (800 DPI).
+        // Assigning macros to DPI Up and DPI Shift over 0x2201 must keep the
+        // live DPI and stage and the profile's default-slot byte.
+        {
+            let mut st = device.state();
+            st.dpi_index = 0;
+            st.dpi_current = 800;
+        }
+        session
+            .assign_action(10, 0, "macro:clicker")
+            .expect("DPI Up macro binding");
+        {
+            let st = device.state();
+            assert_eq!(st.dpi_current, 800, "DPI Up binding keeps live DPI");
+            assert_eq!(st.dpi_index, 0, "DPI Up binding keeps live stage");
+            let sector = st.sectors.get(&0x0001).expect("user profile sector");
+            let stored = profiles::decode_profile(4, sector).unwrap();
+            assert_eq!(sector[1], 2, "default-slot byte stays at 2");
+            assert_eq!(stored.active_dpi, 2);
+            assert_eq!(&sector[68..72], &[0x80, 0x02, 0x00, 0x71]);
+        }
+        assert_eq!(session.snapshot.current_dpi, 800);
+        assert_eq!(session.snapshot.active_stage, 0);
+
+        session
+            .assign_action(5, 0, "macro:shift")
+            .expect("DPI Shift macro binding");
+        {
+            let st = device.state();
+            assert_eq!(st.dpi_current, 800, "DPI Shift binding keeps live DPI");
+            assert_eq!(st.dpi_index, 0, "DPI Shift binding keeps live stage");
+            let sector = st.sectors.get(&0x0001).expect("user profile sector");
+            let stored = profiles::decode_profile(4, sector).unwrap();
+            assert_eq!(sector[1], 2, "default-slot byte stays at 2");
+            assert_eq!(stored.active_dpi, 2);
+            assert_eq!(&sector[48..52], &[0x80, 0x02, 0x00, 0x6C]);
+            assert_eq!(&sector[68..72], &[0x80, 0x02, 0x00, 0x71]);
+        }
+        assert_eq!(session.snapshot.current_dpi, 800);
+        assert_eq!(session.snapshot.active_stage, 0);
     });
 }
 

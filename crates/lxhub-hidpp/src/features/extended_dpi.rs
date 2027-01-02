@@ -296,9 +296,16 @@ impl ExtendedAdjustableDpi {
             if value == 0 {
                 break;
             }
+            if value & STEP_MARKER_MASK == STEP_MARKER_MASK {
+                return Err(HidppError::InvalidData(format!(
+                    "ExtendedAdjustableDpi.getSensorDpiList entry 0x{value:04x} is a range marker"
+                )));
+            }
             values.push(value);
             cursor += 2;
         }
+        values.sort_unstable();
+        values.dedup();
         Ok(values)
     }
 
@@ -651,6 +658,54 @@ mod tests {
         assert_eq!(request.function_id(), 2);
         assert_eq!(&request.params()[..3], &[0, 0, 3]);
         assert_eq!(request.to_bytes().len(), 7);
+    }
+
+    #[test]
+    fn expands_off_grid_range_endpoint_and_rejects_malformed_ranges() {
+        let ranges = parse_range_words(&[
+            0x00, 0x64, 0xE1, 0x90, 0x05, 0xDC, 0x00, 0x00,
+        ])
+        .unwrap();
+        let values = ExtendedDpiRange::expand(&ranges).unwrap();
+        assert_eq!(values, vec![100, 500, 900, 1300, 1500]);
+        // Endpoint with the marker bits set is not a valid range end.
+        assert!(
+            parse_range_words(&[0x00, 0x64, 0xE0, 0x01, 0xE0, 0x02]).is_err()
+        );
+        // Marker with step zero or no endpoint.
+        assert!(parse_range_words(&[0x00, 0x64, 0xE0, 0x00, 0x01, 0x00]).is_err());
+        assert!(parse_range_words(&[0x00, 0x64, 0xE0, 0x01]).is_err());
+        // Marker with no preceding value.
+        assert!(parse_range_words(&[0xE0, 0x01, 0x01, 0x00]).is_err());
+    }
+
+    #[test]
+    fn list_sorts_deduplicates_and_accepts_full_reply_without_terminator() {
+        let full: Vec<u8> = {
+            let mut params = vec![0u8, 0u8];
+            for value in [700u16, 100, 600, 200, 500, 300, 400] {
+                params.extend_from_slice(&value.to_be_bytes());
+            }
+            assert_eq!(params.len(), 16);
+            params
+        };
+        let mut client = client(move |req| {
+            assert_eq!(req.function_id(), 3);
+            req.reply_long(&full)
+        });
+        let values = ExtendedAdjustableDpi::list(&mut client, 0, 0).unwrap();
+        assert_eq!(values, vec![100, 200, 300, 400, 500, 600, 700]);
+
+        let mut with_duplicates = self::client(move |req: &Report| {
+            assert_eq!(req.function_id(), 3);
+            let mut params = vec![0u8, 0u8];
+            for value in [400u16, 100, 400, 0] {
+                params.extend_from_slice(&value.to_be_bytes());
+            }
+            req.reply_long(&params)
+        });
+        let values = ExtendedAdjustableDpi::list(&mut with_duplicates, 0, 0).unwrap();
+        assert_eq!(values, vec![100, 400]);
     }
 
     #[test]

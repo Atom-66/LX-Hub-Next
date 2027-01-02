@@ -316,10 +316,16 @@ pub fn dpi(
         }
         None => {
             let current = device.sensor_dpi(sensor).map_err(|err| err.to_string())?;
-            println!(
-                "Sensor {}: current {} DPI, default {} DPI",
-                current.sensor, current.current, current.default
-            );
+            match current.default {
+                Some(default) => println!(
+                    "Sensor {}: current {} DPI, default {} DPI",
+                    current.sensor, current.current, default
+                ),
+                None => println!(
+                    "Sensor {}: current {} DPI, default DPI not reported",
+                    current.sensor, current.current
+                ),
+            }
         }
     }
     Ok(())

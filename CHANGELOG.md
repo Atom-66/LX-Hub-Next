@@ -6,6 +6,36 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.17.1] - 2027-01-02
+
+### Fixed
+
+- **HID++ 0x2201 AdjustableDpi protocol corrections** — `getSensorDpiList`
+  validates the sensor echo in byte 0 (a reply for a different sensor is now
+  rejected), expands ranges from the previous value with the step and keeps an
+  off-grid endpoint (for example step 400 ending at 1500 yields 500, 900, 1300
+  and 1500), rejects range markers in the endpoint position and malformed
+  range entries, and returns a sorted, deduplicated list. A full response
+  without the `0x0000` terminator is accepted.
+- **Versioned default DPI** — `0x2201 getSensorDpi` only reads the default DPI
+  from feature version 1 onward; version 0 replies contain only the sensor
+  echo and current DPI, and a zero or omitted default field means "not
+  reported". `SensorDpi::default` is now optional (`Option<u16>`), `0x2202`
+  maps a zero default-X to the same state, and the CLI reports `default DPI
+  not reported` instead of a misleading `0` DPI.
+- **0x2202 consistency** — `getSensorDpiList` sorts and deduplicates its values
+  and rejects range markers in a literal list; range parsing keeps rejecting
+  markers without a start, zero steps, missing or marker-valued endpoints, and
+  inverted ranges.
+
+### Tests
+
+- Unit tests for sensor echo mismatch, off-grid range endpoints, malformed
+  markers/endpoints, full lists without a terminator, `sensor_dpi` on feature
+  versions 0/1 and zero/missing defaults, and 0x2202 range expansion.
+- PTY wire test for 0x2201 list/read/set, rounding to the reported DPI grid,
+  and DPI/stage preservation after `assign_action` on DPI Up and DPI Shift.
+
 ## [0.17.0] - 2027-01-02
 
 ### Added

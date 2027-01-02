@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.17.1" date="2027-01-02">
+      <description>
+        <p>Corrects the HID++ 0x2201 AdjustableDpi protocol handling: getSensorDpiList validates the sensor echo, expands ranges while keeping off-grid endpoints, rejects malformed markers and returns a sorted deduplicated list, and accepts a full list without a terminator. The default DPI is only read from feature version 1 onward and is optional (zero or missing means not reported), matching 0x2202 and the CLI output. Adds unit and PTY wire tests including DPI preservation after macro assignments on DPI Up and DPI Shift.</p>
+      </description>
+    </release>
     <release version="0.17.0" date="2027-01-02">
       <description>
         <p>Adds Bluetooth uaccess coverage to the generated udev rules: Logitech HID devices paired over Bluetooth (uhid virtual bus, no USB parent and no logind seat) are matched by the vendor-scoped HID kernel name KERNELS=="*:046D:*" for hidraw* and for the event* mouse and keyboard/consumer nodes, still without input group membership. Adds suspend/resume recovery: the worker listens for systemd-logind PrepareForSleep(false) and detects wall-clock gaps, then closes and reopens the active HID++ session, refreshes the snapshot and battery, re-applies saved lighting and automation state. Timeout or I/O errors on an active session trigger the same reopen-and-retry path. A udev netlink hotplug monitor wakes discovery early while the 2 s polling scan remains the fallback.</p>
