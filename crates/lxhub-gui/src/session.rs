@@ -176,7 +176,13 @@ impl Session {
             .or_else(|| info.as_ref().map(|node| node.device_name.clone()))
             .filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| "Unknown device".into());
-        let mut device = open_hidpp(node_path, open_category, &device_label, cancel, device_index)?;
+        let mut device = open_hidpp(
+            node_path,
+            open_category,
+            &device_label,
+            cancel,
+            device_index,
+        )?;
 
         // Shared LIGHTSPEED receiver PIDs match several models, and a receiver
         // slot has no single descriptor for the dongle PID: use the HID++ device
@@ -381,14 +387,19 @@ impl Session {
         if let Some(descriptor) = descriptor.as_ref() {
             apply_descriptor_visual(&mut snapshot, descriptor);
         }
+        let hardware_stage = OnboardProfiles::get_current_dpi_index(dev.client_mut()).ok();
         if let Some(profile) = &active_profile_data {
-            snapshot.active_stage = profile.active_dpi;
+            let stage = hardware_stage
+                .map(usize::from)
+                .filter(|index| *index < profile.dpi_levels.len())
+                .unwrap_or(usize::from(profile.active_dpi));
+            snapshot.active_stage = stage.min(u8::MAX as usize) as u8;
             snapshot.dpi_stages = profile.dpi_levels.clone();
             snapshot.buttons = profile.buttons.clone();
             snapshot.gshift_buttons = profile.gshift_buttons.clone();
             snapshot.active_profile_name = profile_name(profile, active_slot);
             if sensor.is_none()
-                && let Some(level) = profile.dpi_levels.get(usize::from(profile.active_dpi))
+                && let Some(level) = profile.dpi_levels.get(stage)
             {
                 snapshot.current_dpi = level.x;
             }

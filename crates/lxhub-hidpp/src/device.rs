@@ -133,16 +133,20 @@ impl<T: Transport> HidppDevice<T> {
         }
         if self.has_feature(ExtendedAdjustableDpi::FEATURE_ID) {
             let caps = ExtendedAdjustableDpi::sensor_capabilities(&mut self.client, sensor)?;
-            let current =
-                ExtendedAdjustableDpi::sensor_dpi_parameters(&mut self.client, sensor)?;
-            let dpi_y = if caps.has_dpi_y() { dpi } else { 0 };
-            let lod = if caps.has_lod() { current.lod } else { 0 };
-            return ExtendedAdjustableDpi::set_sensor_dpi_parameters(
-                &mut self.client,
+            let current = ExtendedAdjustableDpi::sensor_dpi_parameters(&mut self.client, sensor)?;
+            let write = crate::features::extended_dpi::SetDpiParameters::for_sensor(
+                &caps,
                 sensor,
                 dpi,
-                dpi_y,
-                lod,
+                dpi,
+                current.lod,
+            );
+            return ExtendedAdjustableDpi::set_sensor_dpi_parameters(
+                &mut self.client,
+                write.sensor,
+                write.dpi_x,
+                write.dpi_y,
+                write.lod,
             );
         }
         Err(HidppError::UnsupportedFeature(AdjustableDpi::FEATURE_ID))

@@ -5,6 +5,7 @@ pub mod cancel;
 pub mod client;
 pub mod crc16;
 pub mod device;
+pub mod diag;
 pub mod error;
 pub mod features;
 pub mod framing;

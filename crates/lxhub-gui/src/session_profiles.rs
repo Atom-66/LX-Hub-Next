@@ -7,7 +7,7 @@
 use std::fs;
 
 use lxhub_core::Profile;
-use lxhub_hidpp::features::onboard::{OnboardProfiles, ProfileDirectoryEntry};
+use lxhub_hidpp::features::onboard::ProfileDirectoryEntry;
 use lxhub_hidpp::profiles::levels;
 use lxhub_hidpp::profiles::manage;
 
@@ -58,23 +58,21 @@ impl Session {
     fn commit_active_profile(&mut self, profile: &Profile) -> Result<(), String> {
         self.write_active_profile_and_reload(profile)?;
         let active =
-            usize::from(self.snapshot.active_stage).min(profile.dpi_levels.len().saturating_sub(1));
+            usize::from(profile.active_dpi).min(profile.dpi_levels.len().saturating_sub(1));
         let active = active.min(u8::MAX as usize) as u8;
-        OnboardProfiles::set_current_dpi_index(self.hidpp()?.client_mut(), active)
-            .map_err(|err| err.to_string())?;
-        if let Some(level) = profile.dpi_levels.get(usize::from(active)).copied() {
-            if self.snapshot.has_dpi {
-                let confirmed = self.set_sensor_dpi_verified(level.x)?;
-                self.snapshot.current_dpi = confirmed;
-            } else {
-                self.snapshot.current_dpi = level.x;
-            }
-        }
+        let target = profile
+            .dpi_levels
+            .get(usize::from(active))
+            .map(|level| level.x);
         self.active_profile = Some(profile.clone());
-        self.snapshot.active_stage = active;
-        self.snapshot.dpi_stages = profile.dpi_levels.clone();
         self.snapshot.buttons = profile.buttons.clone();
         self.snapshot.gshift_buttons = profile.gshift_buttons.clone();
+        if let Some(target) = target {
+            let _ = self.sync_runtime_dpi(profile, (Some(target), Some(active)))?;
+        } else {
+            self.snapshot.active_stage = active;
+            self.snapshot.dpi_stages = profile.dpi_levels.clone();
+        }
         Ok(())
     }
 

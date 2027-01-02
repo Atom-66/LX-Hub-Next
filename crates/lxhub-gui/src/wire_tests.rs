@@ -189,10 +189,20 @@ impl PtyDevice {
                 let mut staging: Option<Staging> = None;
                 let mut buffer = [0u8; 20];
                 loop {
-                    if std::io::Read::read_exact(&mut master_reader, &mut buffer).is_err() {
+                    if std::io::Read::read_exact(&mut master_reader, &mut buffer[..1]).is_err() {
                         break;
                     }
-                    let request = match Report::decode(&buffer) {
+                    let report_len = match buffer[0] {
+                        0x10 => 7,
+                        0x11 => 20,
+                        _ => continue,
+                    };
+                    if std::io::Read::read_exact(&mut master_reader, &mut buffer[1..report_len])
+                        .is_err()
+                    {
+                        break;
+                    }
+                    let request = match Report::decode(&buffer[..report_len]) {
                         Ok(report) => report,
                         Err(_) => continue,
                     };
@@ -316,26 +326,8 @@ fn handle_request(
 
 fn g502x_dpi_range_stream() -> Vec<u8> {
     let words: [u16; 20] = [
-        100,
-        0xE001,
-        200,
-        0xE002,
-        500,
-        0xE005,
-        1000,
-        0xE00A,
-        2000,
-        0xE014,
-        5000,
-        0xE032,
-        10000,
-        0xE064,
-        20000,
-        0xE07D,
-        32000,
-        0xE0C8,
-        44000,
-        0x0000,
+        100, 0xE001, 200, 0xE002, 500, 0xE005, 1000, 0xE00A, 2000, 0xE014, 5000, 0xE032, 10000,
+        0xE064, 20000, 0xE07D, 32000, 0xE0C8, 44000, 0x0000,
     ];
     let mut stream = Vec::with_capacity(words.len() * 2);
     for word in words {
@@ -358,7 +350,9 @@ fn handle_dpi_extended(
             if sensor != 0 {
                 return Err(2);
             }
-            Ok(vec![0, 5, 0x01]) // DPI_Y supported, no LOD
+            // Real G502 X LIGHTSPEED (OpenLogi fixture): 5 levels, caps 0x0D
+            // = DPI_Y | CALIBRATION | PROFILE (no LOD).
+            Ok(vec![0, 5, 0x0D])
         }
         // getSensorDpiRanges
         2 => {
@@ -399,12 +393,17 @@ fn handle_dpi_extended(
             row.extend_from_slice(&state.dpi_current.to_be_bytes());
             row.extend_from_slice(&state.dpi_default.to_be_bytes());
             row.extend_from_slice(&state.dpi_current.to_be_bytes());
-            row.extend_from_slice(&state.dpi_default.to_be_bytes());
-            row.push(0);
+            row.extend_from_slice(&[0xFF, 0xFF]); // default Y as the real G502 X reports it
+            row.push(0); // LOD 0 (not supported)
             Ok(row)
         }
-        // setSensorDpiParameters
+        // setSensorDpiParameters: the real G502 X firmwares answer HID++ 0x05
+        // (not allowed) while 0x8100 is in onboard mode. DPI must be persisted
+        // through the profile sector instead.
         6 => {
+            if state.mode == 1 {
+                return Err(5);
+            }
             let mut raw = [0u8; 16];
             raw.copy_from_slice(&params[..16.min(params.len())]);
             if raw[0] != 0 {
@@ -426,10 +425,9 @@ fn handle_dpi_adjustable(
     match request.function_id() {
         0 => Ok(vec![1]),
         1 => {
+            // Real G502 X list: 100..25600 in steps of 50.
             let mut row = vec![0u8];
-            for value in [100u16, 200, 400, 800, 1600, 3200, 6400] {
-                row.extend_from_slice(&value.to_be_bytes());
-            }
+            row.extend_from_slice(&[0x00, 0x64, 0xE0, 0x32, 0x64, 0x00]);
             Ok(row)
         }
         2 => {
@@ -1251,8 +1249,7 @@ fn g502x_macro_binding_to_dpi_up_writes_marker_and_verifies_readback() {
             assert!(st.modes_set.windows(2).any(|pair| pair == [2, 1]));
         }
         assert!(session.snapshot.buttons.iter().any(|assignment| {
-            assignment.button == 10
-                && assignment.action == ButtonAction::Macro("clicker".into())
+            assignment.button == 10 && assignment.action == ButtonAction::Macro("clicker".into())
         }));
 
         let store_path = crate::macro_bindings::MacroBindingStore::default_path().unwrap();
@@ -1324,15 +1321,15 @@ fn g502x_extended_dpi_rounds_validates_reads_back_and_persists_onboard_stage() {
 
         session
             .set_dpi(3000)
-            .expect("G502 X DPI 3000 must be accepted through 0x2202");
+            .expect("G502 X DPI 3000 must be persisted through the onboard profile");
         assert_eq!(session.snapshot.current_dpi, 3000);
         {
             let st = device.state();
             assert_eq!(st.dpi_current, 3000);
-            let raw = st.dpi_writes.last().expect("0x2202 setSensorDpiParameters sent");
-            assert_eq!(raw[0], 0, "sensor index 0");
-            assert_eq!(&raw[1..3], &[0x0B, 0xB8], "DPI X is big-endian 3000");
-            assert_eq!(&raw[3..5], &[0x0B, 0xB8], "DPI Y locked to X");
+            assert!(
+                st.dpi_writes.is_empty(),
+                "onboard mode must not need a 0x2202 write (firmware answers 0x05)"
+            );
             let sector = st.sectors.get(&0x0001).expect("user profile sector");
             let profile = profiles::decode_profile(4, sector).unwrap();
             assert_eq!(
@@ -1344,9 +1341,13 @@ fn g502x_extended_dpi_rounds_validates_reads_back_and_persists_onboard_stage() {
 
         // A value that is not on the sensor's real step grid is rounded to the
         // nearest reported step before it is written.
-        session.set_dpi(251).expect("DPI is rounded to the reported grid");
+        session
+            .set_dpi(251)
+            .expect("DPI is rounded to the reported grid");
         assert_eq!(session.snapshot.current_dpi, 250);
-        session.set_dpi(1234).expect("DPI rounded to nearest supported value");
+        session
+            .set_dpi(1234)
+            .expect("DPI rounded to nearest supported value");
         let rounded = session.snapshot.current_dpi;
         assert!(session.supported_dpi.contains(&rounded), "{rounded}");
         assert_eq!(rounded, 1230);
@@ -1364,13 +1365,14 @@ fn g502x_macro_binding_preserves_live_dpi_and_replaces_native_dpi_buttons() {
         let mut session = open_session(&mut device);
         session.snapshot.model_id = "g502x".into();
 
-        // Simulate a live runtime DPI set to 3000 without the profile sector
-        // having been updated yet: macro assignment must capture and preserve it.
-        session
-            .hidpp()
-            .unwrap()
-            .set_dpi(0, 3000)
-            .expect("runtime DPI set");
+        // Simulate a live runtime DPI of 3000 (set while in host mode) without
+        // the profile sector having been updated yet: macro assignment must
+        // capture and preserve it.
+        {
+            let mut st = device.state();
+            st.dpi_current = 3000;
+            st.dpi_index = 0;
+        }
         assert_eq!(session.snapshot.current_dpi, 800);
 
         session
@@ -1422,17 +1424,109 @@ fn g502x_macro_binding_preserves_live_dpi_and_replaces_native_dpi_buttons() {
             serde_json::from_slice(&std::fs::read(&store_path).unwrap()).unwrap();
         let bindings = store_json["bindings"].as_array().unwrap();
         assert!(
-            bindings.iter().any(|entry| {
-                entry["button"] == 10 && entry["previous"]["mouse"] == "dpi_up"
-            }),
+            bindings
+                .iter()
+                .any(|entry| { entry["button"] == 10 && entry["previous"]["mouse"] == "dpi_up" }),
             "{store_json}"
         );
         assert!(
-            bindings.iter().any(|entry| {
-                entry["button"] == 5 && entry["previous"]["mouse"] == "dpi_shift"
-            }),
+            bindings
+                .iter()
+                .any(|entry| { entry["button"] == 5 && entry["previous"]["mouse"] == "dpi_shift" }),
             "{store_json}"
         );
+    });
+}
+
+#[test]
+fn g502x_macro_assignment_keeps_live_dpi_on_real_five_stage_ladder() {
+    with_lighting_config(|| {
+        let mut state = blank_state(4, false);
+        state.dpi_adjustable = true;
+        state.dpi_current = 1600;
+        state.dpi_default = 1600;
+        // Real wired G502 X (c099) factory ladder: 1 ms, default index 2,
+        // shift index 0, DPI 800 / 1200 / 1600 / 2400 / 3200 (omalogi fixture).
+        let mut profile = factory_profile();
+        profile.dpi_levels = vec![
+            DpiLevel::uniform(800),
+            DpiLevel::uniform(1200),
+            DpiLevel::uniform(1600),
+            DpiLevel::uniform(2400),
+            DpiLevel::uniform(3200),
+        ];
+        profile.active_dpi = 2;
+        for (index, level) in profile.dpi_levels.iter_mut().enumerate() {
+            level.is_default = index == 2;
+        }
+        let sector = formatted_profile(4, &profile);
+        state.sectors.insert(0x0001, sector.clone());
+        state.sectors.insert(0x0002, sector);
+        let mut directory = Vec::new();
+        directory.extend_from_slice(&[0x00, 0x01, 1, 0]);
+        directory.extend_from_slice(&[0x00, 0x02, 1, 0]);
+        directory.extend_from_slice(&[0xFF, 0xFF, 0, 0]);
+        directory.resize(253, 0xFF);
+        append_crc16(&mut directory);
+        state.sectors.insert(0x0000, directory);
+
+        let mut device = PtyDevice::new(state, 4, false);
+        let mut session = open_session(&mut device);
+        session.snapshot.model_id = "g502x".into();
+        assert_eq!(session.snapshot.current_dpi, 1600);
+        assert_eq!(session.snapshot.active_stage, 2);
+
+        // The mouse's own DPI-down button moved the live stage to 0 (800 DPI)
+        // while the profile's default index stayed 2 (1600 DPI = 2x). Assigning
+        // a macro must capture that live stage/DPI and must not reload 1600.
+        {
+            let mut st = device.state();
+            st.dpi_index = 0;
+            st.dpi_current = 800;
+        }
+        session
+            .assign_action(10, 0, "macro:clicker")
+            .expect("macro binding on DPI Up");
+        {
+            let st = device.state();
+            assert_eq!(
+                st.dpi_current, 800,
+                "DPI must stay at the live 800, not double to 1600"
+            );
+            assert_eq!(st.dpi_index, 0, "active stage follows the live stage");
+            assert!(
+                !st.modes_set.contains(&2),
+                "two enabled profiles use the hop reload instead of a Host→Onboard bounce: {:?}",
+                st.modes_set
+            );
+            let sector = st.sectors.get(&0x0001).expect("user profile sector");
+            let stored = profiles::decode_profile(4, sector).unwrap();
+            assert_eq!(
+                stored.active_dpi, 0,
+                "default index byte follows the live stage"
+            );
+            assert_eq!(stored.dpi_levels[0].x, 800);
+            assert_eq!(
+                sector[1], 0,
+                "profile default stage byte is 0 (800 DPI), not 2 (1600 DPI)"
+            );
+            assert_eq!(&sector[68..72], &[0x80, 0x02, 0x00, 0x71]);
+        }
+        assert_eq!(session.snapshot.current_dpi, 800);
+        assert_eq!(session.snapshot.active_stage, 0);
+
+        // Changing DPI through the app on an onboard-profile mouse persists
+        // into the caught active stage and never needs a refused 0x2202 write.
+        session.set_dpi(2400).expect("DPI set while onboard");
+        {
+            let st = device.state();
+            assert_eq!(st.dpi_current, 2400);
+            assert!(st.dpi_writes.is_empty());
+            let sector = st.sectors.get(&0x0001).expect("user profile sector");
+            let stored = profiles::decode_profile(4, sector).unwrap();
+            assert_eq!(stored.active_dpi_level().map(|level| level.x), Some(2400));
+        }
+        assert_eq!(session.snapshot.current_dpi, 2400);
     });
 }
 
@@ -1449,9 +1543,18 @@ fn g502x_adjustable_dpi_uses_sensor_zero_big_endian_and_preserves_stage_index() 
         session.set_dpi(1600).expect("0x2201 DPI set");
         {
             let st = device.state();
-            let raw = st.dpi_writes.last().expect("0x2201 setSensorDpi sent");
-            assert_eq!(&raw[..3], &[0, 0x06, 0x40]);
             assert_eq!(st.dpi_current, 1600);
+            assert!(
+                st.dpi_writes.is_empty(),
+                "onboard DPI is persisted in the profile, not as a temporary 0x2201 write"
+            );
+            let sector = st.sectors.get(&0x0001).expect("user profile sector");
+            let profile = profiles::decode_profile(4, sector).unwrap();
+            assert_eq!(
+                profile.active_dpi_level().map(|level| level.x),
+                Some(1600),
+                "active onboard stage stores 1600"
+            );
         }
         // Move to stage 1 of the onboard profile, then assign a macro; the
         // stage index and sensor DPI must both survive the onboard reload.
@@ -1824,8 +1927,7 @@ impl ReceiverPty {
             assert_eq!(libc::tcsetattr(slave, libc::TCSANOW, &term), 0);
             let mut name = [0i8; 128];
             assert_eq!(libc::ttyname_r(slave, name.as_mut_ptr(), name.len()), 0);
-            let path =
-                PathBuf::from(CStr::from_ptr(name.as_ptr()).to_string_lossy().into_owned());
+            let path = PathBuf::from(CStr::from_ptr(name.as_ptr()).to_string_lossy().into_owned());
             (master, slave, path)
         };
         let master = unsafe { File::from_raw_fd(master_fd) };
@@ -1915,11 +2017,7 @@ impl Drop for ReceiverPty {
     }
 }
 
-fn receiver_reply(
-    request: &Report,
-    id: lxhub_hidpp::framing::ReportId,
-    params: &[u8],
-) -> Report {
+fn receiver_reply(request: &Report, id: lxhub_hidpp::framing::ReportId, params: &[u8]) -> Report {
     let mut storage = [0u8; 16];
     let len = params.len().min(16);
     storage[..len].copy_from_slice(&params[..len]);
@@ -1945,10 +2043,7 @@ fn receiver_error(request: &Report, code: u8) -> Report {
     }
 }
 
-fn handle_receiver_request(
-    state: &mut ReceiverEmuState,
-    request: &Report,
-) -> Option<Report> {
+fn handle_receiver_request(state: &mut ReceiverEmuState, request: &Report) -> Option<Report> {
     use lxhub_hidpp::framing::ReportId;
     let params = request.params();
     // HID++ 1.0 RAP access to the receiver itself (device index 0xFF).
@@ -2048,14 +2143,15 @@ fn handle_receiver_request(
             return Some(receiver_error(request, 2));
         }
         let wanted = u16::from_be_bytes([params[0], params[1]]);
-        let found = features
-            .iter()
-            .find(|(_, id, _)| *id == wanted)
-            .copied();
+        let found = features.iter().find(|(_, id, _)| *id == wanted).copied();
         let (index, version) = found
             .map(|(index, _, version)| (index, version))
             .unwrap_or((0, 0));
-        return Some(receiver_reply(request, ReportId::Long, &[index, 0, version]));
+        return Some(receiver_reply(
+            request,
+            ReportId::Long,
+            &[index, 0, version],
+        ));
     }
     if request.feature_index == 1 {
         match request.function_id() {
@@ -2131,12 +2227,9 @@ fn handle_receiver_request(
                 let sensor = params[0];
                 let dpi = u16::from_be_bytes([params[1], params[2]]);
                 slot.dpi = dpi;
-                state.writes.push((
-                    request.device_index,
-                    0x2202,
-                    6,
-                    params.to_vec(),
-                ));
+                state
+                    .writes
+                    .push((request.device_index, 0x2202, 6, params.to_vec()));
                 Some(receiver_reply(request, ReportId::Long, &[sensor]))
             }
             _ => Some(receiver_error(request, 2)),
@@ -2177,8 +2270,8 @@ fn receiver_discovery_lists_online_slots_and_does_not_hang_on_offline_slot() {
     ]);
     let path = device.path.clone();
     let started = std::time::Instant::now();
-    let slots = lxhub_hidpp::receiver::probe_receiver_path(&path, 0xc547)
-        .expect("receiver probe over pty");
+    let slots =
+        lxhub_hidpp::receiver::probe_receiver_path(&path, 0xc547).expect("receiver probe over pty");
     let elapsed = started.elapsed();
     assert!(
         elapsed < std::time::Duration::from_millis(700),
@@ -2194,11 +2287,10 @@ fn receiver_discovery_lists_online_slots_and_does_not_hang_on_offline_slot() {
 
     let registry = lxhub_devices::DeviceRegistry::load_default().expect("descriptors");
     let info = receiver_node(&device);
-    let entries = crate::worker::collect_entries_with_probe(
-        vec![info.clone()],
-        Some(&registry),
-        &mut |_| lxhub_hidpp::receiver::probe_receiver_path(&path, 0xc547).unwrap_or_default(),
-    );
+    let entries =
+        crate::worker::collect_entries_with_probe(vec![info.clone()], Some(&registry), &mut |_| {
+            lxhub_hidpp::receiver::probe_receiver_path(&path, 0xc547).unwrap_or_default()
+        });
     assert_eq!(entries.len(), 1, "only the online slot is offered");
     assert_eq!(entries[0].path, format!("receiver:{}:1", path.display()));
     assert_eq!(entries[0].device_index, 1);
@@ -2300,11 +2392,10 @@ fn receiver_slot_sessions_address_their_device_index_and_isolate_state() {
     assert_eq!(slot1.snapshot.current_dpi, 1600);
 
     // Two online slots produce two distinct switcher entries.
-    let entries = crate::worker::collect_entries_with_probe(
-        vec![info.clone()],
-        Some(&registry),
-        &mut |_| lxhub_hidpp::receiver::probe_receiver_path(&device.path, 0xc547).unwrap_or_default(),
-    );
+    let entries =
+        crate::worker::collect_entries_with_probe(vec![info.clone()], Some(&registry), &mut |_| {
+            lxhub_hidpp::receiver::probe_receiver_path(&device.path, 0xc547).unwrap_or_default()
+        });
     assert_eq!(entries.len(), 2);
     assert_ne!(entries[0].path, entries[1].path);
     assert_eq!(entries[0].device_index, 1);

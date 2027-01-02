@@ -141,7 +141,7 @@ impl OnboardProfiles {
 
     /// `getDesc()`.
     pub fn get_desc<T: Transport>(client: &mut HidppClient<T>) -> Result<ProfilesDesc, HidppError> {
-        let reply = client.request_feature(FEATURE_ID, FN_GET_DESC, &[])?;
+        let reply = client.request_feature_short(FEATURE_ID, FN_GET_DESC, &[0, 0, 0])?;
         let params = reply.params();
         require_params(params, 10, "OnboardProfiles.getDesc")?;
         Ok(ProfilesDesc {
@@ -160,7 +160,7 @@ impl OnboardProfiles {
 
     /// `getMode()`.
     pub fn get_mode<T: Transport>(client: &mut HidppClient<T>) -> Result<OnboardMode, HidppError> {
-        let reply = client.request_feature(FEATURE_ID, FN_GET_MODE, &[])?;
+        let reply = client.request_feature_short(FEATURE_ID, FN_GET_MODE, &[0, 0, 0])?;
         let value = *reply.params().first().ok_or_else(|| {
             HidppError::InvalidData("OnboardProfiles.getMode reply is empty".into())
         })?;
@@ -172,7 +172,7 @@ impl OnboardProfiles {
         client: &mut HidppClient<T>,
         mode: OnboardMode,
     ) -> Result<(), HidppError> {
-        client.request_feature(FEATURE_ID, FN_SET_MODE, &[mode.as_byte()])?;
+        client.request_feature_short(FEATURE_ID, FN_SET_MODE, &[mode.as_byte(), 0, 0])?;
         Ok(())
     }
 
@@ -180,7 +180,7 @@ impl OnboardProfiles {
     pub fn get_current_profile<T: Transport>(
         client: &mut HidppClient<T>,
     ) -> Result<CurrentProfile, HidppError> {
-        let reply = client.request_feature(FEATURE_ID, FN_GET_CURRENT_PROFILE, &[])?;
+        let reply = client.request_feature_short(FEATURE_ID, FN_GET_CURRENT_PROFILE, &[0, 0, 0])?;
         let params = reply.params();
         require_params(params, 2, "OnboardProfiles.getCurrentProfile")?;
         Ok(CurrentProfile {
@@ -194,7 +194,7 @@ impl OnboardProfiles {
         client: &mut HidppClient<T>,
         profile: CurrentProfile,
     ) -> Result<(), HidppError> {
-        client.request_feature(
+        client.request_feature_short(
             FEATURE_ID,
             FN_SET_CURRENT_PROFILE,
             &[profile.bank, profile.number],
@@ -206,13 +206,14 @@ impl OnboardProfiles {
     pub fn get_current_dpi_index<T: Transport>(
         client: &mut HidppClient<T>,
     ) -> Result<u8, HidppError> {
-        let reply = client.request_feature(FEATURE_ID, FN_GET_CURRENT_DPI_INDEX, &[])?;
+        let reply =
+            client.request_feature_short(FEATURE_ID, FN_GET_CURRENT_DPI_INDEX, &[0, 0, 0])?;
         reply.params().first().copied().ok_or_else(|| {
             HidppError::InvalidData("OnboardProfiles.getCurrentDpiIndex reply is empty".into())
         })
     }
 
-    /// `setCurrentDpiIndex(index)`; valid stages are 0..=4 (five onboard DPI stages).
+    /// `setCurrentDpiIndex(index)`; valid stages are 0..=4 (five onboard DPI stages, 0-based).
     pub fn set_current_dpi_index<T: Transport>(
         client: &mut HidppClient<T>,
         index: u8,
@@ -222,7 +223,7 @@ impl OnboardProfiles {
                 "DPI stage index {index} is out of range"
             )));
         }
-        client.request_feature(FEATURE_ID, FN_SET_CURRENT_DPI_INDEX, &[index])?;
+        client.request_feature_short(FEATURE_ID, FN_SET_CURRENT_DPI_INDEX, &[index, 0, 0])?;
         Ok(())
     }
 
@@ -275,7 +276,7 @@ impl OnboardProfiles {
                 (read_offset >> 8) as u8,
                 read_offset as u8,
             ];
-            let reply = client.request_feature(FEATURE_ID, FN_MEMORY_READ, &params)?;
+            let reply = client.request_feature_long(FEATURE_ID, FN_MEMORY_READ, &params)?;
             let block = reply.params();
             require_params(block, MEMORY_CHUNK_LEN, "OnboardProfiles.memoryRead")?;
             let start = usize::from(read_offset);
@@ -298,6 +299,14 @@ impl OnboardProfiles {
         }
         let len = u16::try_from(data.len())
             .map_err(|_| HidppError::InvalidData("sector data exceeds 65535 bytes".into()))?;
+        crate::diag::debug_line(
+            "0x8100",
+            &format!(
+                "memoryWrite sector=0x{sector:04x} len={} first32={}",
+                data.len(),
+                crate::diag::hex(&data[..data.len().min(32)])
+            ),
+        );
         let start = [
             (sector >> 8) as u8,
             sector as u8,
@@ -306,16 +315,16 @@ impl OnboardProfiles {
             (len >> 8) as u8,
             len as u8,
         ];
-        client.request_feature(FEATURE_ID, FN_MEMORY_ADDR_WRITE, &start)?;
+        client.request_feature_long(FEATURE_ID, FN_MEMORY_ADDR_WRITE, &start)?;
         // The declared length must be the exact sector size; a 16-byte chunk
         // that starts inside the final partial block is padded with erased
         // flash (`0xFF`), never zeros, so bytes past the payload stay unset.
         for chunk in data.chunks(MEMORY_CHUNK_LEN) {
             let mut block = [0xFFu8; MEMORY_CHUNK_LEN];
             block[..chunk.len()].copy_from_slice(chunk);
-            client.request_feature(FEATURE_ID, FN_MEMORY_WRITE, &block)?;
+            client.request_feature_long(FEATURE_ID, FN_MEMORY_WRITE, &block)?;
         }
-        client.request_feature(FEATURE_ID, FN_MEMORY_WRITE_END, &[])?;
+        client.request_feature_short(FEATURE_ID, FN_MEMORY_WRITE_END, &[0, 0, 0])?;
         Ok(())
     }
 }

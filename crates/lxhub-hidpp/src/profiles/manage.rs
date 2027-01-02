@@ -480,7 +480,9 @@ mod tests {
         let sink = requested.clone();
         let mut client = HidppClient::new(
             MockTransport::new(move |req: &Report| {
-                sink.lock().unwrap().push(req.params().to_vec());
+                if req.id == crate::framing::ReportId::Long {
+                    sink.lock().unwrap().push(req.params().to_vec());
+                }
                 req.reply(&[0; 16])
             }),
             0xFF,

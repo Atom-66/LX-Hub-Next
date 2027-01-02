@@ -146,7 +146,7 @@ impl<T: Transport> HidppClient<T> {
         software_id
     }
 
-    /// Sends a request to a known feature index and waits for its matching reply.
+    /// Sends a long request to a known feature index and waits for its matching reply.
     ///
     /// Transient timeouts and `EBUSY` replies are retried twice with a short
     /// 50/150 ms backoff (new software ID each attempt so stale replies are
@@ -158,13 +158,45 @@ impl<T: Transport> HidppClient<T> {
         function_id: u8,
         params: &[u8],
     ) -> Result<Report, HidppError> {
+        self.request_with_id(ReportId::Long, feature_index, function_id, params)
+    }
+
+    /// Sends a short (`0x10`) request, matching the short-report functions
+    /// documented by OpenLogi/libratbag for DPI and onboard profile access.
+    pub fn request_short(
+        &mut self,
+        feature_index: u8,
+        function_id: u8,
+        params: &[u8],
+    ) -> Result<Report, HidppError> {
+        self.request_with_id(ReportId::Short, feature_index, function_id, params)
+    }
+
+    /// Sends a long (`0x11`) request.
+    pub fn request_long(
+        &mut self,
+        feature_index: u8,
+        function_id: u8,
+        params: &[u8],
+    ) -> Result<Report, HidppError> {
+        self.request_with_id(ReportId::Long, feature_index, function_id, params)
+    }
+
+    /// Sends a request with an explicit report size and waits for its reply.
+    pub fn request_with_id(
+        &mut self,
+        report_id: ReportId,
+        feature_index: u8,
+        function_id: u8,
+        params: &[u8],
+    ) -> Result<Report, HidppError> {
         for attempt in 0..=REQUEST_RETRY_BACKOFF_MS.len() {
             if self.transport.is_cancelled() {
                 return Err(HidppError::Cancelled);
             }
             let software_id = self.next_software_id();
             let request = Report::new(
-                ReportId::Long,
+                report_id,
                 self.device_index,
                 feature_index,
                 function_id,
@@ -172,6 +204,7 @@ impl<T: Transport> HidppClient<T> {
                 params,
             )?;
             let routing = request.as_request();
+            crate::diag::wire_frame("TX", &request.to_bytes());
             if let Err(err) = self.transport.write(&request) {
                 if is_transient(&err)
                     && let Some(&delay_ms) = REQUEST_RETRY_BACKOFF_MS.get(attempt)
@@ -188,17 +221,20 @@ impl<T: Transport> HidppClient<T> {
                     return Err(HidppError::Cancelled);
                 }
                 match self.transport.read() {
-                    Ok(report) => match match_reply(&routing, &report) {
-                        Reply::Response(reply) => return Ok(reply),
-                        Reply::Error(err) => {
-                            return Err(HidppError::FeatureError {
-                                feature_index: err.feature_index,
-                                function_id: err.function_id(),
-                                code: err.code,
-                            });
+                    Ok(report) => {
+                        crate::diag::wire_frame("RX", &report.to_bytes());
+                        match match_reply(&routing, &report) {
+                            Reply::Response(reply) => return Ok(reply),
+                            Reply::Error(err) => {
+                                return Err(HidppError::FeatureError {
+                                    feature_index: err.feature_index,
+                                    function_id: err.function_id(),
+                                    code: err.code,
+                                });
+                            }
+                            Reply::Ignore => continue,
                         }
-                        Reply::Ignore => continue,
-                    },
+                    }
                     Err(err) if is_transient(&err) => {
                         last_err = Some(err);
                         break;
@@ -252,15 +288,46 @@ impl<T: Transport> HidppClient<T> {
         self.root_get_feature(feature_id)
     }
 
-    /// Resolves `feature_id` and sends a request to `function_id` on it.
+    /// Resolves `feature_id` and sends a long request to `function_id` on it.
     pub fn request_feature(
         &mut self,
         feature_id: u16,
         function_id: u8,
         params: &[u8],
     ) -> Result<Report, HidppError> {
+        self.request_feature_with_id(ReportId::Long, feature_id, function_id, params)
+    }
+
+    /// Resolves `feature_id` and sends a short (`0x10`) request to `function_id`.
+    pub fn request_feature_short(
+        &mut self,
+        feature_id: u16,
+        function_id: u8,
+        params: &[u8],
+    ) -> Result<Report, HidppError> {
+        self.request_feature_with_id(ReportId::Short, feature_id, function_id, params)
+    }
+
+    /// Resolves `feature_id` and sends a long (`0x11`) request.
+    pub fn request_feature_long(
+        &mut self,
+        feature_id: u16,
+        function_id: u8,
+        params: &[u8],
+    ) -> Result<Report, HidppError> {
+        self.request_feature_with_id(ReportId::Long, feature_id, function_id, params)
+    }
+
+    /// Resolves `feature_id` and sends a request with an explicit report size.
+    pub fn request_feature_with_id(
+        &mut self,
+        report_id: ReportId,
+        feature_id: u16,
+        function_id: u8,
+        params: &[u8],
+    ) -> Result<Report, HidppError> {
         let index = self.feature_index(feature_id)?;
-        self.request(index, function_id, params)
+        self.request_with_id(report_id, index, function_id, params)
     }
 
     /// Walks IRoot and IFeatureSet and replaces the cached feature table.

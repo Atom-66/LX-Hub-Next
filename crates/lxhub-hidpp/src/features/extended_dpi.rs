@@ -15,6 +15,7 @@
 use crate::client::HidppClient;
 use crate::error::HidppError;
 use crate::features::{be_u16, require_params};
+use crate::framing::ReportId;
 use crate::transport::Transport;
 
 pub const FEATURE_ID: u16 = 0x2202;
@@ -63,6 +64,44 @@ impl SensorCapabilitiesInfo {
         self.capabilities & Self::LOD != 0
     }
 }
+
+/// Parameters for `setSensorDpiParameters`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetDpiParameters {
+    pub sensor: u8,
+    pub dpi_x: u16,
+    pub dpi_y: u16,
+    pub lod: u8,
+}
+
+impl SetDpiParameters {
+    /// Builds a write whose capability-gated fields go out as the wire zero
+    /// the spec requires: `dpi_y` is zero without an independent Y axis and
+    /// `lod` is `0` (not supported) without lift-off control. The capability
+    /// bits decide this, not the values a parameters read happened to return.
+    /// Mirrors `SetDpiParameters::for_sensor` in OpenLogi.
+    pub fn for_sensor(
+        capabilities: &SensorCapabilitiesInfo,
+        sensor: u8,
+        dpi_x: u16,
+        dpi_y: u16,
+        lod: u8,
+    ) -> Self {
+        Self {
+            sensor,
+            dpi_x,
+            dpi_y: if capabilities.has_dpi_y() { dpi_y } else { 0 },
+            lod: if capabilities.has_lod() { lod } else { 0 },
+        }
+    }
+}
+
+/// Lift-off distance values documented by OpenLogi.
+pub const LOD_NOT_SUPPORTED: u8 = 0;
+pub const LOD_LOW: u8 = 1;
+pub const LOD_MEDIUM: u8 = 2;
+pub const LOD_HIGH: u8 = 3;
+pub const MAX_LOD: u8 = LOD_HIGH;
 
 /// One DPI range reported by `getSensorDpiRanges`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,7 +160,7 @@ impl ExtendedAdjustableDpi {
     pub const FEATURE_ID: u16 = FEATURE_ID;
 
     pub fn sensor_count<T: Transport>(client: &mut HidppClient<T>) -> Result<u8, HidppError> {
-        let reply = client.request_feature(FEATURE_ID, FN_GET_SENSOR_COUNT, &[])?;
+        let reply = client.request_feature_short(FEATURE_ID, FN_GET_SENSOR_COUNT, &[0, 0, 0])?;
         reply.params().first().copied().ok_or_else(|| {
             HidppError::InvalidData("ExtendedAdjustableDpi.getSensorCount reply is empty".into())
         })
@@ -131,7 +170,11 @@ impl ExtendedAdjustableDpi {
         client: &mut HidppClient<T>,
         sensor: u8,
     ) -> Result<SensorCapabilitiesInfo, HidppError> {
-        let reply = client.request_feature(FEATURE_ID, FN_GET_SENSOR_CAPABILITIES, &[sensor, 0, 0])?;
+        let reply = client.request_feature_short(
+            FEATURE_ID,
+            FN_GET_SENSOR_CAPABILITIES,
+            &[sensor, 0, 0],
+        )?;
         let params = reply.params();
         require_params(params, 3, "ExtendedAdjustableDpi.getSensorCapabilities")?;
         expect_sensor(params, sensor)?;
@@ -150,7 +193,7 @@ impl ExtendedAdjustableDpi {
     ) -> Result<Vec<ExtendedDpiRange>, HidppError> {
         let mut stream = Vec::new();
         for page in 0..MAX_RANGE_PAGES {
-            let reply = client.request_feature(
+            let reply = client.request_feature_short(
                 FEATURE_ID,
                 FN_GET_SENSOR_DPI_RANGES,
                 &[sensor, direction, page],
@@ -163,7 +206,9 @@ impl ExtendedAdjustableDpi {
                     params[0], params[1], params[2]
                 )));
             }
-            stream.extend_from_slice(&params[3..]);
+            // A long reply carries 16 payload bytes: 3 echo bytes and 13 bytes
+            // of the range stream, split at odd boundaries like the device.
+            stream.extend_from_slice(params.get(3..16).unwrap_or(&[]));
             if terminated_word_len(&stream).is_some() {
                 return parse_dpi_ranges(&stream);
             }
@@ -188,8 +233,11 @@ impl ExtendedAdjustableDpi {
         sensor: u8,
         direction: u8,
     ) -> Result<Vec<u16>, HidppError> {
-        let reply =
-            client.request_feature(FEATURE_ID, FN_GET_SENSOR_DPI_LIST, &[sensor, direction, 0])?;
+        let reply = client.request_feature_short(
+            FEATURE_ID,
+            FN_GET_SENSOR_DPI_LIST,
+            &[sensor, direction, 0],
+        )?;
         let params = reply.params();
         require_params(params, 2, "ExtendedAdjustableDpi.getSensorDpiList")?;
         expect_sensor(params, sensor)?;
@@ -209,33 +257,66 @@ impl ExtendedAdjustableDpi {
             values.push(value);
             cursor += 2;
         }
-        values.sort_unstable();
-        values.dedup();
         Ok(values)
     }
 
+    /// Reads the ten DPI parameter bytes from a long reply.
+    ///
+    /// Byte layout (OpenLogi `get_sensor_dpi_parameters`): `sensor`, current X
+    /// (BE), default X (BE), current Y (BE), default Y (BE), LOD. The sensor
+    /// index must be echoed and LOD must be one of `0..=3`.
     pub fn sensor_dpi_parameters<T: Transport>(
         client: &mut HidppClient<T>,
         sensor: u8,
     ) -> Result<ExtendedDpiParameters, HidppError> {
-        let reply =
-            client.request_feature(FEATURE_ID, FN_GET_SENSOR_DPI_PARAMETERS, &[sensor, 0, 0])?;
+        let reply = client.request_feature_short(
+            FEATURE_ID,
+            FN_GET_SENSOR_DPI_PARAMETERS,
+            &[sensor, 0, 0],
+        )?;
+        if reply.id != ReportId::Long {
+            return Err(HidppError::InvalidData(
+                "ExtendedAdjustableDpi.getSensorDpiParameters reply must be a long report".into(),
+            ));
+        }
         let params = reply.params();
         require_params(params, 10, "ExtendedAdjustableDpi.getSensorDpiParameters")?;
         expect_sensor(params, sensor)?;
+        let lod = params[9];
+        if lod > MAX_LOD {
+            return Err(HidppError::InvalidData(format!(
+                "ExtendedAdjustableDpi.getSensorDpiParameters reported unsupported LOD 0x{lod:02x}"
+            )));
+        }
+        crate::diag::debug_line(
+            "0x2202",
+            &format!(
+                "getSensorDpiParameters(0) raw={} sensor={} dpiX={} defaultX={} dpiY={} defaultY={} lod={}",
+                crate::diag::hex(params),
+                params[0],
+                be_u16(params, 1)?,
+                be_u16(params, 3)?,
+                be_u16(params, 5)?,
+                be_u16(params, 7)?,
+                lod
+            ),
+        );
         Ok(ExtendedDpiParameters {
             sensor: params[0],
             dpi_x: be_u16(params, 1)?,
             default_dpi_x: be_u16(params, 3)?,
             dpi_y: be_u16(params, 5)?,
             default_dpi_y: be_u16(params, 7)?,
-            lod: params[9],
+            lod,
         })
     }
 
-    /// Writes X/Y DPI and lift-off distance. Callers must pass `dpi_y = 0` when
-    /// the sensor lacks an independent Y axis and `lod = 0` when it has no
-    /// lift-off control.
+    /// Writes X/Y DPI and lift-off distance in one long request:
+    /// `[sensor, dpi_x BE, dpi_y BE, lod, 0…]`.
+    ///
+    /// Callers must pass `dpi_y = 0` when the sensor lacks an independent Y
+    /// axis and `lod = 0` when it has no lift-off control
+    /// ([`SetDpiParameters::for_sensor`]). The reply must echo the sensor index.
     pub fn set_sensor_dpi_parameters<T: Transport>(
         client: &mut HidppClient<T>,
         sensor: u8,
@@ -248,17 +329,27 @@ impl ExtendedAdjustableDpi {
                 "DPI {dpi_x} is outside the 1..=57343 protocol range"
             )));
         }
-        let bytes_x = dpi_x.to_be_bytes();
-        let bytes_y = dpi_y.to_be_bytes();
-        let params = [sensor, bytes_x[0], bytes_x[1], bytes_y[0], bytes_y[1], lod];
-        let reply = client.request_feature(FEATURE_ID, FN_SET_SENSOR_DPI_PARAMETERS, &params)?;
-        let reply_params = reply.params();
-        if !reply_params.is_empty() && reply_params[0] != sensor {
+        if lod > MAX_LOD {
             return Err(HidppError::InvalidData(format!(
-                "ExtendedAdjustableDpi.setSensorDpiParameters echoed sensor {} instead of {sensor}",
-                reply_params[0]
+                "LOD {lod} is outside the 0..=3 protocol range"
             )));
         }
+        let mut params = [0u8; 16];
+        params[0] = sensor;
+        params[1..3].copy_from_slice(&dpi_x.to_be_bytes());
+        params[3..5].copy_from_slice(&dpi_y.to_be_bytes());
+        params[5] = lod;
+        crate::diag::debug_line(
+            "0x2202",
+            &format!(
+                "setSensorDpiParameters(0) raw={} (sensor={sensor} dpiX={dpi_x} dpiY={dpi_y} lod={lod})",
+                crate::diag::hex(&params)
+            ),
+        );
+        let reply =
+            client.request_feature_long(FEATURE_ID, FN_SET_SENSOR_DPI_PARAMETERS, &params)?;
+        let reply_params = reply.params();
+        expect_sensor(reply_params, sensor)?;
         Ok(())
     }
 }
@@ -384,29 +475,122 @@ mod tests {
         let mut client = client(|req| match req.function_id() {
             1 => {
                 assert_eq!(&req.params()[..1], &[0]);
-                req.reply(&[0, 5, 0x01])
+                req.reply(&[0, 5, 0x0D])
             }
             5 => {
                 assert_eq!(&req.params()[..1], &[0]);
-                // sensor 0, current X 0x0640 (1600), default 0x0640, Y 0x0640, default 0x0640, lod 0xFF
-                req.reply(&[0, 0x06, 0x40, 0x06, 0x40, 0x06, 0x40, 0x06, 0x40, 0xFF])
+                // sensor 0, current X 0x0640 (1600), default 0x0640, Y 0x0640,
+                // default Y 0xffff, lod 0 — the exact G502 X LIGHTSPEED reply
+                // captured by OpenLogi (fixtures/devices/g502-x-lightspeed-001).
+                req.reply(&[0, 0x06, 0x40, 0x06, 0x40, 0x06, 0x40, 0xFF, 0xFF, 0])
             }
-            6 => req.reply(&[]),
+            6 => req.reply(&[0]),
             _ => Err(HidppError::InvalidData("unexpected function".into())),
         });
         let caps = ExtendedAdjustableDpi::sensor_capabilities(&mut client, 0).unwrap();
         assert_eq!(caps.dpi_level_count, 5);
+        assert_eq!(caps.capabilities, 0x0D);
         assert!(caps.has_dpi_y());
         assert!(!caps.has_lod());
         let params = ExtendedAdjustableDpi::sensor_dpi_parameters(&mut client, 0).unwrap();
         assert_eq!(params.dpi_x, 1600);
         assert_eq!(params.default_dpi_x, 1600);
         assert_eq!(params.dpi_y, 1600);
+        assert_eq!(params.default_dpi_y, 0xFFFF);
+        assert_eq!(params.lod, LOD_NOT_SUPPORTED);
 
-        ExtendedAdjustableDpi::set_sensor_dpi_parameters(&mut client, 0, 3000, 3000, 0).unwrap();
+        let write = SetDpiParameters::for_sensor(&caps, 0, 3000, 3000, params.lod);
+        ExtendedAdjustableDpi::set_sensor_dpi_parameters(
+            &mut client,
+            write.sensor,
+            write.dpi_x,
+            write.dpi_y,
+            write.lod,
+        )
+        .unwrap();
         let request = client.transport().last_written().unwrap();
+        assert_eq!(request.id, ReportId::Long);
         assert_eq!(request.function_id(), 6);
         assert_eq!(&request.params()[..6], &[0, 0x0B, 0xB8, 0x0B, 0xB8, 0]);
+    }
+
+    #[test]
+    fn rejects_unsupported_lod_and_short_parameter_reply_like_openlogi() {
+        let mut bad_lod = client(|req| match req.function_id() {
+            5 => req.reply_long(&[0, 0x06, 0x40, 0x06, 0x40, 0x06, 0x40, 0xFF, 0xFF, 0xFF]),
+            _ => Err(HidppError::InvalidData("unexpected function".into())),
+        });
+        assert!(ExtendedAdjustableDpi::sensor_dpi_parameters(&mut bad_lod, 0).is_err());
+
+        let mut short = client(|req| match req.function_id() {
+            5 => req.reply_short(&[0, 0x06]),
+            _ => Err(HidppError::InvalidData("unexpected function".into())),
+        });
+        assert!(
+            ExtendedAdjustableDpi::sensor_dpi_parameters(&mut short, 0).is_err(),
+            "OpenLogi rejects a short getSensorDpiParameters reply"
+        );
+    }
+
+    /// Replays the real wire capture of a G502 X LIGHTSPEED from OpenLogi
+    /// (`fixtures/devices/g502-x-lightspeed-001/cases/dpi-info.json`): feature
+    /// 0x2202 is index 7, sensor count 1, parameters reply, and the four range
+    /// pages. Requests and replies mirror the captured bytes.
+    #[test]
+    fn replays_openlogi_g502x_lightspeed_capture() {
+        let pages: [[u8; 16]; 4] = [
+            [
+                0, 0, 0, 0x00, 0x64, 0xE0, 0x01, 0x00, 0xC8, 0xE0, 0x02, 0x01, 0xF4, 0xE0, 0x05,
+                0x03,
+            ],
+            [
+                0, 0, 1, 0xE8, 0xE0, 0x0A, 0x07, 0xD0, 0xE0, 0x14, 0x13, 0x88, 0xE0, 0x32, 0x27,
+                0x10,
+            ],
+            [
+                0, 0, 2, 0xE0, 0x64, 0x4E, 0x20, 0xE0, 0x7D, 0x7D, 0x00, 0xE0, 0xC8, 0xAB, 0xE0,
+                0x00,
+            ],
+            [0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ];
+        let mut client = client(move |req| match req.function_id() {
+            0 => {
+                assert_eq!(req.id, ReportId::Short);
+                assert_eq!(req.params(), &[0, 0, 0]);
+                req.reply_long(&[1])
+            }
+            2 => {
+                assert_eq!(req.id, ReportId::Short);
+                let page = usize::from(req.params()[2]);
+                req.reply_long(&pages[page])
+            }
+            5 => {
+                assert_eq!(req.id, ReportId::Short);
+                assert_eq!(req.params(), &[0, 0, 0]);
+                req.reply_long(&[
+                    0, 0x06, 0x40, 0x06, 0x40, 0x06, 0x40, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0,
+                ])
+            }
+            _ => Err(HidppError::InvalidData("unexpected function".into())),
+        });
+
+        assert_eq!(ExtendedAdjustableDpi::sensor_count(&mut client).unwrap(), 1);
+        let params = ExtendedAdjustableDpi::sensor_dpi_parameters(&mut client, 0).unwrap();
+        assert_eq!((params.dpi_x, params.default_dpi_x), (1600, 1600));
+        assert_eq!((params.dpi_y, params.lod), (1600, 0));
+        let values = ExtendedAdjustableDpi::supported_dpi(&mut client, 0).unwrap();
+        assert_eq!(values.first().copied(), Some(100));
+        assert_eq!(values.last().copied(), Some(44000));
+        assert!(values.contains(&1600));
+        assert!(values.contains(&3000));
+        assert!(!values.contains(&251));
+
+        let request = client.transport().last_written().unwrap();
+        assert_eq!(request.id, ReportId::Short);
+        assert_eq!(request.feature_index, 7);
+        assert_eq!(request.function_id(), 2);
+        assert_eq!(&request.params()[..3], &[0, 0, 3]);
+        assert_eq!(request.to_bytes().len(), 7);
     }
 
     #[test]

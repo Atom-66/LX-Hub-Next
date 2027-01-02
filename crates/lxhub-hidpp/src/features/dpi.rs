@@ -43,7 +43,7 @@ impl AdjustableDpi {
 
     /// `getSensorCount()` – number of adjustable sensors.
     pub fn sensor_count<T: Transport>(client: &mut HidppClient<T>) -> Result<u8, HidppError> {
-        let reply = client.request_feature(FEATURE_ID, FN_GET_SENSOR_COUNT, &[])?;
+        let reply = client.request_feature_short(FEATURE_ID, FN_GET_SENSOR_COUNT, &[0, 0, 0])?;
         reply.params().first().copied().ok_or_else(|| {
             HidppError::InvalidData("AdjustableDpi.getSensorCount reply is empty".into())
         })
@@ -54,9 +54,16 @@ impl AdjustableDpi {
         client: &mut HidppClient<T>,
         sensor: u8,
     ) -> Result<Vec<u16>, HidppError> {
-        let reply = client.request_feature(FEATURE_ID, FN_GET_SENSOR_DPI_LIST, &[sensor])?;
+        let reply =
+            client.request_feature_short(FEATURE_ID, FN_GET_SENSOR_DPI_LIST, &[sensor, 0, 0])?;
         let params = reply.params();
         // Byte 0 echoes the sensor index; entries start at byte 1.
+        if params.first().copied() != Some(sensor) {
+            return Err(HidppError::InvalidData(format!(
+                "AdjustableDpi.getSensorDpiList echoed sensor {} instead of {sensor}",
+                params.first().copied().unwrap_or(0xFF)
+            )));
+        }
         let entries = params.get(1..).unwrap_or(&[]);
         let mut values = Vec::new();
         let mut cursor = 0usize;
@@ -100,7 +107,7 @@ impl AdjustableDpi {
         client: &mut HidppClient<T>,
         sensor: u8,
     ) -> Result<SensorDpi, HidppError> {
-        let reply = client.request_feature(FEATURE_ID, FN_GET_SENSOR_DPI, &[sensor])?;
+        let reply = client.request_feature_short(FEATURE_ID, FN_GET_SENSOR_DPI, &[sensor, 0, 0])?;
         let params = reply.params();
         require_params(params, 5, "AdjustableDpi.getSensorDpi")?;
         Ok(SensorDpi {
@@ -117,7 +124,11 @@ impl AdjustableDpi {
         dpi: u16,
     ) -> Result<(), HidppError> {
         let bytes = dpi.to_be_bytes();
-        client.request_feature(FEATURE_ID, FN_SET_SENSOR_DPI, &[sensor, bytes[0], bytes[1]])?;
+        client.request_feature_short(
+            FEATURE_ID,
+            FN_SET_SENSOR_DPI,
+            &[sensor, bytes[0], bytes[1]],
+        )?;
         Ok(())
     }
 }

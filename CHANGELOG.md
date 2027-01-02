@@ -6,6 +6,42 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.16.1] - 2027-01-02
+
+### Fixed
+
+- **DPI jumping (~2x) after assigning a macro on Logitech G502 X** — binding a
+  button captured the live sensor DPI and stage, but reloading the onboard
+  profile through a `Host → Onboard` bounce restored the profile's stored
+  default stage; when the live stage differed (for example the mouse's DPI
+  button had moved from 1600 to 800) the mouse came back at the default value
+  (800 → 1600 = 2x). Macro and binding writes now persist the live stage index
+  and DPI into the active `0x8100` profile sector, verify them on read-back,
+  and reload by re-selecting the active profile (hopping to another enabled
+  profile and back when available, otherwise the host round trip). The active
+  stage is then restored with `0x8100 setCurrentDpiIndex` and confirmed
+  against the sensor read-back; devices that refuse a temporary `0x2202` write
+  in onboard mode no longer fail or drift.
+- **Onboard DPI changes (Sensitivity → Save)** now write the value into the
+  current `getCurrentDpiIndex` stage and apply it through the profile reload,
+  matching G HUB/libratbag instead of issuing a temporary `0x2201`/`0x2202`
+  write that some G502 X firmwares reject (HID++ `0x05`) or discard on the
+  next profile switch. `setActiveStage` also updates the in-memory profile
+  default marker so a later write cannot revert the stage.
+- **OpenLogi wire parity for DPI and onboard features** — `0x2201`/`0x2202`
+  and `0x8100` short-report functions are now sent as short (`0x10`) requests
+  with the same report size OpenLogi uses, long functions (`0x2202 fn6`,
+  `0x8100 fn5/6/7`) stay long (`0x11`); `0x2202 getSensorDpiParameters`
+  requires a long reply, echoes sensor 0, rejects unsupported LOD values and
+  sends `dpi_y = 0` / `lod = 0` when the capability bits are absent. The
+  G502 X LIGHTSPEED response bytes from OpenLogi's public hardware fixture are
+  replayed in unit tests.
+- **Raw HID++ frame diagnostics** — running the app or CLI with
+  `RUST_LOG=debug` prints every TX/RX report as raw hex to stderr, plus
+  `0x2202`, `0x8100`, `dpi` and `assign_binding` summary lines (including the
+  encoded DPI header/stages), so a physical G502 X can be verified frame by
+  frame without a USB sniffer.
+
 ## [0.16.0] - 2027-01-02
 
 ### Changed
