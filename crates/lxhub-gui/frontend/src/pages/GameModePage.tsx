@@ -1,5 +1,6 @@
-import { useLanguage } from "../i18n";
+import { useEffect, useState } from "react";
 import { Gamepad2, ShieldCheck, ShieldOff } from "lucide-react";
+import { useLanguage } from "../i18n";
 
 import { api } from "../api";
 import {
@@ -13,13 +14,31 @@ import {
   Stage,
   Switch,
 } from "../components/ui";
+import { useManualSave } from "../manualSave";
 import { useApp } from "../store";
 
 export function GameModePage() {
   const { t } = useLanguage();
-  const { state, call } = useApp();
+  const { state, callOk } = useApp();
   const device = state.device;
   const keyboard = device?.keyboard;
+  const deviceGameMode = keyboard?.gameMode ?? false;
+  const [gameModeDraft, setGameModeDraft] = useState(deviceGameMode);
+
+  useEffect(() => {
+    setGameModeDraft(deviceGameMode);
+  }, [device?.path, deviceGameMode]);
+
+  const dirty = Boolean(device?.connected && keyboard?.hasGameMode) && gameModeDraft !== deviceGameMode;
+  useManualSave("game-mode", {
+    dirty,
+    canSave: dirty,
+    save: async () => {
+      if (!dirty) return true;
+      return callOk(api.setGameMode(gameModeDraft));
+    },
+    discard: () => setGameModeDraft(deviceGameMode),
+  });
 
   if (!device || !device.connected || !keyboard?.hasGameMode) {
     return (
@@ -35,7 +54,7 @@ export function GameModePage() {
     );
   }
 
-  const enabled = keyboard.gameMode;
+  const enabled = gameModeDraft;
   return (
     <Page>
       <LeftPanel>
@@ -53,7 +72,7 @@ export function GameModePage() {
             right={
               <Switch
                 checked={enabled}
-                onChange={(next) => void call(api.setGameMode(next))}
+                onChange={(next) => setGameModeDraft(next)}
                 label={t("Game Mode")}
               />
             }

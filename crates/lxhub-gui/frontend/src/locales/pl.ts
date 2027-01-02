@@ -640,5 +640,20 @@ export const polish = {
   "Stop macros": "Zatrzymaj makra",
   "Emergency stop — stops all macros and releases keys (Ctrl+Alt+Shift+F12)": "Awaryjne zatrzymanie — zatrzymuje wszystkie makra i zwalnia klawisze (Ctrl+Alt+Shift+F12)",
   "Delete macro": "Usuń makro",
-  "Damaged": "Uszkodzone"
+  "Damaged": "Uszkodzone",
+  "Saving...": "Zapisywanie...",
+  "Saved": "Zapisano",
+  "All changes saved": "Wszystkie zmiany zapisane",
+  "Discard changes": "Cofnij zmiany",
+  "Changes discarded": "Zmiany odrzucone",
+  "You have unsaved changes on this screen. Save them before leaving?": "Masz niezapisane zmiany na tym ekranie. Zapisać je przed opuszczeniem?",
+  "Unsaved profile changes": "Niezapisane zmiany profili",
+  "These profile operations run when you press Save.": "Te operacje na profilach wykonają się po naciśnięciu Zapisz.",
+  "Create profile {name}": "Utwórz profil {name}",
+  "Delete slot {number}": "Usuń slot {number}",
+  "Copy slot {source} to {target}": "Kopiuj slot {source} do {target}",
+  "Import into slot {number}": "Importuj do slotu {number}",
+  "Initialize slot {number}": "Inicjalizuj slot {number}",
+  "Restore default profiles": "Przywróć domyślne profile",
+  "Restore profiles from backup file": "Przywróć profile z pliku kopii"
 } satisfies Record<Message, string>;

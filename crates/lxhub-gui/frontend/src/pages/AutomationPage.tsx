@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Activity,
   Gamepad2,
@@ -32,6 +32,7 @@ import {
   Switch,
 } from "../components/ui";
 import { useLanguage } from "../i18n";
+import { useManualSave, useManualSaveController } from "../manualSave";
 import { supportsLiveLighting } from "../navigation";
 import { useApp } from "../store";
 import type {
@@ -108,9 +109,21 @@ function draftToRule(draft: DraftState, steamAppId: number | null): RuleDraft {
 
 export function AutomationPage() {
   const { t, deviceText } = useLanguage();
-  const { state, call } = useApp();
+  const { state, call, callOk } = useApp();
+  const { saveActive } = useManualSaveController();
   const { automation, device } = state;
   const [draft, setDraft] = useState<DraftState>(emptyDraft);
+  const [ruleBaseline, setRuleBaseline] = useState(() => JSON.stringify(emptyDraft()));
+  const [enabledDraft, setEnabledDraft] = useState(false);
+  const [lightingDraft, setLightingDraft] = useState<LiveLightingMode>("off");
+  const [gsiDraft, setGsiDraft] = useState(false);
+
+  useEffect(() => {
+    if (!automation) return;
+    setEnabledDraft(automation.enabled);
+    setLightingDraft(automation.liveLighting);
+    setGsiDraft(automation.gsi.enabled);
+  }, [automation?.enabled, automation?.liveLighting, automation?.gsi.enabled]);
 
   const supportsRgb = supportsLiveLighting(device);
   const profileSlotCount =
@@ -140,11 +153,55 @@ export function AutomationPage() {
   const modeLabel = (mode: LiveLightingMode) =>
     modes.find((entry) => entry.mode === mode)?.label ?? mode;
 
-  const submitRule = async () => {
-    if (!canSave) return;
-    await call(api.saveRule(draftToRule(draft, steamParsed)));
-    setDraft(emptyDraft());
+  const ruleFormDirty = JSON.stringify(draft) !== ruleBaseline;
+  const dirty =
+    Boolean(automation) &&
+    (enabledDraft !== automation?.enabled ||
+      (supportsRgb && lightingDraft !== automation?.liveLighting) ||
+      gsiDraft !== automation?.gsi.enabled ||
+      ruleFormDirty);
+
+  const resetRuleForm = (baseline?: DraftState) => {
+    const next = baseline ?? emptyDraft();
+    setDraft(next);
+    setRuleBaseline(JSON.stringify(next));
   };
+
+  const submitRule = async (): Promise<boolean> => {
+    if (!canSave) return false;
+    const ok = await callOk(api.saveRule(draftToRule(draft, steamParsed)));
+    if (ok) resetRuleForm();
+    return ok;
+  };
+
+  useManualSave("automation", {
+    dirty,
+    canSave: dirty && (!ruleFormDirty || canSave),
+    save: async () => {
+      if (!automation) return false;
+      if (enabledDraft !== automation.enabled) {
+        if (!(await callOk(api.setAutomationEnabled(enabledDraft)))) return false;
+      }
+      if (supportsRgb && lightingDraft !== automation.liveLighting) {
+        if (!(await callOk(api.setLiveLightingMode(lightingDraft)))) return false;
+      }
+      if (gsiDraft !== automation.gsi.enabled) {
+        if (!(await callOk(api.setGsiEnabled(gsiDraft)))) return false;
+      }
+      if (ruleFormDirty) {
+        if (!(await submitRule())) return false;
+      }
+      return true;
+    },
+    discard: () => {
+      if (automation) {
+        setEnabledDraft(automation.enabled);
+        setLightingDraft(automation.liveLighting);
+        setGsiDraft(automation.gsi.enabled);
+      }
+      resetRuleForm();
+    },
+  });
 
   const toggleRule = (rule: AutomationRuleView, enabled: boolean) => {
     void call(api.saveRule(draftToRule(ruleToDraft(rule, enabled), rule.steamAppId)));
@@ -174,9 +231,9 @@ export function AutomationPage() {
             subtitle={t("Runs rules and live lighting while LX-Hub-Next is open.")}
             right={
               <Switch
-                checked={automation?.enabled ?? false}
+                checked={enabledDraft}
                 disabled={!automation}
-                onChange={(next) => void call(api.setAutomationEnabled(next))}
+                onChange={setEnabledDraft}
                 label={t("Background automation")}
               />
             }
@@ -235,15 +292,13 @@ export function AutomationPage() {
             <div className="grid grid-cols-2 gap-1.5">
               {modes.map((entry) => {
                 const Icon = MODE_ICONS[entry.mode];
-                const active = automation?.liveLighting === entry.mode;
+                const active = lightingDraft === entry.mode;
                 return (
                   <button
                     key={entry.mode}
                     type="button"
                     disabled={!automation}
-                    onClick={() =>
-                      void call(api.setLiveLightingMode(entry.mode))
-                    }
+                    onClick={() => setLightingDraft(entry.mode)}
                     className={cn(
                       "flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40",
                       active
@@ -292,9 +347,9 @@ export function AutomationPage() {
             subtitle={t("Game State Integration listener for CS2 and Dota 2.")}
             right={
               <Switch
-                checked={automation?.gsi.enabled ?? false}
+                checked={gsiDraft}
                 disabled={!automation}
-                onChange={(next) => void call(api.setGsiEnabled(next))}
+                onChange={setGsiDraft}
                 label={t("Valve GSI")}
               />
             }
@@ -519,15 +574,15 @@ export function AutomationPage() {
                     <Button
                       variant="primary"
                       icon={draft.id ? <Pencil size={15} /> : <Plus size={15} />}
-                      disabled={!canSave}
-                      onClick={() => void submitRule()}
+                      disabled={!dirty || !canSave}
+                      onClick={() => void saveActive()}
                     >
                       {draft.id ? t("Update rule") : t("Add rule")}
                     </Button>
                     {draft.id ? (
                       <Button
                         variant="subtle"
-                        onClick={() => setDraft(emptyDraft())}
+                        onClick={() => resetRuleForm()}
                       >
                         {t("Cancel")}
                       </Button>
@@ -617,7 +672,7 @@ export function AutomationPage() {
                               aria-label={t("Edit rule")}
                               title={t("Edit rule")}
                               icon={<Pencil size={14} />}
-                              onClick={() => setDraft(ruleToDraft(rule))}
+                              onClick={() => resetRuleForm(ruleToDraft(rule))}
                             />
                             <Button
                               variant="danger"

@@ -1,5 +1,5 @@
 import { useLanguage } from "../i18n";
-import { Activity, Check, Lightbulb, Power, RefreshCw, Sparkles, Zap } from "lucide-react";
+import { Activity, Lightbulb, Power, RefreshCw, Sparkles, Zap } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { api } from "../api";
@@ -8,7 +8,6 @@ import { rgbToCss, rgbToHex, scaleBrightness } from "../components/color";
 import { DeviceVisual, VisualPlaceholder } from "../components/DeviceVisual";
 import { defaultZoneSettings } from "../components/lighting";
 import {
-  Button,
   Card,
   cn,
   EmptyState,
@@ -18,6 +17,7 @@ import {
   Stage,
 } from "../components/ui";
 import { isKeyboardCategory } from "../navigation";
+import { useManualSave } from "../manualSave";
 import { useApp } from "../store";
 import type { Rgb } from "../types";
 import { KeyboardLighting } from "./KeyboardLighting";
@@ -38,6 +38,14 @@ function effectIcon(kind: number): ReactNode {
 }
 
 export function LightingPage() {
+  const { state } = useApp();
+  if (isKeyboardCategory(state.device)) {
+    return <KeyboardLighting />;
+  }
+  return <MouseLightingPage />;
+}
+
+function MouseLightingPage() {
   const { t, language, deviceText } = useLanguage();
   const EFFECTS: Array<{ kind: number; label: string }> = [
     { kind: 0, label: t("Off") },
@@ -56,12 +64,59 @@ export function LightingPage() {
     { label: t("Green"), color: { r: 34, g: 197, b: 94 } },
     { label: t("White"), color: { r: 241, g: 245, b: 249 } },
   ];
-  const { state, dispatch, call } = useApp();
-  const { device, ledZone, effect, color, brightness, breathingPeriod, zoneSettings } = state;
+  const { state, dispatch, callOk } = useApp();
+  const {
+    device,
+    ledZone,
+    effect,
+    color,
+    brightness,
+    breathingPeriod,
+    zoneSettings,
+    savedZoneSettings,
+  } = state;
 
-  if (isKeyboardCategory(device)) {
-    return <KeyboardLighting />;
-  }
+  const zoneCount = Math.max(1, device?.ledZones ?? 1);
+  const settings =
+    zoneSettings.length === zoneCount ? zoneSettings : defaultZoneSettings(zoneCount);
+  const baseline =
+    savedZoneSettings.length === zoneCount
+      ? savedZoneSettings
+      : defaultZoneSettings(zoneCount);
+  const deviceSupportsRgb = Boolean(
+    device?.connected && device.hasRgb && device.rgbZones > 0,
+  );
+  const dirty =
+    deviceSupportsRgb && JSON.stringify(settings) !== JSON.stringify(baseline);
+  const discard = () => dispatch({ type: "zoneSettings", payload: baseline });
+  const save = async (): Promise<boolean> => {
+    if (!deviceSupportsRgb) return false;
+    for (let index = 0; index < settings.length; index += 1) {
+      const setting = settings[index];
+      if (!setting) continue;
+      const zoneColor = scaleBrightness(setting.color, setting.brightness);
+      const ok = await callOk(
+        api.applyLighting(
+          index,
+          setting.effect,
+          zoneColor.r,
+          zoneColor.g,
+          zoneColor.b,
+          setting.period,
+        ),
+      );
+      if (!ok) return false;
+    }
+    dispatch({
+      type: "zoneBaseline",
+      payload: settings.map((entry) => ({
+        ...entry,
+        color: { ...entry.color },
+      })),
+    });
+    return true;
+  };
+  useManualSave("lighting", { dirty, save, discard, canSave: dirty });
 
   if (!device || !device.connected || !device.hasRgb || device.rgbZones === 0) {
     return (
@@ -77,8 +132,6 @@ export function LightingPage() {
     );
   }
 
-  const zoneCount = Math.max(1, device.ledZones);
-  const settings = zoneSettings.length === zoneCount ? zoneSettings : defaultZoneSettings(zoneCount);
   const selected = Math.min(ledZone, zoneCount - 1);
   const selectedSetting = settings[selected];
   const scaled = scaleBrightness(color, brightness);
@@ -98,17 +151,14 @@ export function LightingPage() {
     return label ? deviceText(label) : t("Zone {number}", { number: index + 1 });
   };
 
-  const applyZone = (index: number, target = settings) => {
-    const setting = target[index];
-    if (!setting) return;
-    const zoneColor = scaleBrightness(setting.color, setting.brightness);
-    void call(
-      api.applyLighting(index, setting.effect, zoneColor.r, zoneColor.g, zoneColor.b, setting.period),
-    );
+  const copySelectedToAll = () => {
+    const chosen = settings[selected];
+    if (!chosen) return;
+    dispatch({
+      type: "zoneSettings",
+      payload: settings.map(() => ({ ...chosen, color: { ...chosen.color } })),
+    });
   };
-
-  const apply = () => applyZone(selected, settings);
-  const applyAll = () => settings.forEach((_, index) => applyZone(index, settings));
 
   const stage = hasVisual ? (
     <div className="flex h-[clamp(300px,56vh,480px)] w-full max-w-full items-center justify-center">
@@ -144,7 +194,7 @@ export function LightingPage() {
               zoneCount > 1 ? (
                 <button
                   type="button"
-                  onClick={applyAll}
+                  onClick={copySelectedToAll}
                   className="rounded-lg border border-line px-2 py-1 text-[11px] font-semibold text-accent transition-colors hover:border-accent/60 hover:bg-accent/10"
                 >
                   {t("Apply to all zones")}
@@ -286,14 +336,6 @@ export function LightingPage() {
 
         </Card>
         <div className="sticky bottom-0 z-10 -mx-1 mt-auto space-y-2 rounded-xl bg-panel/95 px-1 pb-2 pt-3 shadow-[0_-20px_24px_-14px_rgba(7,10,16,0.95)] backdrop-blur">
-          <Button
-            variant="primary"
-            className="w-full"
-            icon={<Check size={16} />}
-            onClick={apply}
-          >
-            {t("Apply to zone {number}", { number: selected + 1 })}
-          </Button>
           <p className="text-[11px] leading-relaxed text-inkFaint">
             {t("Brightness scales the RGB colour; HID++ exposes no separate brightness control.")}
           </p>

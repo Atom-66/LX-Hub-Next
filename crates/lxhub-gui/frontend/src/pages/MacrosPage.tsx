@@ -35,6 +35,7 @@ import { useLanguage } from "../i18n";
 import { keyTokenLabel } from "../keyCatalog";
 import { keyTokenForCode, layerIndex, modifiersFromEvent } from "../keys";
 import type { Message } from "../locales/en";
+import { useManualSave, useManualSaveController } from "../manualSave";
 import { useApp } from "../store";
 import type {
   KeyModifiers,
@@ -185,10 +186,18 @@ function validationError(draft: MacroDraft): Message | null {
 
 export function MacrosPage() {
   const { t, deviceText } = useLanguage();
-  const { state, dispatch, call } = useApp();
+  const { state, dispatch, call, callOk } = useApp();
+  const { requestGuarded } = useManualSaveController();
   const { device, macros, macroCapture, spyButtons } = state;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<MacroDraft>(emptyDraft);
+  const [baseline, setBaseline] = useState<MacroDraft>(emptyDraft);
+  const [pendingBindings, setPendingBindings] = useState<
+    Array<
+      | { button: number; layer: number; kind: "assign"; macroId: string }
+      | { button: number; layer: number; kind: "unbind" }
+    >
+  >([]);
   const [phase, setPhase] = useState<SequencePhase>("onPress");
   const [capturingKeyIndex, setCapturingKeyIndex] = useState<number | null>(null);
   const [bindButton, setBindButton] = useState(1);
@@ -219,8 +228,10 @@ export function MacrosPage() {
         (entry) => !knownIdsRef.current.has(entry.id) && entry.name === pendingNewName,
       );
       if (created) {
+        const next = definitionToDraft(created);
         setSelectedId(created.id);
-        setDraft(definitionToDraft(created));
+        setDraft(next);
+        setBaseline(next);
         setPendingNewName(null);
       }
     }
@@ -231,13 +242,15 @@ export function MacrosPage() {
     if (!macroCapture) return;
     setSelectedId(null);
     setPhase("onPress");
-    setDraft({
+    const recorded: MacroDraft = {
       id: "",
       name: t("Recorded macro"),
       mode: "once",
       steps: macroCapture.steps,
       sequence: null,
-    });
+    };
+    setDraft(recorded);
+    setBaseline(emptyDraft());
     dispatch({ type: "clearMacroCapture" });
   }, [macroCapture, dispatch, t]);
 
@@ -310,17 +323,25 @@ export function MacrosPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [capturingKeyIndex, phase, draft.mode]);
 
-  const selectMacro = (definition: MacroDefinition) => {
+  const openMacro = (definition: MacroDefinition) => {
+    const next = definitionToDraft(definition);
     setSelectedId(definition.id);
-    setDraft(definitionToDraft(definition));
+    setDraft(next);
+    setBaseline(next);
     setPhase("onPress");
     setCapturingKeyIndex(null);
     setSaveAttempted(false);
   };
 
-  const newMacro = () => {
+  const selectMacro = (definition: MacroDefinition) => {
+    if (definition.id === selectedId) return;
+    requestGuarded(() => openMacro(definition));
+  };
+
+  const openNewMacro = () => {
     setSelectedId(null);
     setDraft(emptyDraft());
+    setBaseline(emptyDraft());
     setPhase("onPress");
     setCapturingKeyIndex(null);
     setPendingNewName(null);
@@ -330,10 +351,16 @@ export function MacrosPage() {
     }, 60);
   };
 
-  const saveMacro = () => {
+  const newMacro = () => {
+    requestGuarded(openNewMacro);
+  };
+
+  const draftDirty = JSON.stringify(draft) !== JSON.stringify(baseline);
+
+  const saveDraft = async (): Promise<boolean> => {
     setSaveAttempted(true);
     const error = validationError(draft);
-    if (error || libraryLocked) return;
+    if (error || libraryLocked) return false;
     const name = draft.name.trim();
     const sequence = draft.mode === "sequence" ? sequenceOf(draft) : null;
     const payload: MacroDraft = {
@@ -343,15 +370,77 @@ export function MacrosPage() {
       steps: sequence ? sequence.onPress : draft.steps,
     };
     if (!draft.id) setPendingNewName(name);
-    void call(api.saveMacro(payload));
+    const ok = await callOk(api.saveMacro(payload));
+    if (!ok) {
+      if (!draft.id) setPendingNewName(null);
+      return false;
+    }
+    setDraft(payload);
+    setBaseline(payload);
+    return true;
   };
+
+  const discardChanges = () => {
+    setDraft(baseline);
+    setPendingBindings([]);
+    setPendingNewName(null);
+    setSaveAttempted(false);
+    setCapturingKeyIndex(null);
+  };
+
+  const dirty = draftDirty || pendingBindings.length > 0;
+  const draftError = validationError(draft);
+  const canSave =
+    dirty && !libraryLocked && (!draftDirty || draftError === null);
+
+  const saveChanges = async (): Promise<boolean> => {
+    if (draftDirty) {
+      const ok = await saveDraft();
+      if (!ok) return false;
+    }
+    let remaining = [...pendingBindings];
+    for (const binding of pendingBindings) {
+      const ok =
+        binding.kind === "assign"
+          ? await callOk(
+              api.assignAction(
+                binding.button,
+                binding.layer,
+                `macro:${binding.macroId}`,
+              ),
+            )
+          : await callOk(api.unbindMacro(binding.button, binding.layer));
+      if (!ok) {
+        setPendingBindings(remaining);
+        return false;
+      }
+      remaining = remaining.filter((entry) => entry !== binding);
+    }
+    setPendingBindings([]);
+    return true;
+  };
+
+  useManualSave("macros", {
+    dirty,
+    save: saveChanges,
+    discard: discardChanges,
+    canSave,
+  });
 
   const deleteMacro = (id: string) => {
     setSaveAttempted(false);
     void call(api.deleteMacro(id));
-    setSelectedId((current) => (current === id ? null : current));
-    setDraft((current) => (current.id === id ? emptyDraft() : current));
-    setPhase("onPress");
+    if (selectedId === id) {
+      setSelectedId(null);
+      setDraft(emptyDraft());
+      setBaseline(emptyDraft());
+      setPhase("onPress");
+    }
+    setPendingBindings((current) =>
+      current.filter(
+        (entry) => !(entry.kind === "assign" && entry.macroId === id),
+      ),
+    );
   };
 
   const deleteSelected = () => {
@@ -431,27 +520,56 @@ export function MacrosPage() {
   const activeBindButton = layerButtons.some((button) => button.button === bindButton)
     ? bindButton
     : layerButtons[0]?.button ?? 1;
+  const activeLayerIndex = layerIndex(activeLayer);
+  const activePendingBinding =
+    [...pendingBindings]
+      .reverse()
+      .find(
+        (entry) =>
+          entry.button === activeBindButton && entry.layer === activeLayerIndex,
+      ) ?? null;
   const selectedButtonView = layerButtons.find((button) => button.button === activeBindButton) ?? null;
   const selectedSaved = library.find((entry) => entry.id === selectedId) ?? null;
-  const boundMacroId = selectedButtonView?.macroId ?? null;
+  const boundMacroId = activePendingBinding
+    ? activePendingBinding.kind === "assign"
+      ? activePendingBinding.macroId
+      : null
+    : selectedButtonView?.macroId ?? null;
   const boundMacro = boundMacroId
     ? library.find((entry) => entry.id === boundMacroId) ?? null
     : null;
 
+  const queueBinding = (
+    binding:
+      | { button: number; layer: number; kind: "assign"; macroId: string }
+      | { button: number; layer: number; kind: "unbind" },
+  ) => {
+    setPendingBindings((current) => [
+      ...current.filter(
+        (entry) =>
+          !(entry.button === binding.button && entry.layer === binding.layer),
+      ),
+      binding,
+    ]);
+  };
+
   const bindMacro = () => {
     if (!selectedSaved || !device?.connected) return;
-    void call(
-      api.assignAction(
-        activeBindButton,
-        layerIndex(activeLayer),
-        `macro:${selectedSaved.id}`,
-      ),
-    );
+    queueBinding({
+      button: activeBindButton,
+      layer: activeLayerIndex,
+      kind: "assign",
+      macroId: selectedSaved.id,
+    });
   };
 
   const unbindMacro = () => {
     if (!device?.connected || !boundMacroId) return;
-    void call(api.unbindMacro(activeBindButton, layerIndex(activeLayer)));
+    queueBinding({
+      button: activeBindButton,
+      layer: activeLayerIndex,
+      kind: "unbind",
+    });
   };
 
   const toggleSpy = () => {
@@ -501,13 +619,11 @@ export function MacrosPage() {
     return t("Text");
   };
 
-  const draftError = validationError(draft);
   const draftErrorText = draftError
     ? (t as unknown as (key: Message) => string)(draftError)
     : null;
   const draftTouched =
     saveAttempted || draft.name.trim().length > 0 || activeSteps.length > 0;
-  const draftValid = !draftError && !libraryLocked;
   const canBind =
     Boolean(device?.connected) &&
     selectedSaved !== null &&
@@ -700,8 +816,21 @@ export function MacrosPage() {
                 <div className="grid grid-cols-2 gap-1.5">
                   {layerButtons.map((button) => {
                     const active = button.button === activeBindButton;
-                    const buttonMacro = button.macroId
-                      ? library.find((entry) => entry.id === button.macroId)
+                    const pendingForButton =
+                      [...pendingBindings]
+                        .reverse()
+                        .find(
+                          (entry) =>
+                            entry.button === button.button &&
+                            entry.layer === activeLayerIndex,
+                        ) ?? null;
+                    const displayMacroId = pendingForButton
+                      ? pendingForButton.kind === "assign"
+                        ? pendingForButton.macroId
+                        : null
+                      : button.macroId;
+                    const buttonMacro = displayMacroId
+                      ? library.find((entry) => entry.id === displayMacroId)
                       : null;
                     const spyActive = spyEnabled && spyButtons.includes(button.button);
                     return (
@@ -726,15 +855,15 @@ export function MacrosPage() {
                           >
                             {deviceText(button.label)}
                           </span>
-                          {button.macroId ? (
+                          {displayMacroId ? (
                             <span className="shrink-0 rounded border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-accent">
                               {t("Macro")}
                             </span>
                           ) : null}
                         </div>
                         <div className="mt-0.5 truncate text-[10px] text-inkFaint">
-                          {button.macroId
-                            ? buttonMacro?.name ?? button.macroId
+                          {displayMacroId
+                            ? buttonMacro?.name ?? displayMacroId
                             : deviceText(button.action)}
                         </div>
                       </button>
@@ -1125,8 +1254,8 @@ export function MacrosPage() {
                   type="button"
                   variant="primary"
                   icon={<Save size={15} />}
-                  onClick={saveMacro}
-                  disabled={!draftValid}
+                  onClick={() => void saveChanges()}
+                  disabled={!dirty || !canSave}
                   className="min-w-0 flex-1"
                 >
                   {t("Save macro")}

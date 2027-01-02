@@ -1,5 +1,5 @@
 import { useLanguage } from "../i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Crosshair, Gauge, Minus, Plus, RotateCcw, RotateCw, Timer, X } from "lucide-react";
 
 import { api } from "../api";
@@ -19,6 +19,41 @@ import {
   Switch,
 } from "../components/ui";
 import { useApp } from "../store";
+import { useManualSave } from "../manualSave";
+import type { DpiStageView, SnapshotView } from "../types";
+
+type StageOp =
+  | { kind: "add" }
+  | { kind: "remove"; index: number }
+  | { kind: "reset" }
+  | { kind: "edit"; index: number; dpi: number }
+  | { kind: "active"; index: number };
+
+interface SensitivityDraft {
+  dpi: number;
+  rate: number;
+  smartshiftMode: number;
+  threshold: number;
+  wheelHiRes: boolean;
+  wheelInverted: boolean;
+  activeStage: number;
+  stages: DpiStageView[];
+  ops: StageOp[];
+}
+
+function draftFromDevice(device: SnapshotView): SensitivityDraft {
+  return {
+    dpi: device.currentDpi,
+    rate: device.currentRate,
+    smartshiftMode: device.smartshiftMode,
+    threshold: device.smartshiftThreshold,
+    wheelHiRes: device.wheelHiRes,
+    wheelInverted: device.wheelInverted,
+    activeStage: device.activeStage,
+    stages: device.dpiStages.map((stage) => ({ ...stage })),
+    ops: [],
+  };
+}
 
 export function SensitivityPage() {
   const { t } = useLanguage();
@@ -27,17 +62,101 @@ export function SensitivityPage() {
     { value: 1, label: t("Free-spin") },
     { value: 2, label: t("Ratchet") },
   ];
-  const { state, call } = useApp();
+  const { state, callOk } = useApp();
   const { device } = state;
 
-  // Draft torque threshold so dragging the slider does not spam HID++ writes;
-  // the value is committed on release.
-  const [threshold, setThreshold] = useState(0);
-  const devicePath = device?.path;
-  const deviceThreshold = device?.smartshiftThreshold ?? 0;
+  const [draft, setDraft] = useState<SensitivityDraft | null>(null);
+  const [baseline, setBaseline] = useState<SensitivityDraft | null>(null);
+  const deviceSignature = device?.connected
+    ? JSON.stringify({
+        path: device.path,
+        slot: device.activeProfileSlot,
+        dpi: device.currentDpi,
+        rate: device.currentRate,
+        smartshiftMode: device.smartshiftMode,
+        threshold: device.smartshiftThreshold,
+        wheelHiRes: device.wheelHiRes,
+        wheelInverted: device.wheelInverted,
+        activeStage: device.activeStage,
+        stages: device.dpiStages,
+      })
+    : "";
+  const appliedSignature = useRef("");
+
   useEffect(() => {
-    setThreshold(deviceThreshold);
-  }, [devicePath, deviceThreshold]);
+    if (!device?.connected) {
+      appliedSignature.current = "";
+      setDraft(null);
+      setBaseline(null);
+      return;
+    }
+    if (appliedSignature.current !== deviceSignature) {
+      const next = draftFromDevice(device);
+      appliedSignature.current = deviceSignature;
+      setDraft(next);
+      setBaseline(draftFromDevice(device));
+    }
+  }, [deviceSignature, device]);
+
+  const dirty =
+    draft !== null &&
+    baseline !== null &&
+    JSON.stringify(draft) !== JSON.stringify(baseline);
+
+  const discard = () => {
+    if (baseline) setDraft(baseline);
+  };
+
+  const save = async (): Promise<boolean> => {
+    if (!draft || !baseline) return false;
+    const target = draft;
+    for (const op of target.ops) {
+      const ok =
+        op.kind === "add"
+          ? await callOk(api.addDpiLevel())
+          : op.kind === "remove"
+            ? await callOk(api.removeDpiLevel(op.index))
+            : op.kind === "reset"
+              ? await callOk(api.resetDpiLevels())
+              : op.kind === "edit"
+                ? await callOk(api.editStageDpi(op.index, op.dpi))
+                : await callOk(api.setActiveStage(op.index));
+      if (!ok) return false;
+    }
+    if (target.dpi !== baseline.dpi) {
+      if (!(await callOk(api.setDpi(target.dpi)))) return false;
+    }
+    if (target.rate !== baseline.rate) {
+      if (!(await callOk(api.setRate(target.rate)))) return false;
+    }
+    if (
+      target.smartshiftMode !== baseline.smartshiftMode ||
+      target.threshold !== baseline.threshold
+    ) {
+      if (
+        !(await callOk(
+          api.setSmartShift(target.smartshiftMode, target.threshold),
+        ))
+      ) {
+        return false;
+      }
+    }
+    if (
+      target.wheelHiRes !== baseline.wheelHiRes ||
+      target.wheelInverted !== baseline.wheelInverted
+    ) {
+      if (
+        !(await callOk(api.setWheelMode(target.wheelHiRes, target.wheelInverted)))
+      ) {
+        return false;
+      }
+    }
+    setDraft(target);
+    setBaseline(target);
+    return true;
+  };
+
+  useManualSave("sensitivity", { dirty, save, discard, canSave: dirty });
 
   if (!device || !device.connected) {
     return (
@@ -53,14 +172,18 @@ export function SensitivityPage() {
     );
   }
 
+  const view = draft ?? draftFromDevice(device);
+  const update = (patch: Partial<SensitivityDraft>) =>
+    setDraft((current) => (current ? { ...current, ...patch } : current));
+
   const step = Math.max(1, device.dpiStep);
   const clampDpi = (value: number) => {
     const aligned = Math.round((value - device.dpiMin) / step) * step + device.dpiMin;
     return Math.min(device.dpiMax, Math.max(device.dpiMin, aligned));
   };
   const nudge = (delta: number) => {
-    const next = clampDpi(device.currentDpi + delta);
-    if (next !== device.currentDpi) void call(api.setDpi(next));
+    const next = clampDpi(view.dpi + delta);
+    if (next !== view.dpi) update({ dpi: next });
   };
   const rateOptions = device.rates.map((rate) => ({
     value: rate.hz,
@@ -68,15 +191,86 @@ export function SensitivityPage() {
   }));
   const hasDpi = device.hasDpi;
   const showRate = device.hasReportRate && rateOptions.length > 0;
-  const showDpiStages = hasDpi && device.dpiStages.length > 0;
+  const showDpiStages = hasDpi && view.stages.length > 0;
   const showWheel = device.hasSmartshift || device.hasHiResWheel;
-  const commitThreshold = (value: number) => {
-    if (value !== device.smartshiftThreshold) {
-      void call(api.setSmartShift(device.smartshiftMode, value));
-    }
-  };
   const smartshiftLabel =
-    SMARTSHIFT_MODES.find((entry) => entry.value === device.smartshiftMode)?.label ?? "—";
+    SMARTSHIFT_MODES.find((entry) => entry.value === view.smartshiftMode)?.label ?? "—";
+  const addStage = () => {
+    setDraft((current) => {
+      if (!current || current.stages.length >= device.maxDpiStages) return current;
+      const lastDpi = current.stages[current.stages.length - 1]?.dpi ?? current.dpi;
+      const dpi = clampDpi(Math.min(device.dpiMax, Math.max(device.dpiMin, lastDpi * 2)));
+      const nextStage: DpiStageView = {
+        index: current.stages.length,
+        dpi,
+        active: false,
+        isDefault: false,
+        isSniper: false,
+      };
+      return {
+        ...current,
+        stages: [...current.stages, nextStage],
+        ops: [...current.ops, { kind: "add" }],
+      };
+    });
+  };
+  const removeStage = (index: number) => {
+    setDraft((current) => {
+      if (!current || current.stages.length <= 1) return current;
+      const removed = current.stages.filter((stage) => stage.index !== index);
+      const stages = removed.map((stage, nextIndex) => ({
+        ...stage,
+        index: nextIndex,
+      }));
+      const activeStage = Math.min(
+        current.activeStage,
+        Math.max(0, stages.length - 1),
+      );
+      const withActive = stages.map((stage) => ({
+        ...stage,
+        active: stage.index === activeStage,
+      }));
+      return {
+        ...current,
+        stages: withActive,
+        activeStage,
+        ops: [...current.ops, { kind: "remove", index }],
+      };
+    });
+  };
+  const resetStages = () => {
+    setDraft((current) =>
+      current
+        ? { ...current, ops: [{ kind: "reset" }] }
+        : current,
+    );
+  };
+  const selectStage = (index: number) => {
+    setDraft((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        activeStage: index,
+        stages: current.stages.map((stage) => ({
+          ...stage,
+          active: stage.index === index,
+        })),
+        ops: [...current.ops, { kind: "active", index }],
+      };
+    });
+  };
+  const editStage = (index: number, dpi: number) => {
+    setDraft((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        stages: current.stages.map((stage) =>
+          stage.index === index ? { ...stage, dpi } : stage,
+        ),
+        ops: [...current.ops, { kind: "edit", index, dpi }],
+      };
+    });
+  };
 
   return (
     <Page>
@@ -93,13 +287,13 @@ export function SensitivityPage() {
               <Button
                 variant="subtle"
                 aria-label={t("Decrease DPI")}
-                disabled={device.currentDpi <= device.dpiMin}
+                disabled={view.dpi <= device.dpiMin}
                 onClick={() => nudge(-step)}
                 icon={<Minus size={16} />}
               />
               <div className="text-center">
                 <div className="font-mono text-3xl font-bold leading-none text-ink">
-                  {device.currentDpi}
+                  {view.dpi}
                 </div>
                 <div className="mt-1 text-[10px] uppercase tracking-[0.2em] text-inkFaint">
                   DPI
@@ -108,7 +302,7 @@ export function SensitivityPage() {
               <Button
                 variant="subtle"
                 aria-label={t("Increase DPI")}
-                disabled={device.currentDpi >= device.dpiMax}
+                disabled={view.dpi >= device.dpiMax}
                 onClick={() => nudge(step)}
                 icon={<Plus size={16} />}
               />
@@ -127,9 +321,9 @@ export function SensitivityPage() {
               subtitle={t("How often the sensor reports to the host.")}
             />
             <Segmented
-              value={device.currentRate}
+              value={view.rate}
               options={rateOptions}
-              onChange={(hz) => void call(api.setRate(hz))}
+              onChange={(hz) => update({ rate: hz })}
             />
           </Card>
         ) : null}
@@ -144,26 +338,24 @@ export function SensitivityPage() {
             {device.hasSmartshift ? (
               <>
                 <Segmented<number>
-                  value={device.smartshiftMode}
+                  value={view.smartshiftMode}
                   options={SMARTSHIFT_MODES}
-                  onChange={(mode) =>
-                    void call(api.setSmartShift(mode, device.smartshiftThreshold))
-                  }
+                  onChange={(mode) => update({ smartshiftMode: mode })}
                 />
                 <div className="mt-4">
                   <div className="flex items-center justify-between text-[11px] text-inkMuted">
                     <span>{t("Torque threshold")}</span>
-                    <span className="font-mono text-inkFaint">{threshold}</span>
+                    <span className="font-mono text-inkFaint">{view.threshold}</span>
                   </div>
                   <input
                     type="range"
                     min={0}
                     max={50}
-                    value={threshold}
+                    value={view.threshold}
                     aria-label={t("Torque threshold")}
-                    onChange={(event) => setThreshold(Number(event.target.value))}
-                    onPointerUp={() => commitThreshold(threshold)}
-                    onKeyUp={() => commitThreshold(threshold)}
+                    onChange={(event) =>
+                      update({ threshold: Number(event.target.value) })
+                    }
                     className="mt-1.5 w-full accent-accent"
                   />
                   <p className="mt-2 text-[11px] leading-relaxed text-inkFaint">
@@ -184,10 +376,8 @@ export function SensitivityPage() {
                     </p>
                   </div>
                   <Switch
-                    checked={device.wheelHiRes}
-                    onChange={(next) =>
-                      void call(api.setWheelMode(next, device.wheelInverted))
-                    }
+                    checked={view.wheelHiRes}
+                    onChange={(next) => update({ wheelHiRes: next })}
                     label={t("High-resolution scroll")}
                   />
                 </div>
@@ -201,10 +391,8 @@ export function SensitivityPage() {
                     </p>
                   </div>
                   <Switch
-                    checked={device.wheelInverted}
-                    onChange={(next) =>
-                      void call(api.setWheelMode(device.wheelHiRes, next))
-                    }
+                    checked={view.wheelInverted}
+                    onChange={(next) => update({ wheelInverted: next })}
                     label={t("Invert scroll direction")}
                   />
                 </div>
@@ -221,11 +409,11 @@ export function SensitivityPage() {
               subtitle={t("Pick which onboard stage the DPI button cycles from.")}
             />
             <div className="flex flex-col gap-2">
-              {device.dpiStages.map((stage) => (
+              {view.stages.map((stage) => (
                 <div key={stage.index} className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => void call(api.setActiveStage(stage.index))}
+                    onClick={() => selectStage(stage.index)}
                     className={cn(
                       "flex min-w-0 flex-1 items-center justify-between rounded-xl border px-3 py-2 text-sm transition-colors",
                       stage.active
@@ -252,8 +440,8 @@ export function SensitivityPage() {
                     type="button"
                     aria-label={t("Remove DPI level {number}", { number: stage.index + 1 })}
                     title={t("Remove DPI level {number}", { number: stage.index + 1 })}
-                    disabled={device.dpiStages.length <= 1}
-                    onClick={() => void call(api.removeDpiLevel(stage.index))}
+                    disabled={view.stages.length <= 1}
+                    onClick={() => removeStage(stage.index)}
                     className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-panel/50 text-inkMuted transition-colors hover:border-danger/50 hover:text-danger disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <X size={15} />
@@ -265,22 +453,22 @@ export function SensitivityPage() {
               <Button
                 variant="ghost"
                 icon={<Plus size={15} />}
-                disabled={device.dpiStages.length >= device.maxDpiStages}
-                onClick={() => void call(api.addDpiLevel())}
+                disabled={view.stages.length >= device.maxDpiStages}
+                onClick={addStage}
               >
                 {t("Add DPI level")}
               </Button>
               <Button
                 variant="ghost"
                 icon={<RotateCcw size={15} />}
-                onClick={() => void call(api.resetDpiLevels())}
+                onClick={resetStages}
               >
                 {t("Restore default levels")}
               </Button>
             </div>
             <p className="mt-2 text-[11px] text-inkFaint">
               {t("Stages: {count} of {max}", {
-                count: device.dpiStages.length,
+                count: view.stages.length,
                 max: device.maxDpiStages,
               })}
             </p>
@@ -301,12 +489,12 @@ export function SensitivityPage() {
                 min={device.dpiMin}
                 max={device.dpiMax}
                 step={step}
-                stages={device.dpiStages}
-                currentDpi={device.currentDpi}
-                activeStage={device.activeStage}
-                onPick={(dpi) => void call(api.setDpi(dpi))}
-                onSelectStage={(index) => void call(api.setActiveStage(index))}
-                onEditStage={(stage, dpi) => void call(api.editStageDpi(stage, dpi))}
+                stages={view.stages}
+                currentDpi={view.dpi}
+                activeStage={view.activeStage}
+                onPick={(dpi) => update({ dpi })}
+                onSelectStage={(index) => selectStage(index)}
+                onEditStage={(stage, dpi) => editStage(stage, dpi)}
               />
             </>
           ) : null}
@@ -314,12 +502,12 @@ export function SensitivityPage() {
             <div className="grid grid-cols-3 gap-3">
               {hasDpi ? (
                 <>
-                  <Metric label={t("Active stage")} value={t("Stage {number}", { number: device.activeStage + 1 })} />
-                  <Metric label={t("Stages")} value={`${device.dpiStages.length}`} />
+                  <Metric label={t("Active stage")} value={t("Stage {number}", { number: view.activeStage + 1 })} />
+                  <Metric label={t("Stages")} value={`${view.stages.length}`} />
                 </>
               ) : null}
               {showRate ? (
-                <Metric label={t("Report rate")} value={`${device.currentRate} Hz`} />
+                <Metric label={t("Report rate")} value={`${view.rate} Hz`} />
               ) : null}
               {device.hasSmartshift ? (
                 <Metric label="SmartShift" value={smartshiftLabel} />
@@ -327,8 +515,8 @@ export function SensitivityPage() {
               {device.hasHiResWheel ? (
                 <Metric
                   label={t("HiRes wheel")}
-                  value={`${device.wheelHiRes ? t("High-res") : t("Standard")} · ${
-                    device.wheelInverted ? t("inverted") : t("normal")
+                  value={`${view.wheelHiRes ? t("High-res") : t("Standard")} · ${
+                    view.wheelInverted ? t("inverted") : t("normal")
                   }`}
                 />
               ) : null}

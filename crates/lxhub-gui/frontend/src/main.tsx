@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
 import { LanguageProvider } from "./i18n";
+import { ManualSaveProvider } from "./manualSave";
 import { AppProvider } from "./store";
 import "./index.css";
 
@@ -15,7 +16,9 @@ createRoot(container).render(
   <StrictMode>
     <LanguageProvider>
       <AppProvider>
-        <App />
+        <ManualSaveProvider>
+          <App />
+        </ManualSaveProvider>
       </AppProvider>
     </LanguageProvider>
   </StrictMode>,

@@ -15,12 +15,24 @@ import {
   SectionTitle,
   Stage,
 } from "../components/ui";
+import { useManualSave, useManualSaveController } from "../manualSave";
 import { useApp } from "../store";
+
+type ProfileOp =
+  | { kind: "create"; name: string }
+  | { kind: "delete"; slot: number }
+  | { kind: "copy"; source: number; target: number }
+  | { kind: "import"; slot: number; path: string }
+  | { kind: "init"; slot: number }
+  | { kind: "restoreDefaults" }
+  | { kind: "restoreBackup"; path: string };
 
 export function ProfilesPage() {
   const { profileName, deviceText, t } = useLanguage();
-  const { state, dispatch, call } = useApp();
+  const { state, dispatch, call, callOk } = useApp();
+  const { requestGuarded } = useManualSaveController();
   const { device, profiles, activeProfile, backupPath } = state;
+  const [pendingOps, setPendingOps] = useState<ProfileOp[]>([]);
   const [confirmSlot, setConfirmSlot] = useState<number | null>(null);
   const [copySource, setCopySource] = useState<number | null>(null);
   const [copyTarget, setCopyTarget] = useState<number | null>(null);
@@ -30,6 +42,37 @@ export function ProfilesPage() {
   const [importPath, setImportPath] = useState("lxhub-profile.json");
   const [confirmCopy, setConfirmCopy] = useState(false);
   const [confirmImport, setConfirmImport] = useState(false);
+
+  const dirty = pendingOps.length > 0;
+  const queueOp = (op: ProfileOp) => setPendingOps((current) => [...current, op]);
+  const discard = () => setPendingOps([]);
+  const save = async (): Promise<boolean> => {
+    let remaining = [...pendingOps];
+    for (const op of pendingOps) {
+      const ok =
+        op.kind === "create"
+          ? await callOk(api.createProfile(op.name))
+          : op.kind === "delete"
+            ? await callOk(api.deleteProfile(op.slot))
+            : op.kind === "copy"
+              ? await callOk(api.copyProfile(op.source, op.target))
+              : op.kind === "import"
+                ? await callOk(api.importProfile(op.slot, op.path))
+                : op.kind === "init"
+                  ? await callOk(api.initProfile(op.slot))
+                  : op.kind === "restoreDefaults"
+                    ? await callOk(api.restoreDefaultProfiles())
+                    : await callOk(api.restoreProfiles(op.path));
+      if (!ok) {
+        setPendingOps(remaining);
+        return false;
+      }
+      remaining = remaining.filter((entry) => entry !== op);
+    }
+    setPendingOps([]);
+    return true;
+  };
+  useManualSave("profiles", { dirty, save, discard, canSave: dirty });
 
   if (!device || !device.connected) {
     return (
@@ -135,11 +178,53 @@ export function ProfilesPage() {
                   max: device.maxProfiles,
                 })
           }
-          onSelect={(profile) => void call(api.activateProfile(Number(profile.id)))}
-          onSaveNew={(name) => void call(api.createProfile(name))}
-          onDelete={(profile) => void call(api.deleteProfile(Number(profile.id)))}
-          onRestoreDefaults={() => void call(api.restoreDefaultProfiles())}
+          onSelect={(profile) =>
+            requestGuarded(() =>
+              void call(api.activateProfile(Number(profile.id))),
+            )
+          }
+          onSaveNew={(name) => queueOp({ kind: "create", name })}
+          onDelete={(profile) =>
+            queueOp({ kind: "delete", slot: Number(profile.id) })
+          }
+          onRestoreDefaults={() => queueOp({ kind: "restoreDefaults" })}
         />
+
+        {pendingOps.length > 0 ? (
+          <Card className="border-warning/40">
+            <SectionTitle
+              icon={<Wrench size={16} />}
+              title={t("Unsaved profile changes")}
+              subtitle={t("These profile operations run when you press Save.")}
+            />
+            <ul className="space-y-1 text-[11px] text-inkMuted">
+              {pendingOps.map((op, index) => (
+                <li key={`${op.kind}-${index}`} className="rounded-lg border border-line bg-panel/50 px-2.5 py-1.5">
+                  {op.kind === "create"
+                    ? t("Create profile {name}", { name: op.name })
+                    : op.kind === "delete"
+                      ? t("Delete slot {number}", { number: op.slot + 1 })
+                      : op.kind === "copy"
+                        ? t("Copy slot {source} to {target}", {
+                            source: op.source + 1,
+                            target: op.target + 1,
+                          })
+                        : op.kind === "import"
+                          ? t("Import into slot {number}", {
+                              number: op.slot + 1,
+                            })
+                          : op.kind === "init"
+                            ? t("Initialize slot {number}", {
+                                number: op.slot + 1,
+                              })
+                            : op.kind === "restoreDefaults"
+                              ? t("Restore default profiles")
+                              : t("Restore profiles from backup file")}
+                </li>
+              ))}
+            </ul>
+          </Card>
+        ) : null}
 
         <Card>
           <SectionTitle
@@ -202,7 +287,11 @@ export function ProfilesPage() {
                       variant="danger"
                       onClick={() => {
                         setConfirmCopy(false);
-                        void call(api.copyProfile(sourceSlot, targetCandidate));
+                        queueOp({
+                          kind: "copy",
+                          source: sourceSlot,
+                          target: targetCandidate,
+                        });
                       }}
                     >
                       {t("Copy profile")}
@@ -292,9 +381,11 @@ export function ProfilesPage() {
                       variant="danger"
                       onClick={() => {
                         setConfirmImport(false);
-                        void call(
-                          api.importProfile(resolvedImportSlot, importPath.trim()),
-                        );
+                        queueOp({
+                          kind: "import",
+                          slot: resolvedImportSlot,
+                          path: importPath.trim(),
+                        });
                       }}
                     >
                       {t("Import profile")}
@@ -337,7 +428,7 @@ export function ProfilesPage() {
                     <Button
                       variant="ghost"
                       className="px-2.5 py-1 text-xs"
-                      onClick={() => void call(api.initProfile(slot))}
+                      onClick={() => queueOp({ kind: "init", slot })}
                     >
                       {t("Initialize from defaults")}
                     </Button>
@@ -376,7 +467,9 @@ export function ProfilesPage() {
               variant="ghost"
               icon={<Upload size={15} />}
               disabled={backupPath.trim().length === 0}
-              onClick={() => void call(api.restoreProfiles(backupPath.trim()))}
+              onClick={() =>
+                queueOp({ kind: "restoreBackup", path: backupPath.trim() })
+              }
             >
               {t("Restore")}
             </Button>
@@ -455,7 +548,10 @@ export function ProfilesPage() {
                           variant="danger"
                           onClick={() => {
                             setConfirmSlot(null);
-                            void call(api.deleteProfile(profile.index));
+                            queueOp({
+                              kind: "delete",
+                              slot: profile.index,
+                            });
                           }}
                         >
                           {t("Delete")}
@@ -479,7 +575,11 @@ export function ProfilesPage() {
                         <Button
                           variant={profile.active ? "subtle" : "primary"}
                           disabled={profile.active}
-                          onClick={() => void call(api.activateProfile(profile.index))}
+                          onClick={() =>
+                            requestGuarded(() =>
+                              void call(api.activateProfile(profile.index)),
+                            )
+                          }
                         >
                           {profile.active ? t("In use") : t("Activate")}
                         </Button>

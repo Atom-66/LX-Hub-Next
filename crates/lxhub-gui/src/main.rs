@@ -200,7 +200,6 @@ fn main() {
         Arc::new(Mutex::new(None));
     let macro_worker_handle_setup = macro_worker_handle.clone();
     let flags = Arc::new(ipc::RuntimeFlags::default());
-    let close_flags = flags.clone();
     let hidden = start_hidden();
     let update_manager = Arc::new(update::UpdateManager::new());
     let update_manager_setup = update_manager.clone();
@@ -330,6 +329,7 @@ fn main() {
             ipc::set_live_lighting_mode,
             ipc::set_gsi_enabled,
             ipc::refresh_diagnostics,
+            ipc::confirm_window_close,
             ipc::get_autostart,
             ipc::set_autostart,
             ipc::list_macros,
@@ -344,11 +344,11 @@ fn main() {
         .on_window_event(move |window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
                 && window.label() == "main"
-                && close_flags.tray_available.load(Ordering::Relaxed)
             {
-                // Hide to tray instead of exiting so the HID++ worker stays alive.
+                // Ask the frontend first: unsaved configuration changes must be
+                // saved or discarded explicitly before the window may hide/exit.
                 api.prevent_close();
-                let _ = window.hide();
+                let _ = window.emit("lxhub://close-requested", ());
             }
         })
         .setup(move |app| {

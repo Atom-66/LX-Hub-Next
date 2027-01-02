@@ -1,3 +1,4 @@
+import { useLanguage } from "../i18n";
 import { useEffect, useState } from "react";
 import { Battery, Mic, MicOff, Moon } from "lucide-react";
 
@@ -14,7 +15,7 @@ import {
   Switch,
   cn,
 } from "../components/ui";
-import { useLanguage } from "../i18n";
+import { useManualSave } from "../manualSave";
 import { useApp } from "../store";
 
 export function MicrophonePage() {
@@ -27,22 +28,60 @@ export function MicrophonePage() {
     { value: 30, label: "30 min" },
     { value: 60, label: "60 min" },
   ];
-  const { state, call } = useApp();
+  const { state, callOk } = useApp();
   const { device } = state;
   const [gainDraft, setGainDraft] = useState(100);
   const [sidetoneDraft, setSidetoneDraft] = useState(0);
+  const [micMutedDraft, setMicMutedDraft] = useState(false);
+  const [autoSleepDraft, setAutoSleepDraft] = useState(0);
 
   const devicePath = device?.path;
-  const deviceGain = device?.audio.micGain ?? 100;
-  const deviceSidetone = device?.audio.sidetone ?? 0;
+  const audio = device?.audio;
+  const deviceGain = audio?.micGain ?? 100;
+  const deviceSidetone = audio?.sidetone ?? 0;
+  const deviceMicMuted = audio?.micMuted ?? false;
+  const deviceAutoSleep = audio?.autoSleepMinutes ?? 0;
   useEffect(() => {
     setGainDraft(deviceGain);
-  }, [devicePath, deviceGain]);
-  useEffect(() => {
     setSidetoneDraft(deviceSidetone);
-  }, [devicePath, deviceSidetone]);
+    setMicMutedDraft(deviceMicMuted);
+    setAutoSleepDraft(deviceAutoSleep);
+  }, [devicePath, deviceGain, deviceSidetone, deviceMicMuted, deviceAutoSleep]);
 
-  const audio = device?.audio;
+  const audio2 = device?.audio;
+  const dirty =
+    Boolean(device?.connected && audio2) &&
+    ((Boolean(audio2?.hasMicGain) && gainDraft !== deviceGain) ||
+      (Boolean(audio2?.hasSidetone) && sidetoneDraft !== deviceSidetone) ||
+      (Boolean(audio2?.hasMicMute) && micMutedDraft !== deviceMicMuted) ||
+      (Boolean(audio2?.hasAutoSleep) && autoSleepDraft !== deviceAutoSleep));
+  useManualSave("microphone", {
+    dirty,
+    canSave: dirty,
+    save: async () => {
+      if (!audio2) return false;
+      if (audio2.hasMicGain && gainDraft !== deviceGain) {
+        if (!(await callOk(api.setMicGain(gainDraft)))) return false;
+      }
+      if (audio2.hasSidetone && sidetoneDraft !== deviceSidetone) {
+        if (!(await callOk(api.setSidetone(sidetoneDraft)))) return false;
+      }
+      if (audio2.hasMicMute && micMutedDraft !== deviceMicMuted) {
+        if (!(await callOk(api.setMicMute(micMutedDraft)))) return false;
+      }
+      if (audio2.hasAutoSleep && autoSleepDraft !== deviceAutoSleep) {
+        if (!(await callOk(api.setAutoSleep(autoSleepDraft)))) return false;
+      }
+      return true;
+    },
+    discard: () => {
+      setGainDraft(deviceGain);
+      setSidetoneDraft(deviceSidetone);
+      setMicMutedDraft(deviceMicMuted);
+      setAutoSleepDraft(deviceAutoSleep);
+    },
+  });
+
   const hasAny =
     Boolean(audio && (audio.hasMicGain || audio.hasMicMute || audio.hasSidetone || audio.hasAutoSleep));
 
@@ -58,16 +97,8 @@ export function MicrophonePage() {
     );
   }
 
-  const commitGain = () => {
-    if (gainDraft !== audio.micGain) {
-      void call(api.setMicGain(gainDraft));
-    }
-  };
-  const commitSidetone = () => {
-    if (sidetoneDraft !== audio.sidetone) {
-      void call(api.setSidetone(sidetoneDraft));
-    }
-  };
+  const commitGain = () => {};
+  const commitSidetone = () => {};
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
@@ -87,9 +118,9 @@ export function MicrophonePage() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {audio.hasMicMute ? (
-                <Pill tone={audio.micMuted ? "danger" : "success"}>
-                  {audio.micMuted ? <MicOff size={12} /> : <Mic size={12} />}
-                  {audio.micMuted ? t("Muted") : t("Live")}
+                <Pill tone={micMutedDraft ? "danger" : "success"}>
+                  {micMutedDraft ? <MicOff size={12} /> : <Mic size={12} />}
+                  {micMutedDraft ? t("Muted") : t("Live")}
                 </Pill>
               ) : null}
               {device.hasBattery && device.batteryText ? (
@@ -163,9 +194,9 @@ export function MicrophonePage() {
                 }
               />
               <Segmented<number>
-                value={audio.autoSleepMinutes}
+                value={autoSleepDraft}
                 options={SLEEP_OPTIONS}
-                onChange={(minutes) => void call(api.setAutoSleep(minutes))}
+                onChange={(minutes) => setAutoSleepDraft(minutes)}
               />
             </Card>
           ) : null}
@@ -181,8 +212,8 @@ export function MicrophonePage() {
               subtitle={t("Mute the selected capture source.")}
               right={
                 <Switch
-                  checked={audio.micMuted}
-                  onChange={(next) => void call(api.setMicMute(next))}
+                  checked={micMutedDraft}
+                  onChange={(next) => setMicMutedDraft(next)}
                   label={t("Microphone mute")}
                 />
               }

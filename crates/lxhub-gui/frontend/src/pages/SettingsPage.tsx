@@ -14,16 +14,19 @@ import {
   Switch,
 } from "../components/ui";
 import { UpdateChecker } from "../components/UpdateChecker";
+import { useManualSave } from "../manualSave";
 import { useApp } from "../store";
 import { saveDesktopNotifications } from "../preferences";
 import type { AssetImportResult, AssetSyncResult, AutostartView, CachedPackView } from "../types";
 
 export function SettingsPage() {
   const { t, language, setLanguage } = useLanguage();
-  const { state, dispatch } = useApp();
+  const { state, dispatch, callOk } = useApp();
 
   const [autostart, setAutostart] = useState<AutostartView | null>(null);
-  const [savingAutostart, setSavingAutostart] = useState(false);
+  const [languageDraft, setLanguageDraft] = useState(language);
+  const [autostartDraft, setAutostartDraft] = useState(false);
+  const [notificationsDraft, setNotificationsDraft] = useState(state.desktopNotifications);
   const [packs, setPacks] = useState<CachedPackView[]>([]);
   const [assetBusy, setAssetBusy] = useState<"sync" | "import" | null>(null);
   const [assetMessage, setAssetMessage] = useState<string | null>(null);
@@ -86,11 +89,16 @@ export function SettingsPage() {
     api
       .getAutostart()
       .then((view) => {
-        if (active) setAutostart(view);
+        if (active) {
+          setAutostart(view);
+          setAutostartDraft(view.enabled);
+        }
       })
       .catch(() => {
         if (active) {
-          setAutostart({ enabled: false, supported: false, trayAvailable: false });
+          const fallback = { enabled: false, supported: false, trayAvailable: false };
+          setAutostart(fallback);
+          setAutostartDraft(false);
         }
       });
     return () => {
@@ -98,20 +106,54 @@ export function SettingsPage() {
     };
   }, []);
 
-  const toggleAutostart = async (enabled: boolean) => {
-    if (!autostart || savingAutostart) return;
-    setSavingAutostart(true);
-    try {
-      const view = await api.setAutostart(enabled);
-      setAutostart(view);
-    } catch (err) {
-      const message =
-        typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
-      dispatch({ type: "event", payload: { type: "toast", message, error: true } });
-    } finally {
-      setSavingAutostart(false);
-    }
+  useEffect(() => {
+    setLanguageDraft(language);
+  }, [language]);
+
+  useEffect(() => {
+    setNotificationsDraft(state.desktopNotifications);
+  }, [state.desktopNotifications]);
+
+  const dirty =
+    languageDraft !== language ||
+    (Boolean(autostart?.supported) && autostartDraft !== (autostart?.enabled ?? false)) ||
+    notificationsDraft !== state.desktopNotifications;
+
+  const discard = () => {
+    setLanguageDraft(language);
+    setAutostartDraft(autostart?.enabled ?? false);
+    setNotificationsDraft(state.desktopNotifications);
   };
+
+  const save = async (): Promise<boolean> => {
+    if (languageDraft !== language) {
+      setLanguage(languageDraft);
+    }
+    if (
+      autostart?.supported &&
+      autostartDraft !== autostart.enabled
+    ) {
+      let updated: AutostartView | null = null;
+      const ok = await callOk(
+        api.setAutostart(autostartDraft).then((view) => {
+          updated = view;
+        }),
+      );
+      if (!ok) return false;
+      if (updated) {
+        const view: AutostartView = updated;
+        setAutostart(view);
+        setAutostartDraft(view.enabled);
+      }
+    }
+    if (notificationsDraft !== state.desktopNotifications) {
+      saveDesktopNotifications(window.localStorage, notificationsDraft);
+      dispatch({ type: "desktopNotifications", payload: notificationsDraft });
+    }
+    return true;
+  };
+
+  useManualSave("settings", { dirty, save, discard, canSave: dirty });
 
   return (
     <Page>
@@ -130,12 +172,12 @@ export function SettingsPage() {
           />
           <Segmented<typeof language>
             className="grid grid-cols-2"
-            value={language}
+            value={languageDraft}
             options={[
               { value: "en", label: "English" },
               { value: "pl", label: "Polski" },
             ]}
-            onChange={setLanguage}
+            onChange={setLanguageDraft}
           />
         </Card>
 
@@ -159,9 +201,9 @@ export function SettingsPage() {
               </p>
             </div>
             <Switch
-              checked={autostart?.enabled ?? false}
-              onChange={(next) => void toggleAutostart(next)}
-              disabled={!autostart || !autostart.supported || savingAutostart}
+              checked={autostartDraft}
+              onChange={setAutostartDraft}
+              disabled={!autostart || !autostart.supported}
               label={t("Start LX-Hub-Next at login")}
             />
           </div>
@@ -181,11 +223,8 @@ export function SettingsPage() {
               </p>
             </div>
             <Switch
-              checked={state.desktopNotifications}
-              onChange={(next) => {
-                saveDesktopNotifications(window.localStorage, next);
-                dispatch({ type: "desktopNotifications", payload: next });
-              }}
+              checked={notificationsDraft}
+              onChange={setNotificationsDraft}
               label={t("Profile and DPI notifications")}
             />
           </div>

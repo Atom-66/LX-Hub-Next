@@ -34,8 +34,9 @@ import {
   noModifiers,
 } from "../keys";
 import type { Message } from "../locales/en";
+import { useManualSave } from "../manualSave";
 import { useApp } from "../store";
-import type { ActionOptionView, KeyModifiers, Layer } from "../types";
+import type { ActionOptionView, KeyModifiers, KeyToken, Layer } from "../types";
 
 /** Buckets picker options by category, preserving backend order. */
 function groupActions(actions: ActionOptionView[]): Array<[string, ActionOptionView[]]> {
@@ -71,16 +72,56 @@ export function AssignmentsPage() {
     { value: "primary", label: t("Primary") },
     { value: "gshift", label: "G-Shift" },
   ];
-  const { state, dispatch, call } = useApp();
+  const { state, dispatch, callOk } = useApp();
   const { device, selectedButton, layer } = state;
   const [recording, setRecording] = useState(false);
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState<"all" | KeyGroupId>("all");
   const [modifiers, setModifiers] = useState<KeyModifiers>(noModifiers);
+  const [pending, setPending] = useState<
+    Record<
+      string,
+      | { kind: "action"; token: string }
+      | { kind: "keybind"; key: KeyToken; modifiers: KeyModifiers }
+    >
+  >({});
 
   // A device without G-Shift only ever edits the primary layer.
   const activeLayer: Layer = device && device.hasGshift ? layer : "primary";
   const activeLayerIndex = layerIndex(activeLayer);
+  const pendingKey = (button: number, layerIndexValue: number) =>
+    `${layerIndexValue}:${button}`;
+
+  const layerButtons =
+    device && device.connected
+      ? activeLayer === "gshift"
+        ? device.gshiftButtons
+        : device.buttons
+      : [];
+  const selected =
+    layerButtons.find((entry) => entry.button === selectedButton) ?? layerButtons[0];
+  const pendingSelected = pending[pendingKey(selectedButton, activeLayerIndex)];
+  const selectedKeyboard =
+    pendingSelected?.kind === "keybind"
+      ? { key: pendingSelected.key, modifiers: pendingSelected.modifiers }
+      : selected?.keyboard ?? null;
+  const selectedActionToken =
+    pendingSelected?.kind === "action"
+      ? pendingSelected.token
+      : selected?.action ?? "disabled";
+  const bindingSignature = selectedKeyboard
+    ? `${tokenKey(selectedKeyboard.key)}|${selectedKeyboard.modifiers.ctrl ? 1 : 0}${selectedKeyboard.modifiers.shift ? 1 : 0}${selectedKeyboard.modifiers.alt ? 1 : 0}${selectedKeyboard.modifiers.gui ? 1 : 0}`
+    : "none";
+
+  // Reflect the selected button's stored shortcut in the modifier toggles.
+  useEffect(() => {
+    if (selectedKeyboard) {
+      setModifiers({ ...selectedKeyboard.modifiers });
+    } else {
+      setModifiers(noModifiers());
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedButton, activeLayerIndex, bindingSignature]);
 
   useEffect(() => {
     if (!recording) {
@@ -99,34 +140,46 @@ export function AssignmentsPage() {
       }
       const captured = modifiersFromEvent(event);
       setRecording(false);
-      void call(api.assignKeybind(selectedButton, activeLayerIndex, key, captured));
+      setPending((current) => ({
+        ...current,
+        [pendingKey(selectedButton, activeLayerIndex)]: {
+          kind: "keybind",
+          key,
+          modifiers: captured,
+        },
+      }));
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [recording, call, selectedButton, activeLayerIndex]);
+  }, [recording, selectedButton, activeLayerIndex]);
 
-  const layerButtons =
-    device && device.connected
-      ? activeLayer === "gshift"
-        ? device.gshiftButtons
-        : device.buttons
-      : [];
-  const selected =
-    layerButtons.find((entry) => entry.button === selectedButton) ?? layerButtons[0];
-  const selectedKeyboard = selected?.keyboard ?? null;
-  const bindingSignature = selectedKeyboard
-    ? `${tokenKey(selectedKeyboard.key)}|${selectedKeyboard.modifiers.ctrl ? 1 : 0}${selectedKeyboard.modifiers.shift ? 1 : 0}${selectedKeyboard.modifiers.alt ? 1 : 0}${selectedKeyboard.modifiers.gui ? 1 : 0}`
-    : "none";
-
-  // Reflect the selected button's stored shortcut in the modifier toggles.
-  useEffect(() => {
-    if (selectedKeyboard) {
-      setModifiers({ ...selectedKeyboard.modifiers });
-    } else {
-      setModifiers(noModifiers());
+  const dirty = Object.keys(pending).length > 0;
+  const discard = () => setPending({});
+  const save = async (): Promise<boolean> => {
+    let remaining = { ...pending };
+    for (const [key, binding] of Object.entries(pending)) {
+      const [layerNumber, button] = key.split(":").map(Number);
+      const ok =
+        binding.kind === "action"
+          ? await callOk(api.assignAction(button, layerNumber, binding.token))
+          : await callOk(
+              api.assignKeybind(
+                button,
+                layerNumber,
+                binding.key,
+                binding.modifiers,
+              ),
+            );
+      if (!ok) {
+        setPending(remaining);
+        return false;
+      }
+      delete remaining[key];
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedButton, activeLayerIndex, bindingSignature]);
+    setPending({});
+    return true;
+  };
+  useManualSave("assignments", { dirty, save, discard, canSave: dirty });
 
   if (!device || !device.connected) {
     const empty = <EmptyState
@@ -145,10 +198,22 @@ export function AssignmentsPage() {
     );
   }
 
-  const selectedAction = selected?.action ?? t("Unassigned");
+  const pendingActionLabel = (binding: (typeof pending)[string] | undefined) => {
+    if (!binding) return null;
+    if (binding.kind === "keybind") {
+      return formatShortcutLabel(binding.modifiers, binding.key);
+    }
+    const option = device.actions.find((entry) => entry.token === binding.token);
+    if (option) return deviceText(option.label);
+    return binding.token === "disabled" ? t("Unassigned") : binding.token;
+  };
+  const selectedAction = selectedActionToken;
   const groups = groupActions(device.actions);
   const assign = (token: string) => {
-    void call(api.assignAction(selectedButton, activeLayerIndex, token));
+    setPending((current) => ({
+      ...current,
+      [pendingKey(selectedButton, activeLayerIndex)]: { kind: "action", token },
+    }));
   };
 
   const filtered = KEY_CATALOG.filter(
@@ -164,12 +229,21 @@ export function AssignmentsPage() {
       assign(entry.action);
       return;
     }
-    void call(api.assignKeybind(selectedButton, activeLayerIndex, entry.token, modifiers));
+    setPending((current) => ({
+      ...current,
+      [pendingKey(selectedButton, activeLayerIndex)]: {
+        kind: "keybind",
+        key: entry.token,
+        modifiers,
+      },
+    }));
   };
 
   const bindingLabel = selectedKeyboard
     ? formatShortcutLabel(selectedKeyboard.modifiers, selectedKeyboard.key)
-    : deviceText(selectedAction);
+    : pendingActionLabel(
+        pendingSelected?.kind === "action" ? pendingSelected : undefined,
+      ) ?? deviceText(selectedAction);
 
   return (
     <Page>
@@ -217,7 +291,8 @@ export function AssignmentsPage() {
                     {deviceText(button.label)}
                   </span>
                   <span className="truncate font-mono text-[11px] text-inkMuted">
-                    {deviceText(button.action)}
+                    {pendingActionLabel(pending[pendingKey(button.button, activeLayerIndex)]) ??
+                      deviceText(button.action)}
                   </span>
                 </button>
               );

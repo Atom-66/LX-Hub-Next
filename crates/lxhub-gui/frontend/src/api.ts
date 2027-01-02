@@ -46,6 +46,9 @@ export const api = {
 
   refreshDevices: () => invoke<void>("refresh_devices"),
   selectDevice: (path: string) => invoke<void>("select_device", { path }),
+  confirmWindowClose: () => invoke<void>("confirm_window_close"),
+  onCloseRequested: (handler: () => void): Promise<UnlistenFn> =>
+    listen("lxhub://close-requested", () => handler()),
 
   setDpi: (dpi: number) => invoke<void>("set_dpi", { dpi }),
   setActiveStage: (index: number) => invoke<void>("set_active_stage", { index }),

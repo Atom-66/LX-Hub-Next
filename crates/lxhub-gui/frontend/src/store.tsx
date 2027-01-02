@@ -47,6 +47,8 @@ export interface AppState {
   ledZone: number;
   /** Per-zone lighting settings for the connected device, indexed by zone. */
   zoneSettings: ZoneSetting[];
+  /** Last committed lighting settings used to detect unsaved changes. */
+  savedZoneSettings: ZoneSetting[];
   effect: number;
   color: Rgb;
   brightness: number;
@@ -69,7 +71,9 @@ export type Action =
   | { type: "backupPath"; payload: string }
   | { type: "desktopNotifications"; payload: boolean }
   | { type: "clearMacroCapture" }
-  | { type: "dismissToast" };
+  | { type: "dismissToast" }
+  | { type: "zoneSettings"; payload: ZoneSetting[] }
+  | { type: "zoneBaseline"; payload: ZoneSetting[] };
 
 const initialState: AppState = {
   bootstrap: null,
@@ -89,6 +93,7 @@ const initialState: AppState = {
   layer: "primary",
   ledZone: 0,
   zoneSettings: [],
+  savedZoneSettings: [],
   effect: 1,
   color: { r: 34, g: 211, b: 238 },
   brightness: 100,
@@ -136,7 +141,17 @@ function applySnapshot(state: AppState, snapshot: SnapshotView): AppState {
     deviceChanged || state.zoneSettings.length !== zoneCount
       ? defaultZoneSettings(zoneCount)
       : state.zoneSettings;
-  let next: AppState = { ...state, device: snapshot, busy: false, zoneSettings };
+  const savedZoneSettings =
+    deviceChanged || state.savedZoneSettings.length !== zoneCount
+      ? defaultZoneSettings(zoneCount)
+      : state.savedZoneSettings;
+  let next: AppState = {
+    ...state,
+    device: snapshot,
+    busy: false,
+    zoneSettings,
+    savedZoneSettings,
+  };
   // Hide unsupported surfaces rather than showing dead controls.
   if (!supportsLighting(snapshot) && next.tab === "lighting") {
     next.tab = defaultTab(snapshot);
@@ -247,6 +262,10 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, macroCapture: null };
     case "dismissToast":
       return { ...state, toast: null };
+    case "zoneSettings":
+      return withZoneEditor({ ...state, zoneSettings: action.payload }, action.payload, state.ledZone);
+    case "zoneBaseline":
+      return { ...state, savedZoneSettings: action.payload };
   }
 }
 
@@ -255,6 +274,8 @@ interface AppContextValue {
   dispatch: Dispatch<Action>;
   /** Runs a backend call, surfacing any transport error as an error toast. */
   call: (promise: Promise<unknown>) => Promise<void>;
+  /** Runs a backend call and reports whether it succeeded. */
+  callOk: (promise: Promise<unknown>) => Promise<boolean>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -262,15 +283,21 @@ const AppContext = createContext<AppContextValue | null>(null);
 export function AppProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState);
 
-  const call = useCallback(async (promise: Promise<unknown>) => {
+  const callOk = useCallback(async (promise: Promise<unknown>): Promise<boolean> => {
     try {
       await promise;
+      return true;
     } catch (err) {
       const message =
         typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
       dispatch({ type: "event", payload: { type: "toast", message, error: true } });
+      return false;
     }
   }, []);
+
+  const call = useCallback(async (promise: Promise<unknown>) => {
+    await callOk(promise);
+  }, [callOk]);
 
   useEffect(() => {
     let active = true;
@@ -310,8 +337,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [call]);
 
   const value = useMemo<AppContextValue>(
-    () => ({ state, dispatch, call }),
-    [state, call],
+    () => ({ state, dispatch, call, callOk }),
+    [state, call, callOk],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

@@ -24,6 +24,7 @@ import {
   cn,
 } from "../components/ui";
 import { useLanguage } from "../i18n";
+import { useManualSave } from "../manualSave";
 import { useApp } from "../store";
 
 function sameBands(left: number[], right: number[]): boolean {
@@ -33,7 +34,7 @@ function sameBands(left: number[], right: number[]): boolean {
 
 export function EqualizerPage() {
   const { t, deviceText } = useLanguage();
-  const { state, call } = useApp();
+  const { state, call, callOk } = useApp();
   const { device } = state;
   const initialAudio = device?.audio;
   const [draft, setDraft] = useState<number[]>(() => initialAudio?.eqGains ?? []);
@@ -42,6 +43,7 @@ export function EqualizerPage() {
   const [manualPreampDraft, setManualPreampDraft] = useState(
     () => initialAudio?.eqPreampDb ?? 0,
   );
+  const [enabledDraft, setEnabledDraft] = useState(() => initialAudio?.eqEnabled ?? false);
 
   const devicePath = device?.path;
   const deviceGains = device?.audio.eqGains;
@@ -65,6 +67,12 @@ export function EqualizerPage() {
     }
   }, [devicePath, deviceAutoPreamp, devicePreampDb]);
 
+  useEffect(() => {
+    if (typeof initialAudio?.eqEnabled === "boolean") {
+      setEnabledDraft(initialAudio.eqEnabled);
+    }
+  }, [devicePath, initialAudio?.eqEnabled]);
+
   const audio = device?.audio;
   const activeProfile = useMemo(() => {
     if (!audio) return null;
@@ -74,6 +82,49 @@ export function EqualizerPage() {
       null
     );
   }, [audio]);
+
+  const activeBands = activeProfile?.bands ?? audio?.eqGains ?? [];
+  const normalizedDraft = audio?.eqLabels.map((_, index) => draft[index] ?? 0) ?? [];
+  const bandsDirty =
+    normalizedDraft.length > 0 && !sameBands(normalizedDraft, activeBands);
+  const preampDirty =
+    autoPreamp !== (deviceAutoPreamp ?? true) ||
+    (!autoPreamp && manualPreampDraft !== (devicePreampDb ?? 0));
+  const dirty =
+    Boolean(device?.connected && audio) &&
+    (enabledDraft !== Boolean(audio?.eqEnabled) || bandsDirty || preampDirty);
+  useManualSave("equalizer", {
+    dirty,
+    canSave: dirty,
+    save: async () => {
+      if (!audio) return false;
+      if (enabledDraft !== audio.eqEnabled) {
+        if (!(await callOk(api.setEqEnabled(enabledDraft)))) return false;
+      }
+      if (audio.eqGains) {
+        for (let index = 0; index < normalizedDraft.length; index += 1) {
+          const nextValue = normalizedDraft[index] ?? 0;
+          const stored = audio.eqGains[index] ?? 0;
+          if (nextValue !== stored) {
+            if (!(await callOk(api.setEqBand(index, nextValue)))) return false;
+          }
+        }
+      }
+      if (preampDirty) {
+        const nextPreamp = autoPreamp
+          ? autoPreampDb(audio.eqLabels, normalizedDraft)
+          : manualPreampDraft;
+        if (!(await callOk(api.setEqPreamp(nextPreamp, autoPreamp)))) return false;
+      }
+      return true;
+    },
+    discard: () => {
+      setDraft(audio?.eqGains ?? []);
+      setAutoPreamp(deviceAutoPreamp ?? true);
+      setManualPreampDraft(devicePreampDb ?? 0);
+      setEnabledDraft(audio?.eqEnabled ?? false);
+    },
+  });
 
   if (!device || !device.connected || !audio || !audio.hasEq) {
     return (
@@ -87,9 +138,6 @@ export function EqualizerPage() {
     );
   }
 
-  const activeBands = activeProfile?.bands ?? audio.eqGains;
-  const normalizedDraft = audio.eqLabels.map((_, index) => draft[index] ?? 0);
-  const dirty = normalizedDraft.length > 0 && !sameBands(normalizedDraft, activeBands);
   const activeLabel = !activeProfile
     ? t("Custom")
     : activeProfile.isBuiltin
@@ -111,10 +159,9 @@ export function EqualizerPage() {
     return `${rounded > 0 ? "+" : ""}${rounded.toFixed(1)} dB`;
   };
   const commit = (index: number, value: number) => {
-    const current = audio.eqGains[index] ?? 0;
-    if (value !== current) {
-      void call(api.setEqBand(index, value));
-    }
+    setDraft((prev) =>
+      audio.eqLabels.map((_, i) => (i === index ? value : (prev[i] ?? 0))),
+    );
   };
   const clearDraftFor = (bands: number[]) => {
     setDraft(audio.eqLabels.map((_, index) => bands[index] ?? 0));
@@ -197,18 +244,18 @@ export function EqualizerPage() {
               </Pill>
               <button
                 type="button"
-                aria-pressed={audio.eqEnabled}
+                aria-pressed={enabledDraft}
                 title={t("Turn the equalizer on or off")}
                 className={cn(
                   "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[11px] font-medium transition-colors",
-                  audio.eqEnabled
+                  enabledDraft
                     ? "border-accent/50 bg-accent/15 text-accent"
                     : "border-line bg-panel text-inkMuted hover:text-ink",
                 )}
-                onClick={() => void call(api.setEqEnabled(!audio.eqEnabled))}
+                onClick={() => setEnabledDraft((current) => !current)}
               >
                 <Power size={12} />
-                {audio.eqEnabled ? t("Equalizer on") : t("Equalizer off")}
+                {enabledDraft ? t("Equalizer on") : t("Equalizer off")}
               </button>
               <Pill tone="accent" className="w-[8rem] justify-center">
                 <span className="min-w-0 truncate" title={activeLabel}>
@@ -278,10 +325,9 @@ export function EqualizerPage() {
                     )}
                     onClick={() => {
                       const nextAuto = !autoPreamp;
-                      const nextPreamp = nextAuto ? effectivePreampDb : effectivePreampDb;
+                      const nextPreamp = effectivePreampDb;
                       setAutoPreamp(nextAuto);
                       if (!nextAuto) setManualPreampDraft(nextPreamp);
-                      void call(api.setEqPreamp(nextPreamp, nextAuto));
                     }}
                   >
                     {autoPreamp ? t("Auto") : t("Manual")}
@@ -308,12 +354,6 @@ export function EqualizerPage() {
                       aria-label={t("Manual preamp gain (dB)")}
                       className="h-1.5 w-44 min-w-0 cursor-pointer accent-accent sm:w-56"
                       onChange={(event) => setManualPreampDraft(Number.parseFloat(event.target.value))}
-                      onPointerUp={(event) =>
-                        void call(api.setEqPreamp(Number.parseFloat(event.currentTarget.value), false))
-                      }
-                      onKeyUp={(event) =>
-                        void call(api.setEqPreamp(Number.parseFloat(event.currentTarget.value), false))
-                      }
                     />
                   )}
                 </div>

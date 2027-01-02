@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 
-use tauri::State;
+use tauri::{Manager, State};
 
 use lxhub_core::{Key, KeyModifiers, KeyboardBinding, PollingRate};
 use lxhub_hidpp::CancelSignal;
@@ -72,6 +72,23 @@ impl MacroChannel {
 pub struct RuntimeFlags {
     /// Whether the system tray icon was created successfully this run.
     pub tray_available: AtomicBool,
+}
+
+/// Completes a window-close request after the frontend confirmed there are no
+/// unsaved changes: hides to the tray when available, otherwise exits the app.
+#[tauri::command]
+pub fn confirm_window_close(
+    app: tauri::AppHandle,
+    flags: State<'_, Arc<RuntimeFlags>>,
+) -> Result<(), String> {
+    if flags.tray_available.load(Ordering::Relaxed) {
+        if let Some(window) = app.get_webview_window("main") {
+            window.hide().map_err(|err| err.to_string())?;
+        }
+    } else {
+        app.exit(0);
+    }
+    Ok(())
 }
 
 /// Reports whether "Start LX-Hub at login" is available and currently enabled.

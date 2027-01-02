@@ -28,6 +28,7 @@ import {
   Segmented,
   Stage,
 } from "../components/ui";
+import { useManualSave, useManualSaveController } from "../manualSave";
 import { useApp } from "../store";
 import type { Rgb } from "../types";
 
@@ -120,22 +121,101 @@ export function KeyboardLighting() {
     { label: t("Green"), color: { r: 34, g: 197, b: 94 } },
     { label: t("White"), color: { r: 241, g: 245, b: 249 } },
   ];
-  const { state, dispatch, call } = useApp();
+  const { state, dispatch, callOk } = useApp();
+  const { saveActive } = useManualSaveController();
   const { device, ledZone, effect, color, brightness, breathingPeriod } = state;
   const [brightnessDraft, setBrightnessDraft] = useState(0);
   const [mode, setMode] = useState<"zone" | "perKey">("zone");
   const [perKeyId, setPerKeyId] = useState(1);
   const [perKeyColor, setPerKeyColor] = useState<Rgb>({ r: 34, g: 211, b: 238 });
+  const [savedBrightness, setSavedBrightness] = useState(0);
+  const [savedZone, setSavedZone] = useState({
+    effect,
+    color: { ...color },
+    brightness,
+    period: breathingPeriod,
+  });
+  const [savedPerKey, setSavedPerKey] = useState<{ id: number; color: Rgb }>({
+    id: 1,
+    color: { r: 34, g: 211, b: 238 },
+  });
 
   const devicePath = device?.path;
   const keyboard = device?.keyboard;
   const deviceBrightness = keyboard?.brightness ?? 0;
   useEffect(() => {
     setBrightnessDraft(deviceBrightness);
+    setSavedBrightness(deviceBrightness);
   }, [devicePath, deviceBrightness]);
+
+  useEffect(() => {
+    setSavedZone({ effect, color: { ...color }, brightness, period: breathingPeriod });
+    // Re-baseline when switching device or zone only; edits stay dirty.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [devicePath, ledZone]);
 
   const zoneAvailable = Boolean(device && device.hasRgb && device.rgbZones > 0);
   const perKeyAvailable = Boolean(keyboard?.hasPerKeyRgb);
+  const effectiveMode =
+    perKeyAvailable && (mode === "perKey" || !zoneAvailable) ? "perKey" : "zone";
+  const zoneDirty =
+    JSON.stringify({ effect, color, brightness, period: breathingPeriod }) !==
+    JSON.stringify(savedZone);
+  const perKeyDirty =
+    perKeyId !== savedPerKey.id ||
+    rgbToHex(perKeyColor) !== rgbToHex(savedPerKey.color);
+  const dirty = brightnessDraft !== savedBrightness || zoneDirty || perKeyDirty;
+
+  const discard = () => {
+    setBrightnessDraft(savedBrightness);
+    setPerKeyId(savedPerKey.id);
+    setPerKeyColor(savedPerKey.color);
+    dispatch({ type: "effect", payload: savedZone.effect });
+    dispatch({ type: "color", payload: savedZone.color });
+    dispatch({ type: "brightness", payload: savedZone.brightness });
+    dispatch({ type: "breathingPeriod", payload: savedZone.period });
+  };
+
+  const save = async (): Promise<boolean> => {
+    if (!device) return false;
+    if (brightnessDraft !== savedBrightness) {
+      if (!(await callOk(api.setKeyboardBrightness(brightnessDraft)))) return false;
+      setSavedBrightness(brightnessDraft);
+    }
+    if (zoneDirty && zoneAvailable) {
+      const period = effect >= 2 ? breathingPeriod : 0;
+      const zoneScaled = scaleBrightness(color, brightness);
+      if (
+        !(await callOk(
+          api.applyLighting(
+            ledZone,
+            effect,
+            zoneScaled.r,
+            zoneScaled.g,
+            zoneScaled.b,
+            period,
+          ),
+        ))
+      ) {
+        return false;
+      }
+      setSavedZone({ effect, color: { ...color }, brightness, period: breathingPeriod });
+    }
+    if (perKeyDirty && perKeyAvailable) {
+      const id = Math.min(254, Math.max(1, Math.trunc(perKeyId)));
+      if (
+        !(await callOk(
+          api.setPerKeyColor(id, perKeyColor.r, perKeyColor.g, perKeyColor.b),
+        ))
+      ) {
+        return false;
+      }
+      setPerKeyId(id);
+      setSavedPerKey({ id, color: { ...perKeyColor } });
+    }
+    return true;
+  };
+  useManualSave("keyboard-lighting", { dirty, save, discard, canSave: dirty });
 
   if (
     !device ||
@@ -156,8 +236,6 @@ export function KeyboardLighting() {
     );
   }
 
-  const effectiveMode =
-    perKeyAvailable && (mode === "perKey" || !zoneAvailable) ? "perKey" : "zone";
   const zoneMode = effectiveMode === "zone" && zoneAvailable;
   const perKeyMode = effectiveMode === "perKey" && perKeyAvailable;
   const scaled = perKeyMode ? perKeyColor : scaleBrightness(color, brightness);
@@ -186,20 +264,9 @@ export function KeyboardLighting() {
     { value: "perKey", label: t("Per-Key") },
   ];
 
-  const commitBrightness = () => {
-    if (brightnessDraft !== keyboard.brightness) {
-      void call(api.setKeyboardBrightness(brightnessDraft));
-    }
-  };
-  const apply = () => {
-    const period = periodsUsed ? breathingPeriod : 0;
-    void call(api.applyLighting(ledZone, effect, scaled.r, scaled.g, scaled.b, period));
-  };
-  const applyPerKey = () => {
-    const id = Math.min(254, Math.max(1, Math.trunc(perKeyId)));
-    setPerKeyId(id);
-    void call(api.setPerKeyColor(id, perKeyColor.r, perKeyColor.g, perKeyColor.b));
-  };
+  const commitBrightness = () => {};
+  const apply = () => void saveActive();
+  const applyPerKey = () => void saveActive();
 
   return (
     <Page>

@@ -12,6 +12,7 @@ import {
 
 import { api } from "../api";
 import { categoryLabel, isMouseCategory } from "../navigation";
+import { useManualSaveController } from "../manualSave";
 import { useApp } from "../store";
 import { DeviceSwitcher } from "./DeviceSwitcher";
 import { cn, Pill } from "./ui";
@@ -19,6 +20,7 @@ import { cn, Pill } from "./ui";
 export function TopBar() {
   const { deviceName, profileName, deviceText, t } = useLanguage();
   const { state, call } = useApp();
+  const { requestGuarded } = useManualSaveController();
   const { device, devices, busy } = state;
 
   const displayModel = device
@@ -58,7 +60,9 @@ export function TopBar() {
         <DeviceSwitcher
           devices={devices}
           selectedPath={device?.path ?? null}
-          onSelect={(path) => void call(api.selectDevice(path))}
+          onSelect={(path) =>
+            requestGuarded(() => void call(api.selectDevice(path)))
+          }
         />
       ) : null}
 

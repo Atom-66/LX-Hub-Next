@@ -13,6 +13,11 @@ import { MicrophonePage } from "./pages/MicrophonePage";
 import { SensitivityPage } from "./pages/SensitivityPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { useLanguage } from "./i18n";
+import {
+  ManualSaveBar,
+  UnsavedChangesDialog,
+  useManualSaveController,
+} from "./manualSave";
 import { supportsLighting } from "./navigation";
 import { useApp } from "./store";
 
@@ -73,7 +78,37 @@ function CurrentPage() {
 export function App() {
   const { state, dispatch } = useApp();
   const { t, profileName } = useLanguage();
+  const { dirty, requestGuarded } = useManualSaveController();
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
   const previousDevice = useRef<{ path: string; slot: number; stage: number } | null>(null);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    void api
+      .onCloseRequested(() => {
+        requestGuarded(() => {
+          void api.confirmWindowClose().catch(() => {});
+        });
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!dirtyRef.current) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      disposed = true;
+      unlisten?.();
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [requestGuarded]);
 
   useEffect(() => {
     const device = state.device;
@@ -120,10 +155,14 @@ export function App() {
       <Rail
         active={state.tab}
         device={state.device}
-        onSelect={(tab) => dispatch({ type: "tab", payload: tab })}
+        onSelect={(tab) => {
+          if (tab === state.tab) return;
+          requestGuarded(() => dispatch({ type: "tab", payload: tab }));
+        }}
       />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar />
+        <ManualSaveBar />
         <UpdateBanner />
         <main className="min-h-0 flex-1 overflow-hidden">
           <Suspense fallback={null}>
@@ -132,6 +171,7 @@ export function App() {
         </main>
       </div>
       <Toast />
+      <UnsavedChangesDialog />
     </div>
   );
 }

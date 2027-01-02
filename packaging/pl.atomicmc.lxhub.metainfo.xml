@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.12.0" date="2027-01-02">
+      <description>
+        <p>Adds a consistent manual save workflow across configuration screens: a shared toolbar shows all-saved/unsaved/saved state with Save and Discard changes buttons; staged edits are applied to the device and backend only on Save, with confirmations and dirty-state reset. Unsaved changes prompt to save, discard or cancel when switching tabs, devices, profiles or closing the window. Covers sensitivity, assignments, macros, lighting, profiles, automation, equalizer, microphone, game mode and global settings.</p>
+      </description>
+    </release>
     <release version="0.11.2" date="2027-01-02">
       <description>
         <p>Adds reliable macro deletion: every Saved macros row now has a Delete button, including legacy and damaged entries; deleting stops playback, persists to macros.json, removes all matching bindings from macro-bindings.json and restores the previous button action or disables the slot on the active profile with a confirmation toast. Corrupted/incomplete macro and binding entries load tolerantly with a Damaged badge, no longer lock the library and remain deletable; stale macro actions and trigger markers without a binding are sanitized to Disabled.</p>

@@ -6,6 +6,37 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.12.0] - 2027-01-02
+
+### Added
+
+- **Manual save workflow across the whole app.** A shared toolbar beneath the
+  top bar on every screen shows **All changes saved** / **Unsaved changes** /
+  **Saved**, with **Save** and **Discard changes** buttons that activate as soon
+  as a screen has pending edits. Saving applies the staged configuration to the
+  device/backend, persists local settings and macros, shows a **Saved**
+  confirmation toast and returns the toolbar to its inactive state; discarding
+  restores the last committed state.
+- Staged manual-save support for Sensitivity/DPI (DPI value, report rate,
+  SmartShift, wheel mode, DPI stages), Assignments (actions and keyboard
+  shortcuts), Macros (editor draft and macro button bindings), Lighting/RGB
+  (mouse zones and keyboard zone/per-key controls), Profiles (create, delete,
+  copy, import, initialize, restore defaults/backup), Automation (background
+  toggle, live lighting, GSI and rule form), Equalizer, Microphone, Game Mode
+  and global Settings (language, autostart, desktop notifications).
+- Unsaved-changes confirmation dialog with **Save**, **Discard changes** and
+  **Cancel** when switching tabs, switching devices, activating another
+  profile or closing the application window with pending edits. Window close
+  requests from the compositor are now intercepted and routed through the
+  frontend guard before hiding to the tray or exiting.
+
+### Fixed
+
+- Configuration edits previously applied immediately without a consistent
+  saved/unsaved signal; some screens had local-only drafts while others wrote
+  directly to the device. All screens now share one dirty-state/save/discard
+  model.
+
 ## [0.11.2] - 2027-01-02
 
 ### Added
