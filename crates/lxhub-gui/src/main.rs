@@ -21,6 +21,7 @@ mod calibration;
 mod demo;
 mod desktop;
 mod hotplug;
+mod instance;
 mod ipc;
 mod lighting_store;
 mod macro_bindings;
@@ -31,6 +32,7 @@ mod macros;
 mod messages;
 mod profile_io;
 mod report;
+mod restart;
 mod resume;
 mod session;
 mod session_audio;
@@ -194,6 +196,30 @@ fn main() {
         return;
     }
 
+    // Update restart handoff: the freshly spawned replacement must not touch
+    // the single-instance lock, the window or `/dev/hidraw*` until the previous
+    // process has fully exited and released the device.
+    if let Some(pid) = instance::parse_wait_for_pid(std::env::args_os().skip(1)) {
+        let _ = instance::wait_for_pid_exit(pid, instance::WAIT_FOR_PID_TIMEOUT);
+    }
+    // Single-instance lock: a second launch (user double-start or the updater)
+    // focuses the running window instead of opening a duplicate "No mouse
+    // connected" window. The guard stays alive in `main` for the whole process.
+    let instance_guard = match instance::InstanceGuard::try_acquire_default() {
+        Ok(Some(guard)) => Some(Arc::new(guard)),
+        Ok(None) => {
+            if !instance::request_focus_default() {
+                eprintln!("LX-Hub-Next: another instance is already running");
+            }
+            return;
+        }
+        Err(err) => {
+            eprintln!("LX-Hub-Next: single-instance lock unavailable: {err}");
+            None
+        }
+    };
+    let instance_for_setup = instance_guard.clone();
+
     let (tx_cmd, rx_cmd) = mpsc::channel::<Command>();
     let cancel = lxhub_hidpp::CancelSignal::new();
     let shutdown_tx = tx_cmd.clone();
@@ -235,6 +261,7 @@ fn main() {
         }) as Arc<dyn Fn() + Send + Sync>
     };
     shutdown::register(cleanup_handle.clone());
+    restart::register_cleanup(cleanup_handle.clone());
 
     let asset_root = assets::cache_root();
     let app = tauri::Builder::default()
@@ -359,6 +386,16 @@ fn main() {
             }
         })
         .setup(move |app| {
+            // A second launch that lost the single-instance lock asks the
+            // primary to bring its window back (including from the tray).
+            if let Some(guard) = instance_for_setup {
+                let focus_handle = app.handle().clone();
+                guard.set_focus_handler(move || {
+                    let handle = focus_handle.clone();
+                    let show_handle = handle.clone();
+                    let _ = handle.run_on_main_thread(move || tray::show_main_window(&show_handle));
+                });
+            }
             // Build the tray; record failure so the UI can hide the feature
             // instead of reporting a false success.
             let tray_ok = tray::setup(app).is_ok();

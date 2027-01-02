@@ -85,7 +85,7 @@ pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
 }
 
 /// Restores and focuses the main window when it is hidden or minimized.
-fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
+pub(crate) fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
@@ -109,13 +109,24 @@ fn tooltip(snapshot: Option<&crate::messages::DeviceSnapshot>) -> String {
     lxhub_core::APP_NAME.into()
 }
 
+/// Queues a tray tooltip update on the main thread.
+///
+/// `TrayIcon::set_tooltip` dispatches through `run_on_main_thread_blocking`, so
+/// calling it directly from the HID++ worker thread blocks that thread until
+/// the main thread runs the task. During shutdown/restart the main thread joins
+/// the worker, which deadlocked the old process (window visible, hidraw still
+/// held). Scheduling the setter non-blocking from the main thread avoids that.
 pub fn update_tooltip<R: Runtime>(
     app: &AppHandle<R>,
     snapshot: Option<&crate::messages::DeviceSnapshot>,
 ) {
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_tooltip(Some(tooltip(snapshot)));
-    }
+    let text = tooltip(snapshot);
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(tray) = handle.tray_by_id(TRAY_ID) {
+            let _ = tray.set_tooltip(Some(text));
+        }
+    });
 }
 
 #[cfg(test)]

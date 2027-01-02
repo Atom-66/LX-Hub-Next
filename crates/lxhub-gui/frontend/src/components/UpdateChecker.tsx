@@ -56,6 +56,7 @@ export function UpdateChecker() {
   const { state } = useApp();
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  const [restarting, setRestarting] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -313,7 +314,12 @@ export function UpdateChecker() {
                   variant="ghost"
                   className="w-full"
                   icon={<RotateCw size={15} />}
-                  onClick={() => void api.restartApp()}
+                  disabled={restarting}
+                  onClick={() => {
+                    if (restarting) return;
+                    setRestarting(true);
+                    void api.restartApp().catch(() => setRestarting(false));
+                  }}
                 >
                   {t("Restart now")}
                 </Button>

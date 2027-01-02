@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.1" date="2027-01-02">
+      <description>
+        <p>Fixes the post-update restart that could leave the old process running next to the new one: the tray tooltip update no longer blocks the HID++ worker on the main thread during shutdown, and "Restart now" now spawns the replacement with --wait-for-pid, stops the worker/macro threads (releasing /dev/hidraw* and uinput) and exits through the normal event loop instead of tauri::process::restart's exit(0) from a webview callback. Adds a single-instance lock and focus socket so a second launch waits for the old PID during updates or focuses the running window instead of opening another "No mouse connected" window, with unit and cross-process regression tests for the restart handover.</p>
+      </description>
+    </release>
     <release version="0.18.0" date="2027-01-02">
       <description>
         <p>Complete per-key keyboard lighting: HID++ 0x8081 zone discovery and chunked single-value frames under 0x8071 software control, legacy 0x8080 fallback, and persisted per-key colors.</p>

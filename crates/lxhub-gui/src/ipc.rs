@@ -187,7 +187,7 @@ pub fn rollback_update(
     if status.phase == "installed_restart_required" {
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(800));
-            app.restart();
+            crate::restart::request_restart(app);
         });
     }
     status
@@ -211,7 +211,7 @@ pub fn set_update_preferences(
 /// Restarts the application after an update was installed.
 #[tauri::command]
 pub fn restart_app(app: tauri::AppHandle) {
-    app.restart();
+    crate::restart::request_restart(app);
 }
 
 /// Sends one localized freedesktop desktop notification without blocking.

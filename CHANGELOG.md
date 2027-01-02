@@ -6,6 +6,39 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.18.1] - 2027-01-02
+
+### Fixed
+
+- **Restart after an update no longer opens two windows / loses the mouse** —
+  `AppHandle::restart()` spawned the new binary before the old process released
+  `/dev/hidraw*` and then called `exit(0)` from inside the webview IPC callback.
+  The new version could not open the exclusive hidraw handle ("No mouse
+  connected"), and shutdown could deadlock because a worker-thread tray tooltip
+  update (`TrayIcon::set_tooltip` uses `run_on_main_thread_blocking`) was waiting
+  for the main thread while the main thread waited to join the worker. "Restart
+  now" (and rollback restart) now uses a coordinated handoff: the replacement is
+  launched with the internal `--wait-for-pid <pid>` flag, the old process then
+  stops its worker and macro threads (closing hidraw/uinput/PipeWire resources)
+  and leaves through the normal event loop exit. If the replacement cannot be
+  spawned, the running instance keeps its resources and shows a toast.
+- **Tray tooltip updates are scheduled on the main thread** instead of calling
+  the blocking tray setter from the HID++ worker thread, so shutdown/restart can
+  always join the worker.
+- **Single-instance lock and focus handover** — `lxhub-gui` takes an exclusive
+  `flock` on `lxhub-gui.lock` and listens on a `lxhub-gui.sock` focus socket in
+  `$XDG_RUNTIME_DIR/lx-hub` (fallback `$XDG_CONFIG_HOME/lx-hub`). A second launch
+  focuses the running window (restoring it from the tray) and exits without
+  creating a second window or opening the device; the update replacement waits
+  for the previous PID to exit before acquiring the lock. The "Restart now"
+  button ignores repeated clicks while a restart is in flight.
+- **Regression tests** — new `instance` unit tests cover lock exclusivity and
+  release, focus forwarding (including a request arriving before the handler is
+  registered), zombie-aware PID waiting, `--wait-for-pid` argument handover,
+  restart handoff ordering (replacement launched before the exclusive device is
+  released; failed launch keeps the old resources) and a cross-process test where
+  the replacement waits for the old PID before taking the fake device handle.
+
 ## [0.18.0] - 2027-01-02
 
 ### Added
