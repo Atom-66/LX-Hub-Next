@@ -685,6 +685,18 @@ impl Worker {
             Command::SetKeyboardBrightness(brightness) => {
                 self.with_session(None, |session| session.set_keyboard_brightness(brightness))
             }
+            Command::SetKeyboardBacklightMode(automatic) => self.with_session(None, |session| {
+                session.set_keyboard_backlight_mode(automatic)
+            }),
+            Command::SetKeyboardBacklightPowerSave(enabled) => self.with_session(None, |session| {
+                session.set_keyboard_backlight_power_save(enabled)
+            }),
+            Command::SetKeyboardBacklightDuration(seconds) => self.with_session(None, |session| {
+                session.set_keyboard_backlight_duration(seconds)
+            }),
+            Command::SetBrightness(percent) => {
+                self.with_session(None, |session| session.set_hardware_brightness(percent))
+            }
             Command::RefreshProfiles => self.refresh_profiles(),
             Command::Backup(path) => self.backup(&path),
             Command::Restore(path) => self.restore(&path),

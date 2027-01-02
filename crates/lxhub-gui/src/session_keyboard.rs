@@ -3,6 +3,8 @@
 
 use lxhub_core::{DeviceCapabilities, KeyboardCapabilities};
 use lxhub_devices::MouseDescriptor;
+use lxhub_hidpp::features::backlight::{Backlight, BacklightState};
+use lxhub_hidpp::features::brightness_control::BrightnessControl;
 use lxhub_hidpp::features::color_led::ColorLedEffects;
 use lxhub_hidpp::features::g_keys::GKey;
 use lxhub_hidpp::features::game_mode::GameMode;
@@ -58,7 +60,7 @@ pub(crate) fn probe_keyboard_capabilities(
     let has_g_keys = device.has_feature(GKey::FEATURE_ID);
     let has_led = device.has_feature(ColorLedEffects::FEATURE_ID);
     let has_rgb_effects = device.has_feature(RgbEffects::FEATURE_ID);
-    let has_backlight = device.has_backlight_control();
+    let has_backlight = device.has_feature(Backlight::FEATURE_ID);
 
     let rgb_zones = if has_rgb_effects {
         device.rgb_zone_count().ok().filter(|count| *count > 0)
@@ -83,6 +85,7 @@ pub(crate) fn probe_keyboard_capabilities(
     // boards that expose no feature table to probe).
     caps.rgb_zones = rgb_zones.unwrap_or(0);
     caps.has_battery = has_battery;
+    caps.has_brightness_control = device.has_feature(BrightnessControl::FEATURE_ID);
     let keyboard = caps
         .keyboard
         .get_or_insert_with(KeyboardCapabilities::default);
@@ -98,7 +101,6 @@ pub(crate) fn apply_keyboard_state(
     snapshot: &mut DeviceSnapshot,
 ) {
     let has_game_mode = device.has_feature(GameMode::FEATURE_ID);
-    let has_led = device.has_feature(ColorLedEffects::FEATURE_ID);
     let g_key_count = snapshot
         .capabilities
         .keyboard()
@@ -114,12 +116,16 @@ pub(crate) fn apply_keyboard_state(
     } else {
         false
     };
-    let brightness = if has_led || device.has_feature(lxhub_hidpp::features::Backlight::FEATURE_ID)
-    {
-        device.keyboard_brightness().ok().flatten().unwrap_or(0)
+    let backlight = if device.has_feature(Backlight::FEATURE_ID) {
+        device.keyboard_backlight_state().ok().flatten()
     } else {
-        0
+        None
     };
+    let brightness = backlight
+        .as_ref()
+        .map(|state| backlight_percentage(state.current_level, state.nb_levels))
+        .unwrap_or_else(|| device.keyboard_brightness().ok().flatten().unwrap_or(0));
+    let backlight_snapshot = backlight.as_ref().map(backlight_state_snapshot);
     let g_key_states = (0..g_key_count)
         .map(|key| device.g_key_state(key).unwrap_or(false))
         .collect();
@@ -137,9 +143,38 @@ pub(crate) fn apply_keyboard_state(
 
     snapshot.game_mode = game_mode;
     snapshot.keyboard_brightness = brightness;
+    snapshot.keyboard_backlight = backlight_snapshot;
+    snapshot.hardware_brightness = device.hardware_brightness().ok().flatten().unwrap_or(0);
     snapshot.g_key_states = g_key_states;
     snapshot.m_key_count = m_key_count;
     snapshot.m_key_states = m_key_states;
+}
+
+/// Reads hardware brightness (0x8040) as a 0..=100 percentage, or `0` when
+/// the device does not expose the feature or the read fails.
+pub(crate) fn read_hardware_brightness(device: &mut HidppDevice<HidrawTransport>) -> u8 {
+    device.hardware_brightness().ok().flatten().unwrap_or(0)
+}
+
+/// Projects a 0x1982 [`BacklightState`] into the snapshot DTO.
+pub(crate) fn backlight_state_snapshot(state: &BacklightState) -> crate::messages::KeyboardBacklightState {
+    crate::messages::KeyboardBacklightState {
+        enabled: state.enabled,
+        mode: state.mode.as_u8(),
+        status: state.status,
+        nb_levels: state.nb_levels,
+        level: state.current_level,
+        power_save: state.power_save,
+        supports_automatic: state.supports_automatic,
+        supports_level: state.supports_level,
+        supports_power_save: state.supports_power_save,
+        supports_duration: state.supports_duration,
+        duration_seconds: state.duration_seconds.unwrap_or(0),
+    }
+}
+
+fn backlight_percentage(level: u8, nb_levels: u8) -> u8 {
+    lxhub_hidpp::features::backlight::level_to_percentage(level, nb_levels)
 }
 
 /// Builds a keyboard session from the opened device (if any) and resolved capabilities.

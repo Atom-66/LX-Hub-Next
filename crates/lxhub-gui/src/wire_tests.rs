@@ -66,6 +66,25 @@ struct EmuState {
     rgb_sw_events: u8,
     rgb_writes: Vec<[u8; 16]>,
     rgb_sw_writes: Vec<[u8; 16]>,
+    rgb_sw_echo_corrupt: bool,
+    rgb_power_mode: u8,
+    rgb_power_mode_config: [u8; 7],
+    rgb_power_mode_writes: Vec<u8>,
+    rgb_power_shutdowns: usize,
+    // DeviceInformation (0x0003)
+    unit_feature_enabled: bool,
+    unit_id: [u8; 4],
+    // BrightnessControl (0x8040)
+    brightness_enabled: bool,
+    brightness_min: u16,
+    brightness_max: u16,
+    brightness_steps: u16,
+    brightness_current: u16,
+    brightness_capabilities: u8,
+    brightness_illumination: bool,
+    brightness_ignores_set: bool,
+    brightness_writes: Vec<u16>,
+    brightness_illumination_writes: Vec<bool>,
     // ColorLedEffects (0x8070)
     led_enabled: bool,
     led_zones: u8,
@@ -73,8 +92,16 @@ struct EmuState {
     led_writes: Vec<[u8; 16]>,
     // Backlight2 (0x1982)
     backlight_enabled: bool,
+    backlight_version: u8,
     backlight_levels: u8,
     backlight_level: u8,
+    backlight_config_enabled: bool,
+    backlight_options_low: u8,
+    backlight_capabilities: u8,
+    backlight_effect_list: u16,
+    backlight_durations: [u8; 8],
+    backlight_status: u8,
+    backlight_ignores_level: bool,
     backlight_config_writes: Vec<[u8; 16]>,
     // DPI feature (0x2201 AdjustableDpi or 0x2202 ExtendedAdjustableDpi)
     dpi_extended: bool,
@@ -111,6 +138,9 @@ impl EmuState {
             entries.push((index, id, version));
         };
         push(0x0001, 0);
+        if self.unit_feature_enabled {
+            push(0x0003, 1);
+        }
         push(0x8100, 0);
         if self.reprog_enabled {
             push(0x1b04, 0);
@@ -118,11 +148,14 @@ impl EmuState {
         if self.rgb_enabled {
             push(0x8071, 0);
         }
+        if self.brightness_enabled {
+            push(0x8040, 2);
+        }
         if self.led_enabled {
             push(0x8070, 1);
         }
         if self.backlight_enabled {
-            push(0x1982, 3);
+            push(0x1982, self.backlight_version);
         }
         if self.dpi_adjustable {
             push(0x2201, 2);
@@ -296,6 +329,8 @@ fn handle_request(
     let onboard_index = state.feature_index(0x8100).unwrap_or(0);
     let reprog_index = state.feature_index(0x1b04);
     let rgb_index = state.feature_index(0x8071);
+    let unit_index = state.feature_index(0x0003);
+    let brightness_index = state.feature_index(0x8040);
     let led_index = state.feature_index(0x8070);
     let backlight_index = state.feature_index(0x1982);
     let dpi_extended_index = state.feature_index(0x2202);
@@ -336,6 +371,16 @@ fn handle_request(
     }
     if request.feature_index == onboard_index {
         return handle_onboard(state, staging, request, params);
+    }
+    if Some(request.feature_index) == unit_index {
+        // DeviceInformation (0x0003) getDeviceInfo
+        let mut row = [0u8; 16];
+        row[0] = 1;
+        row[1..5].copy_from_slice(&state.unit_id);
+        return Ok(row.to_vec());
+    }
+    if Some(request.feature_index) == brightness_index {
+        return handle_brightness(state, request, params);
     }
     if Some(request.feature_index) == reprog_index {
         return handle_reprog(state, request, params);
@@ -646,8 +691,70 @@ fn handle_rgb(state: &mut EmuState, request: &Report, params: &[u8]) -> Result<V
                 state.rgb_sw_writes.push(raw);
                 state.rgb_sw_control = params[1];
                 state.rgb_sw_events = params[2];
+                if state.rgb_sw_echo_corrupt && params[1] & 1 == 1 {
+                    // Firmware applied the claim but the echo carries stale flags.
+                    Ok(vec![1, 0x00, params[2]])
+                } else {
+                    Ok(vec![params[0], params[1], params[2]])
+                }
+            }
+        }
+        // 7 power-mode config
+        7 => {
+            if params[0] == 0 {
+                Ok(state.rgb_power_mode_config.to_vec())
+            } else {
+                let mut raw = [0u8; 16];
+                raw.copy_from_slice(&params[..16]);
+                state.rgb_power_mode_config.copy_from_slice(&raw[..7]);
+                state.rgb_power_mode_writes.push(7);
                 Ok(vec![])
             }
+        }
+        // 8 power mode
+        8 => {
+            if params[0] == 0 {
+                Ok(vec![0, state.rgb_power_mode, 0])
+            } else {
+                state.rgb_power_mode = params[1];
+                state.rgb_power_mode_writes.push(8);
+                Ok(vec![])
+            }
+        }
+        // 9 shutdown
+        9 => {
+            state.rgb_power_shutdowns += 1;
+            Ok(vec![])
+        }
+        _ => Err(2),
+    }
+}
+
+fn handle_brightness(state: &mut EmuState, request: &Report, params: &[u8]) -> Result<Vec<u8>, u8> {
+    match request.function_id() {
+        0 => {
+            let mut row = [0u8; 16];
+            row[0..2].copy_from_slice(&state.brightness_max.to_be_bytes());
+            row[2] = (state.brightness_steps & 0xFF) as u8;
+            row[3] = state.brightness_capabilities;
+            row[4..6].copy_from_slice(&state.brightness_min.to_be_bytes());
+            row[6] = (state.brightness_steps >> 8) as u8;
+            Ok(row.to_vec())
+        }
+        1 => Ok(state.brightness_current.to_be_bytes().to_vec()),
+        2 => {
+            let value = u16::from_be_bytes([params[0], params[1]]);
+            state.brightness_writes.push(value);
+            if !state.brightness_ignores_set {
+                state.brightness_current = value;
+            }
+            Ok(vec![])
+        }
+        3 => Ok(vec![u8::from(state.brightness_illumination)]),
+        4 => {
+            state.brightness_illumination = params[0] & 1 != 0;
+            state.brightness_illumination_writes.push(state.brightness_illumination);
+            Ok(vec![])
         }
         _ => Err(2),
     }
@@ -700,22 +807,35 @@ fn handle_backlight(state: &mut EmuState, request: &Report, params: &[u8]) -> Re
     match request.function_id() {
         0 => {
             let mut row = [0u8; 16];
-            row[0] = 1;
-            row[1] = (3 << 3) | 1; // PermanentManual, wow enabled
-            row[2] = ((1u16 << 11 | 1u16 << 13) >> 8) as u8; // auto + permanent manual supported
-            row[3] = 0x01;
+            row[0] = u8::from(state.backlight_config_enabled);
+            row[1] = state.backlight_options_low;
+            row[2] = state.backlight_capabilities;
+            row[3..5].copy_from_slice(&state.backlight_effect_list.to_le_bytes());
             row[5] = state.backlight_level;
-            row[6..14].copy_from_slice(&[1, 0, 2, 0, 3, 0, 5, 4]);
+            row[6..14].copy_from_slice(&state.backlight_durations);
             Ok(row.to_vec())
         }
         1 => {
             let mut raw = [0u8; 16];
             raw.copy_from_slice(&params[..16]);
-            state.backlight_level = raw[3];
+            state.backlight_config_enabled = raw[0] & 1 != 0;
+            state.backlight_options_low = raw[1];
+            if raw[2] != 0xFF {
+                state.backlight_effect_list = (state.backlight_effect_list & 0xFF00) | u16::from(raw[2]);
+            }
+            if !state.backlight_ignores_level {
+                state.backlight_level = raw[3];
+            }
+            state.backlight_durations.copy_from_slice(&raw[4..12]);
             state.backlight_config_writes.push(raw);
             Ok(vec![])
         }
-        2 => Ok(vec![state.backlight_levels, state.backlight_level, 5, 0]),
+        2 => Ok(vec![
+            state.backlight_levels,
+            state.backlight_level,
+            state.backlight_status,
+            0,
+        ]),
         3 => Ok(vec![]),
         _ => Err(2),
     }
@@ -1065,13 +1185,38 @@ fn blank_state(format: u8, reprog_enabled: bool) -> EmuState {
         rgb_sw_events: 0,
         rgb_writes: Vec::new(),
         rgb_sw_writes: Vec::new(),
+        rgb_sw_echo_corrupt: false,
+        rgb_power_mode: 1,
+        rgb_power_mode_config: [0, 0, 3, 0, 60, 0, 120],
+        rgb_power_mode_writes: Vec::new(),
+        rgb_power_shutdowns: 0,
+        unit_feature_enabled: true,
+        unit_id: [0x11, 0x22, 0x33, 0x44],
+        brightness_enabled: false,
+        brightness_min: 0,
+        brightness_max: 1000,
+        brightness_steps: 10,
+        brightness_current: 500,
+        brightness_capabilities: 0b0101,
+        brightness_illumination: true,
+        brightness_ignores_set: false,
+        brightness_writes: Vec::new(),
+        brightness_illumination_writes: Vec::new(),
         led_enabled: false,
         led_zones: 0,
         led_effects: Vec::new(),
         led_writes: Vec::new(),
         backlight_enabled: false,
+        backlight_version: 3,
         backlight_levels: 0,
         backlight_level: 0,
+        backlight_config_enabled: true,
+        backlight_options_low: (3 << 3) | 1,
+        backlight_capabilities: 0x28,
+        backlight_effect_list: 1,
+        backlight_durations: [1, 0, 2, 0, 3, 0, 5, 4],
+        backlight_status: 5,
+        backlight_ignores_level: false,
         backlight_config_writes: Vec::new(),
         dpi_extended: false,
         dpi_adjustable: false,
@@ -2217,7 +2362,10 @@ fn color_led_lighting_and_backlight_are_safe_and_persist() {
         // Backlight brightness writes PermanentManual + mapped level via 0x1982.
         let mut session = session;
         session.set_keyboard_brightness(50).unwrap();
-        assert_eq!(session.snapshot.keyboard_brightness, 50);
+        assert_eq!(
+            session.snapshot.keyboard_brightness, 67,
+            "readback level 2 of 4 levels is 67%"
+        );
         {
             let st = device.state();
             let raw = *st.backlight_config_writes.last().unwrap();
@@ -3161,5 +3309,468 @@ fn keyboard_per_key_0x8080_rejected_raw_frame_skips_commit() {
             "a rejected frame must prevent the commit"
         );
         assert!(session.snapshot.per_key_colors.is_empty());
+    });
+}
+
+// ---------------------------------------------------------------------------
+// RGB lease UnitId, pacing, BrightnessControl (0x8040), backlight 0x1982
+// ---------------------------------------------------------------------------
+
+#[test]
+fn rgb_8071_unit_id_blocks_release_to_replacement_device() {
+    with_lighting_config(|| {
+        let mut state = blank_state(5, false);
+        state.rgb_enabled = true;
+        state.rgb_clusters = 1;
+        state.rgb_effects = vec![1, 10, 3];
+        state.rgb_sw_control = 0x82;
+        state.rgb_sw_events = 0x01;
+        let mut device = PtyDevice::new(state, 5, false);
+        let mut session = reopen_session(&mut device);
+
+        session.apply_lighting(0, 1, (10, 20, 30), 100, 0).unwrap();
+        assert_eq!(device.state().rgb_sw_control, 0x83);
+        assert_eq!(device.state().rgb_sw_writes.len(), 1);
+
+        // A different unit is now paired into the same route/slot.
+        {
+            let mut st = device.state();
+            st.unit_id = [0xAA, 0xBB, 0xCC, 0xDD];
+            st.rgb_sw_control = 0x92;
+        }
+        let writes_before = device.state().rgb_sw_writes.len();
+        drop(session);
+        {
+            let st = device.state();
+            assert_eq!(
+                st.rgb_sw_writes.len(),
+                writes_before,
+                "release must not be sent to the replacement device"
+            );
+            assert_eq!(st.rgb_sw_control, 0x92, "foreign device control untouched");
+        }
+
+        // Reopening restores saved lighting by claiming control for the new unit.
+        let session = reopen_session(&mut device);
+        {
+            let st = device.state();
+            assert_eq!(st.rgb_sw_control, 0x93, "claim on the new unit");
+            assert_eq!(&st.rgb_sw_writes.last().unwrap()[..3], &[1, 0x93, 0x01]);
+        }
+        drop(session);
+        assert_eq!(device.state().rgb_sw_control, 0x92);
+    });
+}
+
+#[test]
+fn rgb_8071_write_after_device_swap_replaces_lease() {
+    with_lighting_config(|| {
+        let mut state = blank_state(5, false);
+        state.rgb_enabled = true;
+        state.rgb_clusters = 1;
+        state.rgb_effects = vec![1, 10, 3];
+        state.rgb_sw_control = 0x82;
+        state.rgb_sw_events = 0x01;
+        let mut device = PtyDevice::new(state, 5, false);
+        let mut session = reopen_session(&mut device);
+
+        session.apply_lighting(0, 1, (10, 20, 30), 100, 0).unwrap();
+        assert_eq!(device.state().rgb_sw_control, 0x83);
+
+        // Swap the unit under the still-open session.
+        {
+            let mut st = device.state();
+            st.unit_id = [1, 2, 3, 5];
+            st.rgb_sw_control = 0x92;
+        }
+        session.apply_lighting(0, 1, (40, 50, 60), 100, 0).unwrap();
+        {
+            let st = device.state();
+            assert_eq!(st.rgb_sw_control, 0x93, "fresh claim on the new unit");
+            let writes = &st.rgb_sw_writes;
+            assert_eq!(writes.len(), 2);
+            assert_eq!(&writes[1][..3], &[1, 0x93, 0x01]);
+            let last = st.rgb_writes.last().unwrap();
+            assert_eq!(&last[2..5], &[40, 50, 60]);
+            assert_eq!(last[12] & 0b1100, 0, "full-power effect target");
+        }
+        drop(session);
+        assert_eq!(
+            device.state().rgb_sw_control,
+            0x92,
+            "lease released to the new unit only"
+        );
+    });
+}
+
+#[test]
+fn rgb_8071_claim_echo_mismatch_rolls_back_and_leaves_no_lease() {
+    with_lighting_config(|| {
+        let mut state = blank_state(5, false);
+        state.rgb_enabled = true;
+        state.rgb_clusters = 1;
+        state.rgb_effects = vec![1, 10, 3];
+        state.rgb_sw_control = 0x82;
+        state.rgb_sw_events = 0x01;
+        state.rgb_sw_echo_corrupt = true;
+        let mut device = PtyDevice::new(state, 5, false);
+        let mut session = reopen_session(&mut device);
+
+        let err = session.apply_lighting(0, 1, (1, 2, 3), 100, 0).unwrap_err();
+        assert!(err.contains("did not echo"), "{err}");
+        {
+            let st = device.state();
+            assert_eq!(st.rgb_sw_control, 0x82, "previous flags restored");
+            assert!(st.rgb_writes.is_empty(), "no effect written");
+            let writes: Vec<_> = st
+                .rgb_sw_writes
+                .iter()
+                .map(|raw| [raw[0], raw[1], raw[2]])
+                .collect();
+            assert_eq!(writes, vec![[1, 0x83, 0x01], [1, 0x82, 0x01]]);
+        }
+        let before_drop = device.state().rgb_sw_writes.len();
+        drop(session);
+        assert_eq!(
+            device.state().rgb_sw_writes.len(),
+            before_drop,
+            "no stale lease released on drop"
+        );
+    });
+}
+
+#[test]
+fn rgb_8071_multi_zone_live_frame_is_paced_and_uses_full_power() {
+    with_lighting_config(|| {
+        let mut state = blank_state(5, false);
+        state.rgb_enabled = true;
+        state.rgb_clusters = 3;
+        state.rgb_effects = vec![1, 10, 3];
+        state.rgb_sw_control = 0x82;
+        state.rgb_sw_events = 0x01;
+        let mut device = PtyDevice::new(state, 5, false);
+        let mut session = reopen_session(&mut device);
+
+        assert_eq!(session.snapshot.capabilities.rgb_zones, 3);
+        assert_eq!(session.snapshot.lighting.len(), 3);
+        let colors = [
+            lxhub_core::RgbColor::new(1, 2, 3),
+            lxhub_core::RgbColor::new(4, 5, 6),
+            lxhub_core::RgbColor::new(7, 8, 9),
+        ];
+        let started = std::time::Instant::now();
+        session.apply_live_frame(&colors).unwrap();
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed >= std::time::Duration::from_millis(15),
+            "3 zones pace two 8 ms gaps, took {elapsed:?}"
+        );
+        {
+            let st = device.state();
+            assert_eq!(st.rgb_writes.len(), 3);
+            for (index, color) in colors.iter().enumerate() {
+                let raw = st.rgb_writes[index];
+                assert_eq!(raw[0], index as u8);
+                assert_eq!(&raw[2..5], &[color.r, color.g, color.b]);
+                assert_eq!(raw[12] & 0b1100, 0, "PowerModeTarget::FullPower");
+            }
+        }
+        drop(session);
+        assert_eq!(device.state().rgb_sw_control, 0x82);
+    });
+}
+
+#[test]
+fn rgb_8071_power_mode_config_and_shutdown_wire_commands() {
+    let mut state = blank_state(5, false);
+    state.rgb_enabled = true;
+    state.rgb_clusters = 1;
+    state.rgb_effects = vec![1];
+    state.rgb_sw_control = 0x82;
+    let mut device = PtyDevice::new(state, 5, false);
+    let mut session = reopen_session(&mut device);
+    {
+        let dev = session.hidpp().unwrap();
+        let config = dev.rgb_power_mode_config().unwrap();
+        assert_eq!(config.flags, 3);
+        assert_eq!(config.no_activity_timeout_to_power_save, 60);
+        assert_eq!(config.no_activity_timeout_to_off, 120);
+        assert_eq!(
+            dev.rgb_power_mode().unwrap(),
+            lxhub_hidpp::features::rgb_effects::RgbPowerMode::FullRgb
+        );
+        dev.set_rgb_power_mode(lxhub_hidpp::features::rgb_effects::RgbPowerMode::PowerSave)
+            .unwrap();
+        dev.set_rgb_power_mode_config(
+            &lxhub_hidpp::features::rgb_effects::RgbPowerModeConfig {
+                flags: 1,
+                no_activity_timeout_to_power_save: 30,
+                no_activity_timeout_to_off: 90,
+            },
+        )
+        .unwrap();
+        dev.rgb_shutdown().unwrap();
+    }
+    {
+        let st = device.state();
+        assert_eq!(st.rgb_power_mode, 2);
+        assert_eq!(&st.rgb_power_mode_config[..7], &[1, 0, 1, 0, 30, 0, 90]);
+        assert_eq!(st.rgb_power_shutdowns, 1);
+    }
+    drop(session);
+}
+
+#[test]
+fn backlight_v3_supports_levels_modes_power_save_and_timers_without_rgb() {
+    with_lighting_config(|| {
+        let mut state = blank_state(5, false);
+        state.backlight_enabled = true;
+        state.backlight_levels = 8;
+        state.backlight_level = 4;
+        // Unmodelled option bits (5..=7) plus the wow bit, PermanentManual.
+        state.backlight_options_low = 0b1110_0000 | (3 << 3) | 1;
+        state.backlight_capabilities = 0x2C; // auto + perm manual + power save
+        let mut device = PtyDevice::new(state, 5, false);
+        let mut session = open_keyboard_device(&mut device, 0xc342, false);
+
+        // Backlight-only keyboard: no RGB zones at all.
+        assert_eq!(session.snapshot.capabilities.rgb_zones, 0);
+        assert!(!session.snapshot.capabilities.supports_rgb());
+        let keyboard = session.snapshot.capabilities.keyboard().unwrap();
+        assert!(keyboard.has_backlight);
+        let backlight = session.snapshot.keyboard_backlight.unwrap();
+        assert!(backlight.enabled);
+        assert_eq!(backlight.mode, 3);
+        assert_eq!(backlight.nb_levels, 8);
+        assert_eq!(backlight.level, 4);
+        assert_eq!(backlight.duration_seconds, 5);
+        assert!(backlight.supports_automatic);
+        assert!(backlight.supports_level);
+        assert!(backlight.supports_power_save);
+        assert!(backlight.supports_duration);
+        assert_eq!(session.snapshot.keyboard_brightness, 57);
+
+        // Brightness works without any RGB feature and preserves unknown bits.
+        session.set_keyboard_brightness(50).unwrap();
+        assert_eq!(session.snapshot.keyboard_brightness, 57);
+        {
+            let st = device.state();
+            let raw = *st.backlight_config_writes.last().unwrap();
+            assert_eq!(raw[0], 1);
+            assert_eq!(
+                raw[1],
+                0b1110_0000 | (3 << 3) | 1,
+                "unmodelled bits, mode and wow preserved"
+            );
+            assert_eq!(raw[2], 0xFF);
+            assert_eq!(raw[3], 4, "50% of 8 levels -> level 4");
+            assert_eq!(&raw[4..12], &[1, 0, 2, 0, 3, 0, 5, 4]);
+        }
+
+        // Automatic mode flips the mode bits only.
+        session.set_keyboard_backlight_mode(true).unwrap();
+        {
+            let st = device.state();
+            let raw = *st.backlight_config_writes.last().unwrap();
+            assert_eq!(raw[1], 0b1110_0000 | (1 << 3) | 1);
+            assert_eq!(raw[3], 4, "level preserved");
+            assert_eq!(session.snapshot.keyboard_backlight.unwrap().mode, 1);
+        }
+
+        // Power save toggles only its own option bit.
+        session.set_keyboard_backlight_power_save(true).unwrap();
+        {
+            let st = device.state();
+            let raw = *st.backlight_config_writes.last().unwrap();
+            assert_eq!(raw[1], 0b1110_0100 | (1 << 3) | 1);
+            assert!(session.snapshot.keyboard_backlight.unwrap().power_save);
+        }
+        session.set_keyboard_backlight_power_save(false).unwrap();
+        assert_eq!(
+            device.state().backlight_config_writes.last().unwrap()[1],
+            0b1110_0000 | (1 << 3) | 1
+        );
+
+        // Durations set both inactivity fades and preserve powered/fourth.
+        session.set_keyboard_backlight_duration(15).unwrap();
+        {
+            let st = device.state();
+            let raw = *st.backlight_config_writes.last().unwrap();
+            assert_eq!(&raw[4..8], &[3, 0, 3, 0]);
+            assert_eq!(&raw[8..12], &[3, 0, 5, 4]);
+            let backlight = session.snapshot.keyboard_backlight.unwrap();
+            assert_eq!(backlight.duration_seconds, 15);
+            assert_eq!(backlight.mode, 1, "duration change keeps the mode");
+        }
+
+        // Manual mode freezes the level the keyboard reports right now.
+        session.set_keyboard_backlight_mode(false).unwrap();
+        {
+            let st = device.state();
+            let raw = *st.backlight_config_writes.last().unwrap();
+            assert_eq!(raw[1], 0b1110_0000 | (3 << 3) | 1);
+            assert_eq!(raw[3], 4);
+            let backlight = session.snapshot.keyboard_backlight.unwrap();
+            assert_eq!(backlight.mode, 3);
+            assert_eq!(backlight.level, 4);
+        }
+        drop(session);
+
+        // State survives reconnect/readback.
+        let session = open_keyboard_device(&mut device, 0xc342, false);
+        let backlight = session.snapshot.keyboard_backlight.unwrap();
+        assert_eq!(backlight.mode, 3);
+        assert!(!backlight.power_save);
+        assert_eq!(backlight.duration_seconds, 15);
+        assert_eq!(backlight.level, 4);
+    });
+}
+
+#[test]
+fn backlight_rejects_level_and_timers_below_version_3_and_reports_readback() {
+    with_lighting_config(|| {
+        let mut state = blank_state(5, false);
+        state.backlight_enabled = true;
+        state.backlight_version = 2;
+        state.backlight_levels = 8;
+        state.backlight_level = 4;
+        state.backlight_options_low = (1 << 3) | 0b1110_0001;
+        state.backlight_capabilities = 0x28; // auto + perm manual
+        let mut device = PtyDevice::new(state, 5, false);
+        let mut session = open_keyboard_device(&mut device, 0xc342, false);
+        let backlight = session.snapshot.keyboard_backlight.unwrap();
+        assert!(backlight.supports_automatic);
+        assert!(!backlight.supports_level);
+        assert!(!backlight.supports_power_save);
+        assert!(!backlight.supports_duration);
+        assert_eq!(backlight.duration_seconds, 0);
+
+        let err = session.set_keyboard_brightness(50).unwrap_err();
+        assert!(err.contains("does not expose a software backlight level"), "{err}");
+        let err = session.set_keyboard_backlight_duration(15).unwrap_err();
+        assert!(err.contains("not supported"), "{err}");
+        let err = session.set_keyboard_backlight_power_save(true).unwrap_err();
+        assert!(err.contains("not supported"), "{err}");
+        assert!(
+            device.state().backlight_config_writes.is_empty(),
+            "rejected changes send no writes"
+        );
+        // Modes are still writable on a version-2 keyboard that supports them.
+        session.set_keyboard_backlight_mode(true).unwrap();
+        assert_eq!(
+            device.state().backlight_config_writes.len(),
+            1,
+            "mode change writes once"
+        );
+        assert_eq!(
+            device.state().backlight_config_writes[0][1] & 0x18,
+            1 << 3,
+            "Automatic mode bits"
+        );
+        drop(session);
+
+        // A keyboard that acknowledges but ignores the level is reported.
+        let mut state = blank_state(5, false);
+        state.backlight_enabled = true;
+        state.backlight_levels = 8;
+        state.backlight_level = 2;
+        state.backlight_options_low = (3 << 3) | 1;
+        state.backlight_capabilities = 0x28;
+        state.backlight_ignores_level = true;
+        let mut device = PtyDevice::new(state, 5, false);
+        let mut session = open_keyboard_device(&mut device, 0xc342, false);
+        let err = session.set_keyboard_brightness(100).unwrap_err();
+        assert!(err.contains("did not stick"), "{err}");
+        assert_eq!(
+            session.snapshot.keyboard_backlight.unwrap().level,
+            2,
+            "snapshot keeps the readback state after a failed write"
+        );
+        assert_eq!(device.state().backlight_config_writes.len(), 1);
+        drop(session);
+
+        // Capability bits disable automatic mode and power saving.
+        let mut state = blank_state(5, false);
+        state.backlight_enabled = true;
+        state.backlight_levels = 8;
+        state.backlight_level = 2;
+        state.backlight_options_low = (3 << 3) | 1;
+        state.backlight_capabilities = 0x20; // permanent manual only
+        let mut device = PtyDevice::new(state, 5, false);
+        let mut session = open_keyboard_device(&mut device, 0xc342, false);
+        let backlight = session.snapshot.keyboard_backlight.unwrap();
+        assert!(!backlight.supports_automatic);
+        assert!(backlight.supports_level);
+        assert!(session.set_keyboard_backlight_mode(true).is_err());
+        assert!(session.set_keyboard_backlight_power_save(true).is_err());
+        assert!(device.state().backlight_config_writes.is_empty());
+        drop(session);
+    });
+}
+
+#[test]
+fn brightness_control_0x8040_drives_lighting_and_persists_across_restart() {
+    with_lighting_config(|| {
+        let mut state = blank_state(5, false);
+        state.rgb_enabled = true;
+        state.rgb_clusters = 1;
+        state.rgb_effects = vec![1, 10, 3];
+        state.rgb_sw_control = 0x82;
+        state.rgb_sw_events = 0x01;
+        state.brightness_enabled = true;
+        state.brightness_min = 10;
+        state.brightness_max = 1010;
+        state.brightness_steps = 0x0010;
+        state.brightness_current = 510;
+        state.brightness_capabilities = 0b0101;
+        state.brightness_illumination = true;
+        let mut device = PtyDevice::new(state, 5, false);
+        let mut session = reopen_session(&mut device);
+
+        assert!(session.snapshot.capabilities.has_brightness_control);
+        assert_eq!(session.snapshot.hardware_brightness, 50);
+
+        session.set_hardware_brightness(40).unwrap();
+        assert_eq!(device.state().brightness_current, 410);
+        assert_eq!(session.snapshot.hardware_brightness, 40);
+
+        // Applying lighting writes brightness hardware-side and sends the
+        // unscaled colour (no RGB scaling fallback).
+        session.apply_lighting(0, 1, (200, 100, 50), 40, 0).unwrap();
+        {
+            let st = device.state();
+            assert_eq!(st.brightness_current, 410);
+            let raw = *st.rgb_writes.last().unwrap();
+            assert_eq!(&raw[2..5], &[200, 100, 50], "colour written unscaled");
+            assert_eq!(raw[12] & 0b1100, 0, "full-power target");
+        }
+        assert_eq!(session.snapshot.lighting[0].setting.brightness, 40);
+        assert_eq!(session.snapshot.hardware_brightness, 40);
+
+        {
+            let dev = session.hidpp().unwrap();
+            assert!(dev.illumination().unwrap());
+            dev.set_illumination(false).unwrap();
+        }
+        assert!(!device.state().brightness_illumination);
+        assert_eq!(device.state().brightness_illumination_writes, vec![false]);
+        drop(session);
+
+        // Restart: saved zone re-applies hardware brightness + unscaled colour.
+        let mut session = reopen_session(&mut device);
+        {
+            let st = device.state();
+            assert_eq!(st.brightness_current, 410);
+            let raw = *st.rgb_writes.last().unwrap();
+            assert_eq!(&raw[2..5], &[200, 100, 50]);
+        }
+        assert_eq!(session.snapshot.hardware_brightness, 40);
+
+        // Readback mismatch is reported and does not update the snapshot.
+        device.state().brightness_ignores_set = true;
+        let err = session.set_hardware_brightness(60).unwrap_err();
+        assert!(err.contains("did not stick"), "{err}");
+        assert_eq!(session.snapshot.hardware_brightness, 40);
+        drop(session);
     });
 }

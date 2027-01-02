@@ -20,6 +20,9 @@ import { supportedEffectsFor } from "../components/lighting";
 import { rgbToCss, rgbToHex, scaleBrightness } from "../components/color";
 import {
   DEFAULT_PER_KEY_COLOR,
+  backlightDurationOptions,
+  backlightModeIsAutomatic,
+  formatBacklightDuration,
   perKeyColorByZone,
   perKeyColorFor,
   resolvePerKeyZone,
@@ -143,6 +146,24 @@ export function KeyboardLighting() {
   const [perKeyColor, setPerKeyColor] = useState<Rgb>({ ...DEFAULT_PER_KEY_COLOR });
   const [savedPerKeyColors, setSavedPerKeyColors] = useState<Record<number, Rgb>>({});
   const [savedBrightness, setSavedBrightness] = useState(0);
+  const backlightSupported = Boolean(keyboard?.hasBacklight);
+  const backlightSupportsAuto = Boolean(
+    keyboard?.backlightSupportsAuto && keyboard?.backlightSupportsLevel,
+  );
+  const backlightSupportsLevel = Boolean(keyboard?.backlightSupportsLevel);
+  const backlightSupportsPowerSave = Boolean(keyboard?.backlightSupportsPowerSave);
+  const backlightSupportsDuration = Boolean(keyboard?.backlightSupportsDuration);
+  const deviceBacklightAuto = backlightModeIsAutomatic(keyboard?.backlightMode ?? 0);
+  const deviceBacklightPowerSave = keyboard?.backlightPowerSave ?? false;
+  const deviceBacklightDuration = keyboard?.backlightDurationSeconds ?? 0;
+  const [autoDraft, setAutoDraft] = useState(deviceBacklightAuto);
+  const [powerSaveDraft, setPowerSaveDraft] = useState(deviceBacklightPowerSave);
+  const [durationDraft, setDurationDraft] = useState(deviceBacklightDuration || 30);
+  const [savedBacklight, setSavedBacklight] = useState({
+    auto: deviceBacklightAuto,
+    powerSave: deviceBacklightPowerSave,
+    duration: deviceBacklightDuration || 30,
+  });
   const [savedZone, setSavedZone] = useState({
     effect,
     color: { ...color },
@@ -156,6 +177,21 @@ export function KeyboardLighting() {
     setBrightnessDraft(deviceBrightness);
     setSavedBrightness(deviceBrightness);
   }, [devicePath, deviceBrightness]);
+
+  const backlightKey = `${keyboard?.backlightMode ?? 0}|${keyboard?.backlightPowerSave ?? false}|${keyboard?.backlightDurationSeconds ?? 0}`;
+  useEffect(() => {
+    const next = {
+      auto: deviceBacklightAuto,
+      powerSave: deviceBacklightPowerSave,
+      duration: deviceBacklightDuration || 30,
+    };
+    setAutoDraft(next.auto);
+    setPowerSaveDraft(next.powerSave);
+    setDurationDraft(next.duration);
+    setSavedBacklight(next);
+    // Re-baseline when switching device or after the keyboard readback changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [devicePath, backlightKey]);
 
   useEffect(() => {
     setSavedZone({ effect, color: { ...color }, brightness, period: breathingPeriod });
@@ -185,7 +221,13 @@ export function KeyboardLighting() {
   const savedPerKeyColor = savedPerKeyColors[perKeyZone] ?? DEFAULT_PER_KEY_COLOR;
   const perKeyDirty =
     perKeyAvailable && rgbToHex(perKeyColor) !== rgbToHex(savedPerKeyColor);
-  const dirty = brightnessDraft !== savedBrightness || zoneDirty || perKeyDirty;
+  const brightnessDirty = backlightSupportsLevel && brightnessDraft !== savedBrightness;
+  const backlightDirty =
+    backlightSupported &&
+    ((backlightSupportsAuto && autoDraft !== savedBacklight.auto) ||
+      (backlightSupportsPowerSave && powerSaveDraft !== savedBacklight.powerSave) ||
+      (backlightSupportsDuration && durationDraft !== savedBacklight.duration));
+  const dirty = brightnessDirty || backlightDirty || zoneDirty || perKeyDirty;
 
   const selectPerKeyZone = (zone: number) => {
     setPerKeyZone(zone);
@@ -194,6 +236,9 @@ export function KeyboardLighting() {
 
   const discard = () => {
     setBrightnessDraft(savedBrightness);
+    setAutoDraft(savedBacklight.auto);
+    setPowerSaveDraft(savedBacklight.powerSave);
+    setDurationDraft(savedBacklight.duration);
     setPerKeyColor({ ...savedPerKeyColor });
     dispatch({ type: "effect", payload: savedZone.effect });
     dispatch({ type: "color", payload: savedZone.color });
@@ -203,9 +248,25 @@ export function KeyboardLighting() {
 
   const save = async (): Promise<boolean> => {
     if (!device) return false;
-    if (brightnessDraft !== savedBrightness) {
+    if (brightnessDirty) {
       if (!(await callOk(api.setKeyboardBrightness(brightnessDraft)))) return false;
       setSavedBrightness(brightnessDraft);
+    }
+    if (backlightDirty) {
+      if (backlightSupportsAuto && autoDraft !== savedBacklight.auto) {
+        if (!(await callOk(api.setKeyboardBacklightMode(autoDraft)))) return false;
+      }
+      if (backlightSupportsPowerSave && powerSaveDraft !== savedBacklight.powerSave) {
+        if (!(await callOk(api.setKeyboardBacklightPowerSave(powerSaveDraft)))) return false;
+      }
+      if (backlightSupportsDuration && durationDraft !== savedBacklight.duration) {
+        if (!(await callOk(api.setKeyboardBacklightDuration(durationDraft)))) return false;
+      }
+      setSavedBacklight({
+        auto: autoDraft,
+        powerSave: powerSaveDraft,
+        duration: durationDraft,
+      });
     }
     if (zoneDirty && zoneAvailable) {
       const period = effect >= 2 ? breathingPeriod : 0;
@@ -248,7 +309,7 @@ export function KeyboardLighting() {
     !device ||
     !device.connected ||
     !keyboard ||
-    (!zoneAvailable && !perKeyAvailable)
+    (!zoneAvailable && !perKeyAvailable && !backlightSupported)
   ) {
     return (
       <Page>
@@ -269,7 +330,11 @@ export function KeyboardLighting() {
 
   const zoneMode = effectiveMode === "zone" && zoneAvailable;
   const perKeyMode = effectiveMode === "perKey" && perKeyAvailable;
-  const scaled = perKeyMode ? perKeyColor : scaleBrightness(color, brightness);
+  const scaled = perKeyMode
+    ? perKeyColor
+    : zoneMode
+      ? scaleBrightness(color, brightness)
+      : scaleBrightness({ r: 34, g: 211, b: 238 }, brightnessDraft);
   const scaledCss = rgbToCss(scaled);
   const periodsUsed = zoneMode && effect >= 2;
   const animated = zoneMode && effect >= 2;
@@ -287,6 +352,14 @@ export function KeyboardLighting() {
       return index === 0
         ? { effect: 1, color: perKeyColor, brightness: 100, period: 4000 }
         : offSetting;
+    }
+    if (!zoneMode) {
+      return {
+        effect: 1,
+        color: { r: 34, g: 211, b: 238 },
+        brightness: brightnessDraft,
+        period: 4000,
+      };
     }
     if (index !== ledZone) return offSetting;
     return { effect, color, brightness, period: breathingPeriod };
@@ -326,29 +399,92 @@ export function KeyboardLighting() {
           </Card>
         ) : null}
 
-        {zoneMode && keyboard.hasBacklight ? (
+        {backlightSupported ? (
           <Card>
             <SectionTitle
               icon={<Gauge size={16} />}
               title={t("Backlight")}
               subtitle={t("Written to the keyboard through HID++ 0x1982.")}
             />
-            <div className="flex items-center justify-between text-[11px] text-inkMuted">
-              <span>{t("Brightness")}</span>
-              <span className="font-mono text-inkFaint">{brightnessDraft}%</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={1}
-              value={brightnessDraft}
-              aria-label={t("Keyboard brightness")}
-              onChange={(event) => setBrightnessDraft(Number(event.target.value))}
-              onPointerUp={commitBrightness}
-              onKeyUp={commitBrightness}
-              className="mt-1.5 w-full accent-accent"
-            />
+            {backlightSupportsLevel ? (
+              <>
+                <div className="flex items-center justify-between text-[11px] text-inkMuted">
+                  <span>{t("Brightness")}</span>
+                  <span className="font-mono text-inkFaint">{brightnessDraft}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={brightnessDraft}
+                  aria-label={t("Keyboard brightness")}
+                  onChange={(event) => setBrightnessDraft(Number(event.target.value))}
+                  onPointerUp={commitBrightness}
+                  onKeyUp={commitBrightness}
+                  className="mt-1.5 w-full accent-accent"
+                />
+              </>
+            ) : (
+              <p className="text-[11px] leading-relaxed text-inkFaint">
+                {t("This keyboard does not expose a software brightness level.")}
+              </p>
+            )}
+            {backlightSupportsAuto ? (
+              <div className="mt-4">
+                <span className="text-[11px] text-inkMuted">{t("Backlight mode")}</span>
+                <div className="mt-1.5">
+                  <Segmented<"auto" | "manual">
+                    value={autoDraft ? "auto" : "manual"}
+                    options={[
+                      { value: "auto", label: t("Auto") },
+                      { value: "manual", label: t("Manual") },
+                    ]}
+                    onChange={(value) => setAutoDraft(value === "auto")}
+                  />
+                </div>
+              </div>
+            ) : null}
+            {backlightSupportsPowerSave ? (
+              <label className="mt-4 flex items-start justify-between gap-3 text-[11px] text-inkMuted">
+                <span>
+                  {t("Power saving")}
+                  <span className="mt-0.5 block text-inkFaint">
+                    {t("Turn the backlight off when the battery is low.")}
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={powerSaveDraft}
+                  aria-label={t("Power saving")}
+                  onChange={(event) => setPowerSaveDraft(event.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-accent"
+                />
+              </label>
+            ) : null}
+            {backlightSupportsDuration ? (
+              <label className="mt-4 flex flex-col gap-1 text-[11px] text-inkMuted">
+                <span>{t("Backlight timer")}</span>
+                <select
+                  value={durationDraft}
+                  aria-label={t("Backlight timer")}
+                  onChange={(event) => setDurationDraft(Number(event.target.value))}
+                  className="rounded-lg border border-line bg-panel/60 px-3 py-2 text-sm text-ink outline-none focus:border-accent"
+                >
+                  {backlightDurationOptions(savedBacklight.duration).map((seconds) => (
+                    <option key={seconds} value={seconds}>
+                      {formatBacklightDuration(seconds)}
+                    </option>
+                  ))}
+                </select>
+                <span className="text-[11px] leading-relaxed text-inkFaint">
+                  {t("Turn the backlight off after this long without typing.")}
+                </span>
+              </label>
+            ) : null}
+            <p className="mt-4 text-[11px] leading-relaxed text-inkFaint">
+              {t("Backlight changes are stored on the keyboard.")}
+            </p>
           </Card>
         ) : null}
 
@@ -418,6 +554,28 @@ export function KeyboardLighting() {
                   />
                 );
               })}
+            </div>
+            <div className="mt-4">
+              <div className="flex items-center justify-between text-[11px] text-inkMuted">
+                <span>{t("Brightness")}</span>
+                <span className="font-mono text-inkFaint">{brightness}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={brightness}
+                aria-label={t("Brightness")}
+                onChange={(event) =>
+                  dispatch({ type: "brightness", payload: Number(event.target.value) })
+                }
+                className="mt-1.5 w-full accent-accent"
+              />
+              <p className="mt-1 text-[11px] leading-relaxed text-inkFaint">
+                {device.hasBrightnessControl
+                  ? t("Brightness is applied through the hardware HID++ 0x8040 BrightnessControl.")
+                  : t("Brightness scales the RGB colour; HID++ exposes no separate brightness control.")}
+              </p>
             </div>
             {periodsUsed ? (
               <div className="mt-4">
@@ -558,7 +716,7 @@ export function KeyboardLighting() {
               {keyboard.layout === "full" ? t("Full-size") : t("Tenkeyless")}
             </span>
             <span className="font-mono text-xs text-inkFaint">
-              {perKeyMode ? t("Per-key RGB") : t("Zone RGB")}
+              {perKeyMode ? t("Per-key RGB") : zoneMode ? t("Zone RGB") : t("Backlight")}
             </span>
           </div>
         </div>

@@ -4,9 +4,15 @@ use lxhub_core::{LightingEffect, PollingRate, Profile};
 
 use crate::client::{FeatureTable, HidppClient};
 use crate::error::HidppError;
-use crate::features::backlight::{Backlight, BacklightControlMode};
+use crate::features::backlight::{
+    Backlight, BacklightChange, BacklightControlMode, BacklightState, percentage_to_level,
+};
 use crate::features::battery::{BatteryCapabilities, BatteryStatus, UnifiedBattery};
+use crate::features::brightness_control::{
+    brightness_to_percent, percent_to_brightness, BrightnessControl, BrightnessInfo,
+};
 use crate::features::color_led::{ColorLedEffects, LedInfo};
+use crate::features::device_information::DeviceInfo;
 use crate::features::device_name::{DeviceName, DeviceType};
 use crate::features::dpi::{AdjustableDpi, SensorDpi};
 use crate::features::extended_dpi::{DpiSensorCaps, ExtendedAdjustableDpi, SensorDpiWrite};
@@ -22,7 +28,9 @@ use crate::features::report_rate::{ConnectionType, ExtendedReportRate, ReportRat
 use crate::features::reprog_controls::{
     ControlRow, ReportingState, ReportingChange, ReportingChangeEcho, ControlNumber, ReprogControls,
 };
-use crate::features::rgb_effects::{RgbClusterInfo, RgbEffectInfo, RgbEffects, RgbEffectsInfo};
+use crate::features::rgb_effects::{
+    RgbClusterInfo, RgbEffectInfo, RgbEffects, RgbEffectsInfo, RgbPowerMode, RgbPowerModeConfig,
+};
 use crate::features::smart_shift::{SmartShift, SmartShiftEnhanced, SmartShiftState};
 use crate::profiles;
 use crate::transport::Transport;
@@ -67,6 +75,12 @@ impl<T: Transport> HidppDevice<T> {
 
     pub fn device_type(&mut self) -> Result<DeviceType, HidppError> {
         DeviceName::device_type(&mut self.client)
+    }
+
+    /// Reads the four-byte device unit ID (`0x0003`), or `None` when the
+    /// device does not expose DeviceInformation.
+    pub fn unit_id(&mut self) -> Result<Option<[u8; 4]>, HidppError> {
+        DeviceInfo::unit_id(&mut self.client)
     }
 
     pub fn battery_capabilities(&mut self) -> Result<BatteryCapabilities, HidppError> {
@@ -201,19 +215,32 @@ impl<T: Transport> HidppDevice<T> {
         ColorLedEffects::get_zone_effect_info(&mut self.client, zone, effect_index)
     }
 
-    /// `true` when the device exposes keyboard Backlight2 (0x1982) version 3+
-    /// with a software-selectable manual level.
+    /// `true` when the device advertises keyboard Backlight2 (0x1982 v3+) with
+    /// a software-selectable manual level.
     pub fn has_backlight_control(&mut self) -> bool {
-        if !self.has_feature(Backlight::FEATURE_ID) {
-            return false;
+        self.has_feature(Backlight::FEATURE_ID) && Backlight::supports(self.client())
+    }
+
+    /// `true` when the device advertises Backlight2 (0x1982) at any version.
+    pub fn has_backlight(&self) -> bool {
+        self.has_feature(Backlight::FEATURE_ID)
+    }
+
+    /// Reads the complete keyboard backlight state (mode, options, timers and
+    /// level) from Backlight2 (0x1982). `None` when the feature is absent.
+    pub fn keyboard_backlight_state(
+        &mut self,
+    ) -> Result<Option<BacklightState>, HidppError> {
+        if !self.has_backlight() {
+            return Ok(None);
         }
-        Backlight::supports(self.client())
+        Backlight::read_state(&mut self.client).map(Some)
     }
 
     /// Reads keyboard backlight brightness as a 0..=100 percentage from
     /// Backlight2 (0x1982). Returns `None` when the feature is absent.
     pub fn keyboard_brightness(&mut self) -> Result<Option<u8>, HidppError> {
-        if !self.has_backlight_control() {
+        if !self.has_backlight() {
             return Ok(None);
         }
         let info = Backlight::get_info(&mut self.client)?;
@@ -224,19 +251,164 @@ impl<T: Transport> HidppDevice<T> {
     }
 
     /// Writes keyboard backlight brightness (0..=100 %) through Backlight2
-    /// (0x1982): reads the configuration, selects PermanentManual with the
-    /// mapped level and writes every other field back as read.
-    pub fn set_keyboard_brightness(&mut self, percent: u8) -> Result<(), HidppError> {
-        if !self.has_backlight_control() {
+    /// (0x1982): requires feature version 3 and manual-level support, reads the
+    /// configuration, selects PermanentManual with the mapped level (enabling
+    /// the backlight), writes every other field back as read and verifies the
+    /// readback before reporting success.
+    pub fn set_keyboard_brightness(&mut self, percent: u8) -> Result<BacklightState, HidppError> {
+        if !self.has_backlight() {
             return Err(HidppError::UnsupportedFeature(Backlight::FEATURE_ID));
         }
+        let version = Backlight::version(self.client());
         let info = Backlight::get_info(&mut self.client)?;
         let mut config = Backlight::get_config(&mut self.client)?;
+        let before = crate::features::backlight::state_from(&config, &info, version);
+        if !before.supports_level {
+            return Err(HidppError::InvalidData(
+                "this keyboard does not expose a software backlight level (0x1982 v3+ with manual mode support required)".into(),
+            ));
+        }
+        let level = percentage_to_level(percent.min(100), info.nb_levels);
         config.enabled = true;
         config.mode = BacklightControlMode::PermanentManual;
-        config.current_level =
-            crate::features::backlight::percentage_to_level(percent.min(100), info.nb_levels);
-        Backlight::set_config(&mut self.client, &config)
+        config.current_level = level;
+        Backlight::set_config(&mut self.client, &config)?;
+        let readback_config = Backlight::get_config(&mut self.client)?;
+        let readback_info = Backlight::get_info(&mut self.client)?;
+        let after = crate::features::backlight::state_from(&readback_config, &readback_info, version);
+        if !after.enabled
+            || after.mode != BacklightControlMode::PermanentManual
+            || after.current_level != level
+        {
+            return Err(HidppError::InvalidData(format!(
+                "backlight level did not stick after writing: requested level {level}, read back level {} in mode {:?} (enabled {})",
+                after.current_level, after.mode, after.enabled
+            )));
+        }
+        Ok(after)
+    }
+
+    /// Switches the backlight between automatic (ambient light) and held
+    /// manual level, preserving all other configuration fields.
+    pub fn set_keyboard_backlight_mode(
+        &mut self,
+        automatic: bool,
+    ) -> Result<BacklightState, HidppError> {
+        Backlight::update(&mut self.client, BacklightChange::Automatic(automatic))
+    }
+
+    /// Toggles battery power saving on the backlight.
+    pub fn set_keyboard_backlight_power_save(
+        &mut self,
+        enabled: bool,
+    ) -> Result<BacklightState, HidppError> {
+        Backlight::update(&mut self.client, BacklightChange::PowerSave(enabled))
+    }
+
+    /// Sets the backlight fade-out duration in seconds (multiple of 5).
+    pub fn set_keyboard_backlight_duration(
+        &mut self,
+        seconds: u16,
+    ) -> Result<BacklightState, HidppError> {
+        Backlight::update(&mut self.client, BacklightChange::Duration(seconds))
+    }
+
+    /// `true` when the device advertises BrightnessControl (0x8040).
+    pub fn has_brightness_control(&self) -> bool {
+        self.has_feature(BrightnessControl::FEATURE_ID)
+    }
+
+    /// Reads BrightnessControl (0x8040) range/capability information.
+    pub fn brightness_control_info(&mut self) -> Result<Option<BrightnessInfo>, HidppError> {
+        if !self.has_brightness_control() {
+            return Ok(None);
+        }
+        BrightnessControl::get_info(&mut self.client).map(Some)
+    }
+
+    /// Reads hardware brightness as a 0..=100 percentage; `None` when 0x8040
+    /// is absent.
+    pub fn hardware_brightness(&mut self) -> Result<Option<u8>, HidppError> {
+        if !self.has_brightness_control() {
+            return Ok(None);
+        }
+        let info = BrightnessControl::get_info(&mut self.client)?;
+        if !info.has_range() {
+            return Ok(Some(0));
+        }
+        let value = BrightnessControl::get_brightness(&mut self.client)?;
+        Ok(Some(brightness_to_percent(
+            value,
+            info.min_brightness,
+            info.max_brightness,
+        )))
+    }
+
+    /// Writes hardware brightness as a 0..=100 percentage through 0x8040 and
+    /// verifies the readback, returning the percentage the device now reports.
+    pub fn set_brightness_percent(&mut self, percent: u8) -> Result<u8, HidppError> {
+        if !self.has_brightness_control() {
+            return Err(HidppError::UnsupportedFeature(
+                BrightnessControl::FEATURE_ID,
+            ));
+        }
+        let info = BrightnessControl::get_info(&mut self.client)?;
+        if !info.has_range() {
+            return Err(HidppError::InvalidData(
+                "BrightnessControl reported an empty brightness range".into(),
+            ));
+        }
+        let target = percent_to_brightness(percent.min(100), info.min_brightness, info.max_brightness);
+        BrightnessControl::set_brightness(&mut self.client, target)?;
+        let readback = BrightnessControl::get_brightness(&mut self.client)?;
+        if readback != target {
+            return Err(HidppError::InvalidData(format!(
+                "brightness did not stick after writing: wrote {target}, read back {readback}"
+            )));
+        }
+        Ok(brightness_to_percent(
+            readback,
+            info.min_brightness,
+            info.max_brightness,
+        ))
+    }
+
+    /// Reads the illumination state exposed by 0x8040.
+    pub fn illumination(&mut self) -> Result<bool, HidppError> {
+        BrightnessControl::get_illumination(&mut self.client)
+    }
+
+    /// Enables or disables illumination exposed by 0x8040.
+    pub fn set_illumination(&mut self, enabled: bool) -> Result<(), HidppError> {
+        BrightnessControl::set_illumination(&mut self.client, enabled)
+    }
+
+    /// Reads the 0x8071 power-mode configuration.
+    pub fn rgb_power_mode_config(&mut self) -> Result<RgbPowerModeConfig, HidppError> {
+        RgbEffects::get_power_mode_config(&mut self.client)
+    }
+
+    /// Writes the 0x8071 power-mode configuration.
+    pub fn set_rgb_power_mode_config(
+        &mut self,
+        config: &RgbPowerModeConfig,
+    ) -> Result<(), HidppError> {
+        RgbEffects::set_power_mode_config(&mut self.client, config)
+    }
+
+    /// Reads the current 0x8071 power mode.
+    pub fn rgb_power_mode(&mut self) -> Result<RgbPowerMode, HidppError> {
+        RgbEffects::get_power_mode(&mut self.client)
+    }
+
+    /// Sets the 0x8071 power mode (requires `SW_CONTROL_POWER_MODES` control).
+    pub fn set_rgb_power_mode(&mut self, mode: RgbPowerMode) -> Result<(), HidppError> {
+        RgbEffects::set_power_mode(&mut self.client, mode)
+    }
+
+    /// Sends the 0x8071 shutdown command when the device advertises it.
+    pub fn rgb_shutdown(&mut self) -> Result<(), HidppError> {
+        RgbEffects::shutdown(&mut self.client)
     }
 
     /// Reads Game Mode state via feature 0x4522.

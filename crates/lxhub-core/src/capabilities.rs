@@ -22,6 +22,10 @@ pub struct DeviceCapabilities {
     pub has_gshift: bool,
     #[serde(default)]
     pub has_smartshift: bool,
+    /// Whether the device exposes HID++ BrightnessControl (0x8040). Probed
+    /// live; never set by device descriptors.
+    #[serde(default)]
+    pub has_brightness_control: bool,
     pub max_macros: u16,
     /// Audio-only controls for headsets and microphones; `None` for mice.
     #[serde(default)]
@@ -48,6 +52,7 @@ impl Default for DeviceCapabilities {
             button_count: 5,
             has_gshift: false,
             has_smartshift: false,
+            has_brightness_control: false,
             max_macros: 0,
             audio: None,
             keyboard: None,
@@ -66,6 +71,11 @@ impl DeviceCapabilities {
 
     pub fn supports_smart_shift(&self) -> bool {
         self.has_smartshift
+    }
+
+    /// Whether the device exposes hardware brightness control (0x8040).
+    pub fn supports_brightness_control(&self) -> bool {
+        self.has_brightness_control
     }
 
     pub fn supports_rate(&self, rate: PollingRate) -> bool {

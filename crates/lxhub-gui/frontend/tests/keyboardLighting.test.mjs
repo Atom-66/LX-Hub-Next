@@ -3,6 +3,9 @@ import test from "node:test";
 
 import {
   DEFAULT_PER_KEY_COLOR,
+  backlightDurationOptions,
+  backlightModeIsAutomatic,
+  formatBacklightDuration,
   perKeyColorByZone,
   perKeyColorFor,
   resolvePerKeyZone,
@@ -26,4 +29,20 @@ test("zone selection only accepts reported zones", () => {
   assert.equal(resolvePerKeyZone([4, 12, 17], 12), 12);
   assert.equal(resolvePerKeyZone([4, 12, 17], 99), 4);
   assert.equal(resolvePerKeyZone([4, 12, 17]), 4);
+});
+
+test("backlight mode helpers classify automatic, temporary and manual states", () => {
+  assert.equal(backlightModeIsAutomatic(0), false);
+  assert.equal(backlightModeIsAutomatic(1), true);
+  assert.equal(backlightModeIsAutomatic(2), true);
+  assert.equal(backlightModeIsAutomatic(3), false);
+});
+
+test("backlight timer choices keep a stored custom duration and format minutes", () => {
+  assert.deepEqual(backlightDurationOptions(30), [5, 10, 15, 30, 60, 120, 300]);
+  assert.deepEqual(backlightDurationOptions(45), [5, 10, 15, 30, 45, 60, 120, 300]);
+  assert.deepEqual(backlightDurationOptions(0), [5, 10, 15, 30, 60, 120, 300]);
+  assert.equal(formatBacklightDuration(15), "15 s");
+  assert.equal(formatBacklightDuration(60), "1 min");
+  assert.equal(formatBacklightDuration(90), "90 s");
 });

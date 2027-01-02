@@ -23,6 +23,15 @@
 //! 8 `setSwControl` and 13 `synchronizeEffect`. Version-0 devices must never be
 //! sent them (Logi Options+ 2.8 gates on version 1 as well).
 //!
+//! Policy: volatile `setZoneEffect` (function 3) overrides the running effect
+//! even when the firmware owns the LEDs, so the version-1 `getSwControl` /
+//! `setSwControl` pair is NOT required to apply colours. LX-Hub-Next writes
+//! 0x8070 effects volatilely and re-applies them locally after reconnect
+//! (matching OpenLogi); software control exists only to arbitrate ownership
+//! and is not claimed on this path. On 0x8071 (`RgbEffects`) the firmware
+//! draws over host frames without a claim, so that path does hold the
+//! `ALL_CLUSTERS` software-control lease.
+//!
 //! Note: functions 4 and 5 are **not** LED brightness. Reading/writing keyboard
 //! brightness uses feature 0x8040 `BrightnessControl`.
 

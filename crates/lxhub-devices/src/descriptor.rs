@@ -597,6 +597,7 @@ impl DeviceDescriptor {
             button_count: self.button_count,
             has_gshift: self.has_gshift,
             has_smartshift: self.has_smartshift,
+            has_brightness_control: false,
             max_macros: self.max_macros,
             audio: self.audio,
             keyboard: self.keyboard,

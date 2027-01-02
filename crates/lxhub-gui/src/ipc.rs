@@ -669,6 +669,43 @@ pub async fn set_keyboard_brightness(
     state.send(Command::SetKeyboardBrightness(brightness.min(100)))
 }
 
+/// Switch the keyboard backlight between automatic (ambient light) and held
+/// manual mode.
+#[tauri::command]
+pub async fn set_keyboard_backlight_mode(
+    automatic: bool,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::SetKeyboardBacklightMode(automatic))
+}
+
+/// Toggle battery power saving on the keyboard backlight.
+#[tauri::command]
+pub async fn set_keyboard_backlight_power_save(
+    enabled: bool,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::SetKeyboardBacklightPowerSave(enabled))
+}
+
+/// Set the keyboard backlight fade-out duration in seconds (multiple of 5).
+#[tauri::command]
+pub async fn set_keyboard_backlight_duration(
+    seconds: u16,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::SetKeyboardBacklightDuration(seconds))
+}
+
+/// Set hardware brightness through HID++ 0x8040 BrightnessControl.
+#[tauri::command]
+pub async fn set_brightness(
+    percent: u8,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
+    state.send(Command::SetBrightness(percent.min(100)))
+}
+
 /// Request the current automation state and rule list over the event channel.
 #[tauri::command]
 pub async fn get_automation_state(state: State<'_, WorkerChannel>) -> Result<(), String> {

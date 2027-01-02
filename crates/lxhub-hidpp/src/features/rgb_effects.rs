@@ -381,12 +381,24 @@ impl RgbEffects {
     }
 
     /// `setSwControl(control, events)` – request layout `[SET, control, events]`.
+    ///
+    /// The reply must echo all three request fields. A late acknowledgement of
+    /// an earlier claim with different flags must not satisfy this write (for
+    /// example a restore after a failed claim), so a missing or different echo
+    /// is rejected as invalid data.
     pub fn set_sw_control<T: Transport>(
         client: &mut HidppClient<T>,
         control: u8,
         events: u8,
     ) -> Result<(), HidppError> {
-        client.request_feature(FEATURE_ID, FN_GET_SET_SW_CONTROL, &[SET, control, events])?;
+        let args = [SET, control, events];
+        let reply = client.request_feature(FEATURE_ID, FN_GET_SET_SW_CONTROL, &args)?;
+        let params = reply.params();
+        if params.len() < 3 || params[..3] != args {
+            return Err(HidppError::InvalidData(format!(
+                "RgbEffects.setSwControl did not echo the requested flags: requested [1, {control:#04x}, {events:#04x}], got {params:?}"
+            )));
+        }
         Ok(())
     }
 
@@ -560,7 +572,7 @@ mod tests {
     fn sw_control_uses_get_set_selector_with_flags_and_events() {
         let mut client = client(|req| match req.params()[0] {
             GET => req.reply(&[GET, 0x82, 0x45]),
-            _ => req.reply(&[]),
+            _ => req.reply(&[req.params()[0], req.params()[1], req.params()[2]]),
         });
         let state = RgbEffects::get_sw_control(&mut client).unwrap();
         assert_eq!(state.control, 0x82);
@@ -570,6 +582,19 @@ mod tests {
         let request = client.transport().last_written().unwrap();
         assert_eq!(request.function_id(), FN_GET_SET_SW_CONTROL);
         assert_eq!(&request.params()[..3], &[SET, 0x83, 0x45]);
+    }
+
+    #[test]
+    fn set_sw_control_rejects_a_missing_or_mismatched_echo() {
+        let mut silent =
+            client(|req| req.reply(&[]));
+        let err = RgbEffects::set_sw_control(&mut silent, 0x83, 0x45).unwrap_err();
+        assert!(err.to_string().contains("did not echo"), "{err}");
+
+        let mut stale =
+            client(|req| req.reply(&[SET, 0x82, 0x45]));
+        let err = RgbEffects::set_sw_control(&mut stale, 0x83, 0x45).unwrap_err();
+        assert!(err.to_string().contains("did not echo"), "{err}");
     }
 
     #[test]

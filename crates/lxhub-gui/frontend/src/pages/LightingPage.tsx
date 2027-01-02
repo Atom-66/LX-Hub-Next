@@ -347,7 +347,9 @@ function MouseLightingPage() {
         </Card>
         <div className="sticky bottom-0 z-10 -mx-1 mt-auto space-y-2 rounded-xl bg-panel/95 px-1 pb-2 pt-3 shadow-[0_-20px_24px_-14px_rgba(7,10,16,0.95)] backdrop-blur">
           <p className="text-[11px] leading-relaxed text-inkFaint">
-            {t("Brightness scales the RGB colour; HID++ exposes no separate brightness control.")}
+            {device.hasBrightnessControl
+              ? t("Brightness is applied through the hardware HID++ 0x8040 BrightnessControl.")
+              : t("Brightness scales the RGB colour; HID++ exposes no separate brightness control.")}
           </p>
         </div>
       </LeftPanel>

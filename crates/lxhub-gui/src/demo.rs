@@ -312,6 +312,8 @@ impl DemoWorker {
             // Demo keyboards expose the HID++ Backlight2 (0x1982) brightness surface.
             keyboard.has_backlight = capabilities.rgb_zones > 0;
         }
+        // Demo lighting devices mimic HID++ 0x8040 BrightnessControl presence.
+        capabilities.has_brightness_control = capabilities.rgb_zones > 0;
         let max_profiles = capabilities.onboard_profiles.max(1);
         let connection = match descriptor.as_ref() {
             Some(d) if !d.wireless_pids.is_empty() || !d.receiver_pids.is_empty() => {
@@ -393,8 +395,28 @@ impl DemoWorker {
             has_onboard_profiles: true,
             supports_profile_auto_init: true,
             keyboard_brightness: 100,
+            hardware_brightness: 100,
             ..DeviceSnapshot::default()
         };
+        if capabilities
+            .keyboard
+            .as_ref()
+            .is_some_and(|keyboard| keyboard.has_backlight)
+        {
+            snapshot.keyboard_backlight = Some(crate::messages::KeyboardBacklightState {
+                enabled: true,
+                mode: 3,
+                status: 5,
+                nb_levels: 8,
+                level: 7,
+                power_save: false,
+                supports_automatic: true,
+                supports_level: true,
+                supports_power_save: true,
+                supports_duration: true,
+                duration_seconds: 30,
+            });
+        }
         if capabilities.rgb_zones > 0 {
             let saved = crate::lighting_store::load_for(&model_id);
             snapshot.lighting = (0..capabilities.rgb_zones)
@@ -992,8 +1014,67 @@ impl DemoWorker {
                 self.emit(Event::Snapshot(self.snapshot.clone()));
             }
             Command::SetKeyboardBrightness(brightness) => {
-                self.snapshot.keyboard_brightness = brightness.min(100);
+                let percent = brightness.min(100);
+                let Some(backlight) = self.snapshot.keyboard_backlight.as_mut() else {
+                    self.toast("this keyboard has no adjustable backlight", true);
+                    return;
+                };
+                backlight.enabled = true;
+                backlight.mode = 3;
+                backlight.level =
+                    lxhub_hidpp::features::backlight::percentage_to_level(percent, backlight.nb_levels);
+                self.snapshot.keyboard_brightness =
+                    lxhub_hidpp::features::backlight::level_to_percentage(
+                        backlight.level,
+                        backlight.nb_levels,
+                    );
                 self.emit(Event::Snapshot(self.snapshot.clone()));
+            }
+            Command::SetKeyboardBacklightMode(automatic) => {
+                let Some(backlight) = self.snapshot.keyboard_backlight.as_mut() else {
+                    self.toast("this keyboard has no adjustable backlight", true);
+                    return;
+                };
+                if !backlight.supports_automatic {
+                    self.toast("this keyboard does not support automatic backlight mode", true);
+                } else {
+                    backlight.mode = if automatic { 1 } else { 3 };
+                    self.emit(Event::Snapshot(self.snapshot.clone()));
+                }
+            }
+            Command::SetKeyboardBacklightPowerSave(enabled) => {
+                let Some(backlight) = self.snapshot.keyboard_backlight.as_mut() else {
+                    self.toast("this keyboard has no adjustable backlight", true);
+                    return;
+                };
+                if !backlight.supports_power_save {
+                    self.toast("this keyboard does not support backlight power saving", true);
+                } else {
+                    backlight.power_save = enabled;
+                    self.emit(Event::Snapshot(self.snapshot.clone()));
+                }
+            }
+            Command::SetKeyboardBacklightDuration(seconds) => {
+                let Some(backlight) = self.snapshot.keyboard_backlight.as_mut() else {
+                    self.toast("this keyboard has no adjustable backlight", true);
+                    return;
+                };
+                if lxhub_hidpp::features::backlight::duration_to_units(seconds).is_err() {
+                    self.toast("backlight duration must be a multiple of 5 seconds, up to 2 hours", true);
+                } else if !backlight.supports_duration {
+                    self.toast("this keyboard does not support backlight timers", true);
+                } else {
+                    backlight.duration_seconds = seconds;
+                    self.emit(Event::Snapshot(self.snapshot.clone()));
+                }
+            }
+            Command::SetBrightness(percent) => {
+                if !self.snapshot.capabilities.has_brightness_control {
+                    self.toast("this device has no HID++ brightness control", true);
+                } else {
+                    self.snapshot.hardware_brightness = percent.min(100);
+                    self.emit(Event::Snapshot(self.snapshot.clone()));
+                }
             }
             Command::SetPerKeyColor { zone, r, g, b } => {
                 let keyboard_capable = self
@@ -1069,6 +1150,9 @@ impl DemoWorker {
                     }
                     let index = usize::from(zone);
                     self.snapshot.lighting[index].setting = setting;
+                    if self.snapshot.capabilities.has_brightness_control {
+                        self.snapshot.hardware_brightness = setting.brightness;
+                    }
                     let settings: Vec<lxhub_core::ZoneLightingSetting> = self
                         .snapshot
                         .lighting

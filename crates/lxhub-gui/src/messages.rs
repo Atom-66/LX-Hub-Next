@@ -145,6 +145,15 @@ pub enum Command {
     SetPerKeyColor { zone: u8, r: u8, g: u8, b: u8 },
     /// Set keyboard backlight brightness, 0..=100.
     SetKeyboardBrightness(u8),
+    /// Switch the 0x1982 backlight between automatic (`true`) and held manual
+    /// (`false`) mode.
+    SetKeyboardBacklightMode(bool),
+    /// Toggle 0x1982 battery power saving for the backlight.
+    SetKeyboardBacklightPowerSave(bool),
+    /// Set the 0x1982 backlight fade-out duration in seconds (multiple of 5).
+    SetKeyboardBacklightDuration(u16),
+    /// Set hardware brightness (0..=100) through 0x8040 BrightnessControl.
+    SetBrightness(u8),
     /// Publish the current automation status and rule list.
     GetAutomationState,
     /// Start or stop background automation.
@@ -334,6 +343,10 @@ pub struct DeviceSnapshot {
     pub m_key_states: Vec<bool>,
     /// Current keyboard backlight brightness, 0..=100.
     pub keyboard_brightness: u8,
+    /// Full 0x1982 backlight state (mode, options, timers, capabilities).
+    pub keyboard_backlight: Option<KeyboardBacklightState>,
+    /// Current hardware brightness percentage from 0x8040 (0 when absent).
+    pub hardware_brightness: u8,
     /// Reprog controls (0x1b04) advertised by the device.
     pub reprog_controls: Vec<ReprogControlSummary>,
     /// Per-zone RGB lighting state restored from the saved configuration and
@@ -351,6 +364,26 @@ pub struct DeviceSnapshot {
 pub struct PerKeyColorState {
     pub zone: u8,
     pub color: lxhub_core::RgbColor,
+}
+
+/// Mutable keyboard backlight state read from HID++ Backlight2 (0x1982).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyboardBacklightState {
+    pub enabled: bool,
+    /// Raw `BacklightControlMode` byte (0 none, 1 automatic, 2 temporary
+    /// manual, 3 permanent manual).
+    pub mode: u8,
+    /// Raw status byte from `getBacklightInfo`.
+    pub status: u8,
+    pub nb_levels: u8,
+    pub level: u8,
+    pub power_save: bool,
+    pub supports_automatic: bool,
+    pub supports_level: bool,
+    pub supports_power_save: bool,
+    pub supports_duration: bool,
+    /// Hands-out fade-out in seconds (0 when not supported or unset).
+    pub duration_seconds: u16,
 }
 
 /// Saved RGB state of one zone plus the effects the hardware advertises.
@@ -438,6 +471,8 @@ impl Default for DeviceSnapshot {
             m_key_count: 0,
             m_key_states: Vec::new(),
             keyboard_brightness: 0,
+            keyboard_backlight: None,
+            hardware_brightness: 0,
             reprog_controls: Vec::new(),
             lighting: Vec::new(),
             per_key_zones: Vec::new(),
@@ -467,6 +502,8 @@ mod tests {
         assert_eq!(snap.m_key_count, 0);
         assert!(snap.m_key_states.is_empty());
         assert_eq!(snap.keyboard_brightness, 0);
+        assert!(snap.keyboard_backlight.is_none());
+        assert_eq!(snap.hardware_brightness, 0);
         assert!(snap.lighting.is_empty());
     }
 

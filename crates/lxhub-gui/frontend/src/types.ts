@@ -244,6 +244,18 @@ export interface KeyboardView {
   brightness: number;
   /** Whether the keyboard exposes software-adjustable backlight brightness. */
   hasBacklight: boolean;
+  backlightEnabled: boolean;
+  /** 0 none, 1 automatic, 2 temporary manual, 3 permanent manual. */
+  backlightMode: number;
+  backlightStatus: number;
+  backlightLevel: number;
+  backlightLevels: number;
+  backlightPowerSave: boolean;
+  backlightSupportsAuto: boolean;
+  backlightSupportsLevel: boolean;
+  backlightSupportsPowerSave: boolean;
+  backlightSupportsDuration: boolean;
+  backlightDurationSeconds: number;
   /** Present per-key zone IDs reported by the device (0 = legacy whole keyboard). */
   perKeyZones: number[];
   /** Saved per-key colours from lighting.json. */
@@ -293,6 +305,10 @@ export interface SnapshotView {
   hasRgb: boolean;
   /** Live probed RGB zone count (mirrors `ledZones`). */
   rgbZones: number;
+  /** True when the device exposes HID++ BrightnessControl (0x8040). */
+  hasBrightnessControl: boolean;
+  /** Current hardware brightness percentage from 0x8040 (0 when absent). */
+  hardwareBrightness: number;
   hasGshift: boolean;
   /** True when the device exposes SmartShift (0x2110/0x2111). */
   hasSmartshift: boolean;

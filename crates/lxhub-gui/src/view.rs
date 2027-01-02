@@ -316,6 +316,28 @@ pub struct KeyboardView {
     pub brightness: u8,
     /// Whether the keyboard exposes software-adjustable backlight brightness.
     pub has_backlight: bool,
+    /// Whether the 0x1982 backlight system is currently enabled.
+    pub backlight_enabled: bool,
+    /// Backlight control mode (0 none, 1 automatic, 2 temporary manual, 3 permanent manual).
+    pub backlight_mode: u8,
+    /// Raw 0x1982 status byte.
+    pub backlight_status: u8,
+    /// Current manual level index (`0..backlight_levels`).
+    pub backlight_level: u8,
+    /// Number of selectable levels reported by the keyboard.
+    pub backlight_levels: u8,
+    /// Whether battery power saving is enabled on the backlight.
+    pub backlight_power_save: bool,
+    /// Whether the keyboard supports automatic (ambient light) mode.
+    pub backlight_supports_auto: bool,
+    /// Whether the keyboard supports a software-selected manual level.
+    pub backlight_supports_level: bool,
+    /// Whether the keyboard supports battery power saving.
+    pub backlight_supports_power_save: bool,
+    /// Whether the keyboard supports fade-out timers.
+    pub backlight_supports_duration: bool,
+    /// Current fade-out timer in seconds (0 when unsupported or unset).
+    pub backlight_duration_seconds: u16,
     /// Present per-key zone IDs reported by the device (0 = legacy whole
     /// keyboard fallback).
     pub per_key_zones: Vec<u8>,
@@ -372,6 +394,10 @@ pub struct SnapshotView {
     pub battery_text: String,
     pub has_rgb: bool,
     pub rgb_zones: u8,
+    /// True when the device exposes HID++ BrightnessControl (0x8040).
+    pub has_brightness_control: bool,
+    /// Current hardware brightness percentage from 0x8040 (0 when absent).
+    pub hardware_brightness: u8,
     pub has_gshift: bool,
     pub has_smartshift: bool,
     pub has_hi_res_wheel: bool,
@@ -817,6 +843,8 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
         battery_text: snapshot.battery_text.clone(),
         has_rgb: caps.supports_rgb(),
         rgb_zones: caps.rgb_zones,
+        has_brightness_control: caps.has_brightness_control,
+        hardware_brightness: snapshot.hardware_brightness.min(100),
         has_gshift: caps.has_gshift,
         has_smartshift: caps.has_smartshift,
         has_hi_res_wheel: snapshot.has_hi_res_wheel,
@@ -981,6 +1009,7 @@ fn keyboard_view(snapshot: &DeviceSnapshot) -> KeyboardView {
     let m_key_count = snapshot.m_key_count;
     let mut m_key_states = snapshot.m_key_states.clone();
     m_key_states.resize(usize::from(m_key_count), false);
+    let backlight = snapshot.keyboard_backlight;
     KeyboardView {
         has_per_key_rgb: caps.has_per_key_rgb,
         has_game_mode: caps.supports_game_mode(),
@@ -992,6 +1021,17 @@ fn keyboard_view(snapshot: &DeviceSnapshot) -> KeyboardView {
         layout: caps.layout.as_str().to_string(),
         brightness: snapshot.keyboard_brightness.min(100),
         has_backlight: caps.has_backlight,
+        backlight_enabled: backlight.is_some_and(|state| state.enabled),
+        backlight_mode: backlight.map(|state| state.mode).unwrap_or(0),
+        backlight_status: backlight.map(|state| state.status).unwrap_or(0),
+        backlight_level: backlight.map(|state| state.level).unwrap_or(0),
+        backlight_levels: backlight.map(|state| state.nb_levels).unwrap_or(0),
+        backlight_power_save: backlight.is_some_and(|state| state.power_save),
+        backlight_supports_auto: backlight.is_some_and(|state| state.supports_automatic),
+        backlight_supports_level: backlight.is_some_and(|state| state.supports_level),
+        backlight_supports_power_save: backlight.is_some_and(|state| state.supports_power_save),
+        backlight_supports_duration: backlight.is_some_and(|state| state.supports_duration),
+        backlight_duration_seconds: backlight.map(|state| state.duration_seconds).unwrap_or(0),
         per_key_zones: snapshot.per_key_zones.clone(),
         per_key_colors: snapshot
             .per_key_colors
@@ -1690,6 +1730,21 @@ mod tests {
         snapshot.m_key_count = 3;
         snapshot.m_key_states = vec![false, true];
         snapshot.keyboard_brightness = 60;
+        snapshot.keyboard_backlight = Some(crate::messages::KeyboardBacklightState {
+            enabled: true,
+            mode: 3,
+            status: 5,
+            nb_levels: 8,
+            level: 5,
+            power_save: true,
+            supports_automatic: true,
+            supports_level: true,
+            supports_power_save: true,
+            supports_duration: true,
+            duration_seconds: 30,
+        });
+        snapshot.hardware_brightness = 75;
+        snapshot.capabilities.has_brightness_control = true;
         snapshot.per_key_zones = vec![4, 12, 0];
         snapshot.per_key_colors = vec![crate::messages::PerKeyColorState {
             zone: 4,
@@ -1713,8 +1768,27 @@ mod tests {
         assert_eq!(view.keyboard.m_key_states, vec![false, true, false]);
         assert_eq!(view.keyboard.layout, "full");
         assert_eq!(view.keyboard.brightness, 60);
+        assert!(view.keyboard.backlight_enabled);
+        assert_eq!(view.keyboard.backlight_mode, 3);
+        assert_eq!(view.keyboard.backlight_status, 5);
+        assert_eq!(view.keyboard.backlight_level, 5);
+        assert_eq!(view.keyboard.backlight_levels, 8);
+        assert!(view.keyboard.backlight_power_save);
+        assert!(view.keyboard.backlight_supports_auto);
+        assert!(view.keyboard.backlight_supports_level);
+        assert!(view.keyboard.backlight_supports_power_save);
+        assert!(view.keyboard.backlight_supports_duration);
+        assert_eq!(view.keyboard.backlight_duration_seconds, 30);
+        assert!(view.has_brightness_control);
+        assert_eq!(view.hardware_brightness, 75);
 
         let json = serde_json::to_value(from_event(Event::Snapshot(snapshot))).unwrap();
+        assert_eq!(json["hasBrightnessControl"], true);
+        assert_eq!(json["hardwareBrightness"], 75);
+        assert_eq!(json["keyboard"]["backlightMode"], 3);
+        assert_eq!(json["keyboard"]["backlightLevels"], 8);
+        assert_eq!(json["keyboard"]["backlightSupportsDuration"], true);
+        assert_eq!(json["keyboard"]["backlightDurationSeconds"], 30);
         assert_eq!(json["keyboard"]["gKeyCount"], 5);
         assert_eq!(json["keyboard"]["mKeyCount"], 3);
         assert_eq!(json["keyboard"]["perKeyZones"][0], 4);

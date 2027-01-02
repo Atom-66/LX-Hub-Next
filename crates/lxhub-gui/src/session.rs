@@ -19,7 +19,9 @@ use lxhub_hidpp::{CancelToken, HidppDevice, HidrawTransport, discover_devices};
 
 use crate::audio::AudioControl;
 use crate::messages::DeviceSnapshot;
-use crate::session_keyboard::{open_keyboard, probe_keyboard_capabilities};
+use crate::session_keyboard::{
+    open_keyboard, probe_keyboard_capabilities, read_hardware_brightness,
+};
 use crate::session_open::{OpenFailure, open_audio, open_hidpp};
 use crate::session_probe::{
     hires_wheel_supported, profile_name, profile_params, read_firmware, read_smartshift,
@@ -418,6 +420,8 @@ impl Session {
             }
         }
 
+        snapshot.hardware_brightness = read_hardware_brightness(dev);
+
         let mut session = Self {
             battery_caps: None,
             device,
@@ -482,6 +486,7 @@ fn probe_capabilities(
             caps.has_battery = true;
         }
         caps.has_smartshift = has_smartshift;
+        caps.has_brightness_control = device.has_brightness_control();
         return caps;
     }
     if let Some(descriptor) = descriptor.filter(|d| d.category.is_keyboard()) {
@@ -512,6 +517,7 @@ fn probe_capabilities(
     };
     caps.has_battery = device.has_feature(lxhub_hidpp::features::UnifiedBattery::FEATURE_ID);
     caps.has_smartshift = has_smartshift;
+    caps.has_brightness_control = device.has_brightness_control();
     if device.has_feature(OnboardProfiles::FEATURE_ID) {
         if let Ok(desc) = device.profiles_desc() {
             caps.onboard_profiles = desc.profile_count;

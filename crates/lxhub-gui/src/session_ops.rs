@@ -24,6 +24,8 @@ use crate::lighting_store;
 use crate::macro_bindings::{MacroBindingEntry, MacroBindingStore};
 use crate::messages::PerKeyColorState;
 use crate::session::{PerKeyMode, Session};
+use crate::session_keyboard::backlight_state_snapshot;
+use crate::session_lighting::FRAME_GAP;
 use crate::session_probe::profile_name;
 
 /// Live DPI state captured before a profile or binding write.
@@ -1255,6 +1257,10 @@ impl Session {
         }
         for (zone, color) in colors.iter().enumerate() {
             self.apply_live_effect(zone as u8, &LightingEffect::Static(*color))?;
+            if zone + 1 < colors.len() {
+                // Controllers drop closely spaced effect reports.
+                std::thread::sleep(FRAME_GAP);
+            }
         }
         Ok(())
     }
@@ -1272,6 +1278,9 @@ impl Session {
                 if !err.contains("not supported") && !err.contains("not present") {
                     return Err(err);
                 }
+            }
+            if zone + 1 < zones {
+                std::thread::sleep(FRAME_GAP);
             }
         }
         Ok(())
@@ -1382,19 +1391,70 @@ impl Session {
         })
     }
 
+    fn apply_backlight_state(
+        &mut self,
+        state: lxhub_hidpp::features::backlight::BacklightState,
+    ) {
+        self.snapshot.keyboard_brightness =
+            lxhub_hidpp::features::backlight::level_to_percentage(
+                state.current_level,
+                state.nb_levels,
+            );
+        self.snapshot.keyboard_backlight = Some(backlight_state_snapshot(&state));
+    }
+
     pub fn set_keyboard_brightness(&mut self, brightness: u8) -> Result<(), String> {
-        if !self.snapshot.capabilities.supports_rgb() {
-            return Err("this keyboard has no lighting controller".into());
-        }
         let clamped = brightness.min(100);
         let device = self.hidpp()?;
-        if !device.has_backlight_control() {
+        if !device.has_backlight() {
             return Err("this keyboard has no adjustable backlight".into());
         }
-        device
+        let state = device
             .set_keyboard_brightness(clamped)
             .map_err(|err| err.to_string())?;
-        self.snapshot.keyboard_brightness = clamped;
+        self.apply_backlight_state(state);
+        Ok(())
+    }
+
+    /// Switches the 0x1982 backlight between automatic (ambient light) and
+    /// held manual mode.
+    pub fn set_keyboard_backlight_mode(&mut self, automatic: bool) -> Result<(), String> {
+        let device = self.hidpp()?;
+        let state = device
+            .set_keyboard_backlight_mode(automatic)
+            .map_err(|err| err.to_string())?;
+        self.apply_backlight_state(state);
+        Ok(())
+    }
+
+    /// Toggles 0x1982 battery power saving for the backlight.
+    pub fn set_keyboard_backlight_power_save(&mut self, enabled: bool) -> Result<(), String> {
+        let device = self.hidpp()?;
+        let state = device
+            .set_keyboard_backlight_power_save(enabled)
+            .map_err(|err| err.to_string())?;
+        self.apply_backlight_state(state);
+        Ok(())
+    }
+
+    /// Sets the 0x1982 backlight fade-out duration in seconds.
+    pub fn set_keyboard_backlight_duration(&mut self, seconds: u16) -> Result<(), String> {
+        let device = self.hidpp()?;
+        let state = device
+            .set_keyboard_backlight_duration(seconds)
+            .map_err(|err| err.to_string())?;
+        self.apply_backlight_state(state);
+        Ok(())
+    }
+
+    /// Sets hardware brightness (0..=100) through HID++ 0x8040 and updates the
+    /// snapshot with the verified readback.
+    pub fn set_hardware_brightness(&mut self, percent: u8) -> Result<(), String> {
+        if !self.snapshot.capabilities.has_brightness_control {
+            return Err("this device has no HID++ brightness control".into());
+        }
+        let actual = self.apply_hardware_brightness(percent.min(100))?;
+        self.snapshot.hardware_brightness = actual;
         Ok(())
     }
 }

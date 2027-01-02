@@ -24,3 +24,27 @@ export function resolvePerKeyZone(zones: number[], preferred?: number): number |
   if (preferred !== undefined && zones.includes(preferred)) return preferred;
   return zones[0];
 }
+
+/** Default fade-out timer choices offered for HID++ 0x1982 backlights (seconds). */
+export const BACKLIGHT_DURATION_OPTIONS = [5, 10, 15, 30, 60, 120, 300];
+
+/** Whether a 0x1982 mode byte means the ambient-light sensor is in control. */
+export function backlightModeIsAutomatic(mode: number): boolean {
+  return mode === 1 || mode === 2;
+}
+
+/** Fade-out choices, including a stored value the presets do not list. */
+export function backlightDurationOptions(current: number): number[] {
+  const options = [...BACKLIGHT_DURATION_OPTIONS];
+  if (current > 0 && !options.includes(current)) {
+    options.push(current);
+    options.sort((a, b) => a - b);
+  }
+  return options;
+}
+
+/** Human-readable fade-out duration (`15 s`, `2 min`). */
+export function formatBacklightDuration(seconds: number): string {
+  if (seconds >= 60 && seconds % 60 === 0) return `${seconds / 60} min`;
+  return `${seconds} s`;
+}

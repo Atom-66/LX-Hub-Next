@@ -3,7 +3,9 @@
 
 pub mod backlight;
 pub mod battery;
+pub mod brightness_control;
 pub mod color_led;
+pub mod device_information;
 pub mod device_name;
 pub mod dpi;
 pub mod extended_dpi;
@@ -20,8 +22,15 @@ pub mod reprog_controls;
 pub mod rgb_effects;
 pub mod smart_shift;
 
-pub use backlight::{Backlight, BacklightSettings, BacklightReadout, BacklightControlMode};
+pub use backlight::{
+    Backlight, BacklightChange, BacklightControlMode, BacklightReadout, BacklightSettings,
+    BacklightState,
+};
 pub use battery::{BatteryCapabilities, BatteryLevel, BatteryStatus, ChargeState, UnifiedBattery};
+pub use brightness_control::{
+    BrightnessCapabilities, BrightnessControl, BrightnessInfo,
+};
+pub use device_information::{DeviceInfo, DeviceInformation};
 pub use color_led::{
     ColorLedEffects, EffectSettings, LedInfo, Persistence as LedPersistence, SwControl,
     ZoneEffectInfo, ZoneInfo,

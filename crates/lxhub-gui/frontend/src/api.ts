@@ -180,6 +180,21 @@ export const api = {
   setKeyboardBrightness: (brightness: number) =>
     invoke<void>("set_keyboard_brightness", { brightness }),
 
+  /** Switches the 0x1982 backlight between automatic (ambient light) and held manual mode. */
+  setKeyboardBacklightMode: (automatic: boolean) =>
+    invoke<void>("set_keyboard_backlight_mode", { automatic }),
+
+  /** Toggles 0x1982 battery power saving for the backlight. */
+  setKeyboardBacklightPowerSave: (enabled: boolean) =>
+    invoke<void>("set_keyboard_backlight_power_save", { enabled }),
+
+  /** Sets the 0x1982 backlight fade-out duration in seconds (multiple of 5). */
+  setKeyboardBacklightDuration: (seconds: number) =>
+    invoke<void>("set_keyboard_backlight_duration", { seconds }),
+
+  /** Sets hardware brightness through HID++ 0x8040 BrightnessControl, 0..=100. */
+  setBrightness: (percent: number) => invoke<void>("set_brightness", { percent }),
+
   refreshDiagnostics: () => invoke<void>("refresh_diagnostics"),
 
   getAutostart: () => invoke<AutostartView>("get_autostart"),

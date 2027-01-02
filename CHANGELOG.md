@@ -6,6 +6,65 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.19.0] - 2027-01-02
+
+### Added
+
+- **HID++ 0x8040 BrightnessControl** — new `BrightnessControl` feature handler
+  (`getInfo`, `getBrightness`, `setBrightness`, `getIllumination`,
+  `setIllumination`) with min/max/steps parsing and percentage mapping. Devices
+  that expose 0x8040 now apply lighting brightness through the hardware
+  (verified by readback) and send unscaled RGB colours; devices without the
+  feature keep scaling the RGB colour as before. The snapshot, UI and the
+  Lighting pages show the real hardware brightness path instead of claiming
+  HID++ has no brightness control.
+- **Complete HID++ 0x1982 Backlight2 configuration** — read-modify-write of the
+  full configuration preserving unknown option bits and all four fade-out
+  timers, automatic/manual mode switching (freezing the displayed level when
+  leaving automatic mode), battery power saving and fade-out timers (5-second
+  units, up to two hours), strict feature-version 3 gating for levels and
+  timers, capability checks before any write, and readback verification for
+  every change. Backlight-only keyboards with no RGB zones now have working
+  brightness and mode controls, and the keyboard Lighting page exposes mode
+  (Auto/Manual), power saving and timer selectors in English and Polish.
+- **0x8071 power-mode wire commands** — device facade helpers for
+  `getPowerModeConfig`/`setPowerModeConfig`, `getPowerMode`/`setPowerMode` and
+  `shutdown`, with wire-level PTY coverage.
+- **HID++ 0x0003 DeviceInformation** — unit ID reads used by the RGB control
+  lease so devices are distinguished on a shared route (receiver slot swap or
+  two units on one direct route).
+
+### Changed
+
+- **0x8071 lease is bound to the device unit ID** — every claim records the
+  0x0003 unit ID; a release after a different device answers on the route is
+  skipped without touching the new device, a write after a swap claims control
+  fresh for the new unit, and `setSwControl` replies must echo the requested
+  flags (a mismatched echo restores the previous flags and leaves no lease).
+  Failed claims/effect writes roll back the flags they took.
+- **Multi-zone effect pacing** — live automation frames, clear frames and
+  multi-zone restore loops pace writes by 8 ms so controllers do not drop
+  closely spaced reports. Documented that 0x8070 volatile `setZoneEffect`
+  overrides effects without requiring the version-1 `getSwControl` /
+  `setSwControl` arbitration pair.
+
+### Tests
+
+- Unit tests for DeviceInformation (unit ID, absent feature, short reply),
+  BrightnessControl (split steps field, wire round-trip, percentage mapping),
+  Backlight2 (mode/option/timer read-modify-write, unknown bits and fourth
+  duration preserved, version-3 and capability rejection, readback mismatch),
+  and `RgbEffects.setSwControl` echo validation.
+- PTY wire tests: release skipped after a receiver/unit swap, mid-session swap
+  re-claims control for the new unit, echo mismatch rollback with no stale
+  lease, 3-zone live-frame pacing and full-power effect bits, 0x8071 power-mode
+  config/mode/shutdown commands, backlight v3 modes/options/timers without RGB
+  with restart readback, backlight v2 rejection and ignored-level readback,
+  and 0x8040 hardware brightness driving lighting + persistence across restart
+  + readback mismatch.
+- Frontend helper tests for backlight mode classification, timer choices and
+  duration formatting (`31` Node tests total).
+
 ## [0.18.1] - 2027-01-02
 
 ### Fixed

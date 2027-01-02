@@ -13,7 +13,7 @@ use crate::session::{PerKeyMode, Session};
 
 /// Spacing between staged lighting frames; the controller drops closely
 /// spaced reports (matches OpenLogi's `FRAME_GAP`).
-const FRAME_GAP: Duration = Duration::from_millis(8);
+pub(crate) const FRAME_GAP: Duration = Duration::from_millis(8);
 
 impl Session {
     pub(crate) fn lighting_key(&self) -> String {
@@ -48,6 +48,10 @@ impl Session {
         let key = self.lighting_key();
         let saved = lighting_store::load_for(&key);
         let had_saved = !saved.is_empty();
+        // Devices with HID++ 0x8040 BrightnessControl take brightness as a
+        // hardware value; colour is written unscaled. Without the feature the
+        // brightness is folded into the RGB colour as before.
+        let hw_brightness = self.snapshot.capabilities.has_brightness_control;
         let mut states = Vec::with_capacity(zone_count);
         for index in 0..zone_count {
             let zone = index as u8;
@@ -69,9 +73,28 @@ impl Session {
                 setting,
                 supported_effects: supported.clone(),
             });
-            if had_saved && !supported.is_empty() {
-                let effect = setting.hardware_effect();
+        }
+        if had_saved && hw_brightness {
+            let percent = states
+                .first()
+                .map(|state| state.setting.brightness)
+                .unwrap_or(100);
+            if let Ok(actual) = self.apply_hardware_brightness(percent) {
+                self.snapshot.hardware_brightness = actual;
+            }
+        }
+        for (index, state) in states.iter_mut().enumerate() {
+            let zone = index as u8;
+            if had_saved && !state.supported_effects.is_empty() {
+                let effect = if hw_brightness {
+                    state.setting.effect_value()
+                } else {
+                    state.setting.hardware_effect()
+                };
                 let _ = self.apply_hardware_effect(zone, &effect);
+                if zone_count > 1 {
+                    std::thread::sleep(FRAME_GAP);
+                }
             }
         }
         self.snapshot.lighting = states;
@@ -111,6 +134,15 @@ impl Session {
         device
             .apply_lighting_zone(&info, &mut self.lighting_lease, zone, effect)
             .map(|_| ())
+            .map_err(|err| err.to_string())
+    }
+
+    /// Writes hardware brightness through 0x8040 and returns the verified
+    /// percentage the device reports.
+    pub(crate) fn apply_hardware_brightness(&mut self, percent: u8) -> Result<u8, String> {
+        let device = self.hidpp()?;
+        device
+            .set_brightness_percent(percent.min(100))
             .map_err(|err| err.to_string())
     }
 
@@ -227,7 +259,21 @@ impl Session {
                 zone + 1
             ));
         }
-        self.apply_hardware_effect(zone, &setting.hardware_effect())?;
+        let hw_brightness = self.snapshot.capabilities.has_brightness_control;
+        let actual_brightness = if hw_brightness {
+            Some(self.apply_hardware_brightness(setting.brightness)?)
+        } else {
+            None
+        };
+        let effect = if hw_brightness {
+            setting.effect_value()
+        } else {
+            setting.hardware_effect()
+        };
+        self.apply_hardware_effect(zone, &effect)?;
+        if let Some(actual) = actual_brightness {
+            self.snapshot.hardware_brightness = actual;
+        }
 
         if self.snapshot.lighting.len() != usize::from(zones) {
             self.snapshot.lighting = (0..zones)
