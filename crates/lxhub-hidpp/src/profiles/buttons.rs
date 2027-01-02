@@ -286,6 +286,32 @@ mod tests {
     }
 
     #[test]
+    fn macro_markers_round_trip_through_onboard_encoding() {
+        for layer in 0..2u8 {
+            for button in 1..=16u8 {
+                let marker = lxhub_core::macro_marker_binding(button, layer).unwrap();
+                let expected = ButtonAction::Keyboard(marker.clone());
+                let raw = action_to_bytes_at(&ButtonAction::Macro("copy".into()), button, layer);
+                assert_eq!(raw, action_to_bytes(&expected));
+                let decoded = action_from_bytes(raw).expect("marker decodes");
+                assert_eq!(decoded, expected, "button {button} layer {layer}");
+                let ButtonAction::Keyboard(binding) = decoded else {
+                    panic!("marker must decode as a keyboard binding");
+                };
+                assert_eq!(
+                    lxhub_core::macro_marker_slot(&binding),
+                    Some((layer, button))
+                );
+            }
+        }
+        // G502 X DPI Up (button 10, Primary layer) stores F22 (usage 0x71).
+        assert_eq!(
+            action_to_bytes_at(&ButtonAction::Macro("clicker".into()), 10, 0),
+            [0x80, 0x02, 0x00, 0x71]
+        );
+    }
+
+    #[test]
     fn macro_bindings_encode_reserved_trigger_markers_per_slot_and_layer() {
         for layer in 0..2u8 {
             for button in 1..=16u8 {

@@ -6,6 +6,41 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.14.2] - 2027-01-02
+
+### Fixed
+
+- Assigning a software macro to a physical button on writable
+  onboard-profile mice no longer fails with
+  `the mouse did not store the requested button bindings`. Readback
+  verification now compares the stored profile with the encoded onboard
+  representation: a macro slot is stored as its reserved keyboard trigger
+  marker (for example `80 02 00 71` = F22 on G502 X **DPI Up**, button 10,
+  Primary layer) instead of comparing a `Macro` action against the decoded
+  keyboard binding. Trigger marker keys use the canonical HID key
+  representation (`F13`–`F24`, `Insert`/`Home`/`PageUp`/`Delete`) so markers
+  round-trip byte-for-byte through onboard decoding and orphaned markers are
+  recognised correctly.
+- Onboard write and readback failures now report concrete diagnostic data
+  both in the error returned to the UI and on stderr: profile format, sector,
+  profile slot, HID++ error code (for example `HID++ error 0x04` from
+  `0x8100`), and for every mismatching button the layer plus the requested
+  and stored four-byte values.
+- `udev/70-lx-hub.rules` now also grants active-seat `uaccess` to the
+  keyboard/consumer input collection (`ENV{ID_INPUT_KEYBOARD}=="1"`) of the
+  supported Logitech mice, in addition to the mouse collection
+  (`ENV{ID_INPUT_MOUSE}=="1"`). G-series mice expose the reserved macro
+  trigger markers through that separate evdev node, so the on-demand macro
+  listener can grab and swallow them without manual `input` group access.
+
+### Added
+
+- G502 X format-4 PTY emulator regression tests for assigning a macro to
+  `DPI Up` (button 10): marker write `80 02 00 71`, readback verification,
+  persisted macro binding with the previous `DPI Up` action, exact rejected
+  value diagnostics when the firmware rewrites the slot, and HID++ error
+  code/sector reporting when the write is rejected.
+
 ## [0.14.1] - 2027-01-02
 
 ### Fixed

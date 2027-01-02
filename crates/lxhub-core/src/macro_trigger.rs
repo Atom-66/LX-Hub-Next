@@ -23,10 +23,60 @@ pub const MARKER_USAGES: [u16; 32] = [
     0x49, 0x4A, 0x4B, 0x4C,
 ];
 
+/// Canonical [`Key`] representation of [`MARKER_USAGES`].
+///
+/// Onboard profile decoding normalises HID usages to named keys (`F13`..`F24`,
+/// `Insert`, `Home`, `PageUp`, `Delete`), so the marker binding must use the
+/// same representation to round-trip through the device flash byte-for-byte.
+const MARKER_KEYS: [Key; 32] = [
+    Key::F13,
+    Key::F14,
+    Key::F15,
+    Key::F16,
+    Key::F17,
+    Key::F18,
+    Key::F19,
+    Key::F20,
+    Key::F21,
+    Key::F22,
+    Key::F23,
+    Key::F24,
+    Key::Raw(0x54),
+    Key::Raw(0x55),
+    Key::Raw(0x56),
+    Key::Raw(0x57),
+    Key::Raw(0x58),
+    Key::Raw(0x59),
+    Key::Raw(0x5A),
+    Key::Raw(0x5B),
+    Key::Raw(0x5C),
+    Key::Raw(0x5D),
+    Key::Raw(0x5E),
+    Key::Raw(0x5F),
+    Key::Raw(0x60),
+    Key::Raw(0x61),
+    Key::Raw(0x62),
+    Key::Raw(0x63),
+    Key::Insert,
+    Key::Home,
+    Key::PageUp,
+    Key::Delete,
+];
+
 /// Number of button slots addressable per layer (1..=16).
 pub const MARKER_BUTTONS_PER_LAYER: u8 = 16;
 /// Number of bindable trigger layers: Primary and G-Shift.
 pub const MARKER_LAYERS: u8 = 2;
+
+fn marker_index_for_key(key: Key) -> Option<usize> {
+    if let Some(index) = MARKER_KEYS.iter().position(|candidate| *candidate == key) {
+        return Some(index);
+    }
+    let Key::Raw(usage) = key else {
+        return None;
+    };
+    MARKER_USAGES.iter().position(|candidate| *candidate == usage)
+}
 
 /// Returns the marker binding written to onboard memory for `(layer, button)`.
 ///
@@ -37,24 +87,23 @@ pub fn macro_marker_binding(button: u8, layer: u8) -> Option<KeyboardBinding> {
         return None;
     }
     let index = usize::from(layer) * usize::from(MARKER_BUTTONS_PER_LAYER) + usize::from(button - 1);
-    MARKER_USAGES.get(index).map(|usage| {
-        KeyboardBinding::new(KeyModifiers::NONE, Key::Raw(*usage))
+    MARKER_KEYS.get(index).map(|key| {
+        KeyboardBinding::new(KeyModifiers::NONE, *key)
     })
 }
 
 /// Decodes a marker keyboard binding back into `(layer, button)`.
 ///
-/// Ordinary user shortcuts never carry a reserved raw marker usage without
-/// modifiers, so the mapping is unambiguous. Modifier combinations that happen
-/// to reuse a marker usage are ignored and stay regular shortcuts.
+/// Ordinary user shortcuts never carry a reserved marker key without
+/// modifiers, so the mapping is unambiguous. Both the canonical named key
+/// (returned by onboard-profile decoding for F13–F24/navigation keys) and the
+/// equivalent raw usage are recognised. Modifier combinations that happen to
+/// reuse a marker usage are ignored and stay regular shortcuts.
 pub fn macro_marker_slot(binding: &KeyboardBinding) -> Option<(u8, u8)> {
     if binding.modifiers != KeyModifiers::NONE {
         return None;
     }
-    let Key::Raw(usage) = binding.key else {
-        return None;
-    };
-    let index = MARKER_USAGES.iter().position(|candidate| *candidate == usage)?;
+    let index = marker_index_for_key(binding.key)?;
     let layer = (index / usize::from(MARKER_BUTTONS_PER_LAYER)) as u8;
     let button = (index % usize::from(MARKER_BUTTONS_PER_LAYER)) as u8 + 1;
     Some((layer, button))
@@ -84,6 +133,23 @@ mod tests {
         assert!(macro_marker_binding(0, 0).is_none());
         assert!(macro_marker_binding(17, 0).is_none());
         assert!(macro_marker_binding(1, 2).is_none());
+    }
+
+    #[test]
+    fn marker_keys_match_usages_and_accept_equivalent_raw_keys() {
+        for (index, usage) in MARKER_USAGES.iter().enumerate() {
+            let button = (index % usize::from(MARKER_BUTTONS_PER_LAYER)) as u8 + 1;
+            let layer = (index / usize::from(MARKER_BUTTONS_PER_LAYER)) as u8;
+            let binding = macro_marker_binding(button, layer).unwrap();
+            let raw = KeyboardBinding::new(KeyModifiers::NONE, Key::Raw(*usage));
+            assert_eq!(macro_marker_slot(&raw), Some((layer, button)));
+            assert_eq!(macro_marker_slot(&binding), Some((layer, button)));
+        }
+        let dpi_up_primary = macro_marker_binding(10, 0).unwrap();
+        assert_eq!(dpi_up_primary.key, Key::F22);
+        assert_eq!(macro_marker_slot(&dpi_up_primary), Some((0, 10)));
+        let legacy_raw = KeyboardBinding::new(KeyModifiers::NONE, Key::Raw(0x71));
+        assert_eq!(macro_marker_slot(&legacy_raw), Some((0, 10)));
     }
 
     #[test]

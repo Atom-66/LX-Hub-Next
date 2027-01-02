@@ -73,19 +73,12 @@ impl MacroBindingStore {
         config_home.join("lx-hub").join("macro-bindings.json")
     }
 
+    /// Resolves `$LXHUB_CONFIG_DIR`, `$XDG_CONFIG_HOME/lx-hub` or
+    /// `$HOME/.config/lx-hub` and returns the `macro-bindings.json` path.
     pub fn default_path() -> Result<PathBuf, String> {
-        let base = if let Some(value) = std::env::var_os("XDG_CONFIG_HOME")
-            && !value.is_empty()
-        {
-            PathBuf::from(value)
-        } else if let Some(value) = std::env::var_os("HOME")
-            && !value.is_empty()
-        {
-            PathBuf::from(value).join(".config")
-        } else {
-            return Err("Cannot locate the XDG config directory (HOME is unset)".into());
-        };
-        Ok(Self::path(&base))
+        let dir = crate::audio::config_dir()
+            .ok_or("Cannot locate the LX-Hub config directory (HOME is unset)")?;
+        Ok(dir.join("macro-bindings.json"))
     }
 
     /// Loads the store. A missing file is empty; malformed individual entries

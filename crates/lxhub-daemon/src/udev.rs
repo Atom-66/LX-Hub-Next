@@ -153,14 +153,30 @@ pub fn collect_rules(_acl: &DeviceAcl, devices: &[MouseDescriptor]) -> Vec<UdevR
             tags: vec!["uaccess".to_string()],
             options: Vec::new(),
         });
+        let input_attrs = vec![
+            ("id/vendor".to_string(), format!("{vendor:04x}")),
+            ("id/product".to_string(), pid_alternation(&pids)),
+        ];
         rules.push(UdevRule {
             kernel: "event*".to_string(),
             subsystem: "input".to_string(),
-            attrs: vec![
-                ("id/vendor".to_string(), format!("{vendor:04x}")),
-                ("id/product".to_string(), pid_alternation(&pids)),
-            ],
+            attrs: input_attrs.clone(),
             env: vec![("ID_INPUT_MOUSE".to_string(), "1".to_string())],
+            owner: None,
+            group: None,
+            mode: None,
+            tags: vec!["uaccess".to_string()],
+            options: Vec::new(),
+        });
+        // G-series mice expose a separate keyboard/consumer input node for
+        // onboard keyboard bindings and macro trigger markers. Grant it
+        // active-seat access too so the macro listener can grab and swallow
+        // the reserved marker keys emitted by the mouse firmware.
+        rules.push(UdevRule {
+            kernel: "event*".to_string(),
+            subsystem: "input".to_string(),
+            attrs: input_attrs,
+            env: vec![("ID_INPUT_KEYBOARD".to_string(), "1".to_string())],
             owner: None,
             group: None,
             mode: None,
@@ -267,7 +283,7 @@ mod tests {
         ];
         let acl = DeviceAcl::new("atom", "input");
         let rules = collect_rules(&acl, &devices);
-        assert_eq!(rules.len(), 3);
+        assert_eq!(rules.len(), 4);
 
         let hidraw = &rules[0];
         assert_eq!(hidraw.kernel, "hidraw*");
@@ -301,7 +317,18 @@ mod tests {
         assert!(input.group.is_none());
         assert_eq!(input.tags, vec!["uaccess".to_string()]);
 
-        let uinput = &rules[2];
+        let keyboard = &rules[2];
+        assert_eq!(keyboard.kernel, "event*");
+        assert_eq!(keyboard.subsystem, "input");
+        assert_eq!(keyboard.attrs, input.attrs);
+        assert_eq!(
+            keyboard.env,
+            vec![("ID_INPUT_KEYBOARD".to_string(), "1".to_string())]
+        );
+        assert!(keyboard.group.is_none());
+        assert_eq!(keyboard.tags, vec!["uaccess".to_string()]);
+
+        let uinput = &rules[3];
         assert_eq!(uinput.kernel, "uinput");
         assert_eq!(uinput.subsystem, "misc");
         assert!(uinput.attrs.is_empty());
@@ -319,6 +346,10 @@ mod tests {
              ATTRS{id/product}==\"c099|c539|c548\", ENV{ID_INPUT_MOUSE}==\"1\", TAG+=\"uaccess\""
         ));
         assert!(text.contains(
+            "KERNEL==\"event*\", SUBSYSTEM==\"input\", ATTRS{id/vendor}==\"046d\", \
+             ATTRS{id/product}==\"c099|c539|c548\", ENV{ID_INPUT_KEYBOARD}==\"1\", TAG+=\"uaccess\""
+        ));
+        assert!(text.contains(
             "KERNEL==\"uinput\", SUBSYSTEM==\"misc\", TAG+=\"uaccess\", OPTIONS+=\"static_node=uinput\""
         ));
         assert!(!text.contains("GROUP="));
@@ -327,6 +358,7 @@ mod tests {
         // No catch-all hidraw/input rule without VID/PID matching.
         assert!(!text.contains("KERNEL==\"hidraw*\", SUBSYSTEM==\"hidraw\", TAG+=\"uaccess\""));
         assert!(!text.contains("KERNEL==\"event*\", SUBSYSTEM==\"input\", ENV{ID_INPUT_MOUSE}==\"1\", TAG+=\"uaccess\""));
+        assert!(!text.contains("KERNEL==\"event*\", SUBSYSTEM==\"input\", ENV{ID_INPUT_KEYBOARD}==\"1\", TAG+=\"uaccess\""));
     }
 
     #[test]
@@ -337,6 +369,7 @@ mod tests {
         assert_eq!(rules[0].kernel, "uinput");
         assert!(!render_rules(&acl, &[]).contains("KERNEL==\"hidraw*\""));
         assert!(!render_rules(&acl, &[]).contains("KERNEL==\"event*\""));
+
     }
 
     #[test]

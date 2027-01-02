@@ -76,6 +76,9 @@ struct EmuState {
     backlight_levels: u8,
     backlight_level: u8,
     backlight_config_writes: Vec<[u8; 16]>,
+    // Fault injection for write/verification regression tests.
+    write_end_error: Option<u8>,
+    mutate_sector_binding: Option<(usize, [u8; 4])>,
 }
 
 impl EmuState {
@@ -523,11 +526,24 @@ fn handle_onboard(
             if staging.cursor != staging.declared {
                 return Err(2);
             }
+            if let Some(code) = state.write_end_error {
+                return Err(code);
+            }
             if verify_crc16(&staging.data).is_err() {
                 // Firmware rejects an unsealed sector; never commit it.
                 return Err(2);
             }
-            state.sectors.insert(staging.sector, staging.data);
+            let mut data = staging.data;
+            if let Some((offset, bytes)) = state.mutate_sector_binding
+                && staging.sector == 0x0001
+                && offset + bytes.len() <= data.len().saturating_sub(2)
+            {
+                data[offset..offset + bytes.len()].copy_from_slice(&bytes);
+                let mut body = data[..data.len() - 2].to_vec();
+                append_crc16(&mut body);
+                data = body;
+            }
+            state.sectors.insert(staging.sector, data);
             state.sector_writes.push(staging.sector);
             Ok(vec![])
         }
@@ -700,6 +716,8 @@ fn blank_state(format: u8, reprog_enabled: bool) -> EmuState {
         backlight_levels: 0,
         backlight_level: 0,
         backlight_config_writes: Vec::new(),
+        write_end_error: None,
+        mutate_sector_binding: None,
     };
     let factory = formatted_profile(format, &factory_profile());
     state.sectors.insert(0x0101, factory);
@@ -777,6 +795,7 @@ fn reopen_session(device: &mut PtyDevice) -> Session {
 
 #[test]
 fn onboarding_a_fresh_f5_mouse_migrates_profile_and_applies_bindings() {
+    let _guard = wire_config_lock();
     let mut device = PtyDevice::new(blank_state(5, false), 5, false);
     let mut session = open_session(&mut device);
 
@@ -923,6 +942,7 @@ fn onboarding_a_fresh_f5_mouse_migrates_profile_and_applies_bindings() {
 
 #[test]
 fn boundary_08_reprog_controls_enumerate_and_remap_without_onboard_write() {
+    let _guard = wire_config_lock();
     // Format 6 is read-only in LX-Hub-Next; this mouse exposes 0x1b04 controls.
     let state = blank_state(6, true);
     let mut device = PtyDevice::new(state, 6, true);
@@ -981,13 +1001,114 @@ fn boundary_08_reprog_controls_enumerate_and_remap_without_onboard_write() {
     drop(session);
 }
 
-/// Serializes tests that redirect `LXHUB_CONFIG_DIR` to a temp directory.
-fn with_lighting_config<T>(f: impl FnOnce() -> T) -> T {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+#[test]
+fn g502x_macro_binding_to_dpi_up_writes_marker_and_verifies_readback() {
+    with_lighting_config(|| {
+        let mut device = PtyDevice::new(blank_state(4, false), 4, false);
+        let mut session = open_session(&mut device);
+        assert_eq!(session.profile_format, 4);
+        assert_eq!(session.snapshot.capabilities.button_count, 11);
+        assert!(session.snapshot.buttons.iter().any(|assignment| {
+            assignment.button == 10 && assignment.action == ButtonAction::Mouse(MouseAction::DpiUp)
+        }));
+
+        session
+            .assign_action(10, 0, "macro:clicker")
+            .expect("G502 X DPI Up macro binding must write and verify its marker");
+
+        {
+            let st = device.state();
+            let sector = st.sectors.get(&0x0001).expect("user profile sector");
+            assert_eq!(
+                &sector[68..72],
+                &[0x80, 0x02, 0x00, 0x71],
+                "DPI Up slot 10 stores the reserved F22 trigger marker"
+            );
+            let stored = profiles::decode_profile(4, sector).expect("stored profile decodes");
+            let action = stored
+                .buttons
+                .iter()
+                .find(|assignment| assignment.button == 10)
+                .map(|assignment| assignment.action.clone())
+                .expect("DPI Up binding present");
+            let ButtonAction::Keyboard(binding) = action else {
+                panic!("macro marker must be stored as a keyboard binding");
+            };
+            assert_eq!(binding.key, Key::F22);
+            assert_eq!(lxhub_core::macro_marker_slot(&binding), Some((0, 10)));
+            assert!(st.modes_set.windows(2).any(|pair| pair == [2, 1]));
+        }
+        assert!(session.snapshot.buttons.iter().any(|assignment| {
+            assignment.button == 10
+                && assignment.action == ButtonAction::Macro("clicker".into())
+        }));
+
+        let store_path = crate::macro_bindings::MacroBindingStore::default_path().unwrap();
+        let store_json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&store_path).unwrap()).unwrap();
+        let entry = &store_json["bindings"][0];
+        assert_eq!(entry["button"], 10);
+        assert_eq!(entry["layer"], 0);
+        assert_eq!(entry["macroId"], "clicker");
+        assert_eq!(entry["previous"]["mouse"], "dpi_up");
+    });
+}
+
+#[test]
+fn g502x_macro_binding_rejection_reports_exact_rejected_marker_value() {
+    with_lighting_config(|| {
+        let mut state = blank_state(4, false);
+        // Firmware normalises DPI Up slot 10 back to its native DPI-up action.
+        state.mutate_sector_binding = Some((68, [0x90, 0x03, 0x00, 0x00]));
+        let mut device = PtyDevice::new(state, 4, false);
+        let mut session = open_session(&mut device);
+        let err = session
+            .assign_action(10, 0, "macro:clicker")
+            .expect_err("readback mismatch must fail");
+        assert!(err.contains("did not store"), "{err}");
+        assert!(err.contains("format 4"), "{err}");
+        assert!(err.contains("sector 0x0001"), "{err}");
+        assert!(err.contains("button 10 (Primary)"), "{err}");
+        assert!(err.contains("80 02 00 71"), "{err}");
+        assert!(err.contains("90 03 00 00"), "{err}");
+        let store_path = crate::macro_bindings::MacroBindingStore::default_path().unwrap();
+        assert!(
+            !store_path.exists(),
+            "failed write must not persist a macro binding"
+        );
+    });
+}
+
+#[test]
+fn g502x_onboard_write_error_reports_hidpp_code_and_sector() {
+    with_lighting_config(|| {
+        let mut state = blank_state(4, false);
+        state.write_end_error = Some(4); // HID++ HARDWARE_ERROR
+        let mut device = PtyDevice::new(state, 4, false);
+        let mut session = open_session(&mut device);
+        let err = session
+            .assign_action(10, 0, "macro:clicker")
+            .expect_err("device write error must surface");
+        assert!(err.contains("HID++ error 0x04"), "{err}");
+        assert!(err.contains("format 4"), "{err}");
+        assert!(err.contains("sector 0x0001"), "{err}");
+    });
+}
+
+/// Serializes tests that redirect `LXHUB_CONFIG_DIR` to a temp directory or
+/// open a session that reads the shared macro-binding store.
+fn wire_config_lock() -> std::sync::MutexGuard<'static, ()> {
     use std::sync::{Mutex, OnceLock};
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn with_lighting_config<T>(f: impl FnOnce() -> T) -> T {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let _guard = LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+    let _guard = wire_config_lock();
     let dir = std::env::temp_dir().join(format!(
         "lxhub-lighting-wire-{}-{}",
         std::process::id(),
@@ -996,7 +1117,8 @@ fn with_lighting_config<T>(f: impl FnOnce() -> T) -> T {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let previous = std::env::var_os("LXHUB_CONFIG_DIR");
-    // SAFETY: serialized by LOCK; no other test reads this variable concurrently.
+    // SAFETY: serialized by the wire_config_lock; no other test reads this
+    // variable concurrently.
     unsafe {
         std::env::set_var("LXHUB_CONFIG_DIR", &dir);
     }

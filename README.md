@@ -168,9 +168,9 @@ curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall
 curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall --purge
 
 # Manual package links (verified by SHA256SUMS.txt and its Ed25519 signature)
-sudo apt install ./LX-Hub-Next_0.14.1_amd64.deb
-sudo dnf install ./LX-Hub-Next-0.14.1-1.x86_64.rpm
-chmod +x LX-Hub-Next_0.14.1_amd64.AppImage && ./LX-Hub-Next_0.14.1_amd64.AppImage
+sudo apt install ./LX-Hub-Next_0.14.2_amd64.deb
+sudo dnf install ./LX-Hub-Next-0.14.2-1.x86_64.rpm
+chmod +x LX-Hub-Next_0.14.2_amd64.AppImage && ./LX-Hub-Next_0.14.2_amd64.AppImage
 ```
 
 The public installer script is readable before running at
@@ -243,10 +243,12 @@ grants the active-seat user (systemd-logind `uaccess`) access to Logitech
 `hidraw*` nodes scoped to the VID/PIDs declared across `devices/**/*.toml`;
 there is **no `input` group requirement and no manual `usermod` command**.
 
-The rule also includes optional `event*` (mouse-only, `ID_INPUT_MOUSE`) and
-`uinput` (`OPTIONS+="static_node=uinput"`) `uaccess` permissions for software
-macros. LX-Hub-Next probes and starts that evdev/uinput listener **only on
-demand** when recording, Button Spy, macro trigger playback or a macro test is
+The rule also includes optional `event*` (`ID_INPUT_MOUSE` for the mouse node
+and `ID_INPUT_KEYBOARD` for the keyboard/consumer collection where G-series
+mice emit onboard keyboard bindings and macro trigger markers) and `uinput`
+(`OPTIONS+="static_node=uinput"`) `uaccess` permissions for software macros.
+LX-Hub-Next probes and starts that evdev/uinput listener **only on demand**
+when recording, Button Spy, macro trigger playback or a macro test is
 requested; normal app startup, settings changes, DPI/RGB and HID++ button
 assignments never open `/dev/input/event*` or `/dev/uinput`.
 

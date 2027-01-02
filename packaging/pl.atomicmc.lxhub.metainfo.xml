@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.14.2" date="2027-01-02">
+      <description>
+        <p>Fixes assigning software macros to physical buttons on writable onboard-profile mice such as the Logitech G502 X (including DPI Up): readback verification now checks the encoded keyboard trigger marker instead of the local macro id, marker keys round-trip canonically through onboard decoding, and failures report the exact HID++ error code plus requested/stored four-byte values per button. Udev rules also grant active-seat uaccess to the mouse keyboard/consumer input collection used for macro trigger markers.</p>
+      </description>
+    </release>
     <release version="0.14.1" date="2027-01-02">
       <description>
         <p>Synchronizes the published website/install.sh with the root install.sh so the AppImage fallback installs the packaged 70-lx-hub.rules (active-seat uaccess, no input group) and cleans it up on uninstall; CI now verifies byte-identical installers, shell syntax, udev rule content and absence of manual usermod/input-group instructions.</p>

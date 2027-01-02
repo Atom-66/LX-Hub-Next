@@ -66,10 +66,15 @@ impl Session {
         if matches!(mode, Some(OnboardMode::Onboard)) {
             let _ = OnboardProfiles::set_mode(client, OnboardMode::Host);
         }
-        OnboardProfiles::set_mode(client, OnboardMode::Onboard)
-            .map_err(|err| format!("failed to select onboard mode: {err}"))?;
+        OnboardProfiles::set_mode(client, OnboardMode::Onboard).map_err(|err| {
+            format!("failed to select onboard mode (HID++ 0x8100 setMode): {err}")
+        })?;
         OnboardProfiles::set_current_profile(client, CurrentProfile { bank: 0, number })
-            .map_err(|err| format!("failed to activate onboard profile {number}: {err}"))?;
+            .map_err(|err| {
+                format!(
+                    "failed to activate onboard profile {number} (HID++ 0x8100 setCurrentProfile): {err}"
+                )
+            })?;
         Ok(())
     }
 
@@ -107,9 +112,14 @@ impl Session {
             let device = self.hidpp()?;
             device
                 .write_profile(format, sector, size, &profile)
-                .map_err(|err| format!("failed to write user profile: {err}"))?;
-            manage::write_directory(device.client_mut(), &entries, size)
-                .map_err(|err| format!("failed to write profile directory: {err}"))?;
+                .map_err(|err| {
+                    format!(
+                        "failed to write user profile (format {format}, sector 0x{sector:04x}): {err}"
+                    )
+                })?;
+            manage::write_directory(device.client_mut(), &entries, size).map_err(|err| {
+                format!("failed to write profile directory (sector 0x0000): {err}")
+            })?;
         }
         self.directory = entries;
         self.sectors = vec![sector];
@@ -145,6 +155,91 @@ impl Session {
         self.ensure_writable(action)
     }
 
+    /// Compares the requested button tables with the profile the mouse stored.
+    ///
+    /// Software macros are encoded in onboard memory as reserved keyboard
+    /// marker keys, so the requested profile is normalised the same way before
+    /// comparing it with the decoded readback. Each mismatch reports the exact
+    /// requested and stored four-byte binding from the sector.
+    fn binding_mismatches(
+        requested: &Profile,
+        stored: &Profile,
+        raw_sector: &[u8],
+    ) -> Vec<String> {
+        let mut mismatches = Vec::new();
+        for (layer, layer_label, requested_list, stored_list, base) in [
+            (0u8, "Primary", &requested.buttons, &stored.buttons, 32usize),
+            (
+                1u8,
+                "G-Shift",
+                &requested.gshift_buttons,
+                &stored.gshift_buttons,
+                96usize,
+            ),
+        ] {
+            for button in 1..=16u8 {
+                let requested_action = requested_list
+                    .iter()
+                    .find(|assignment| assignment.button == button)
+                    .map(|assignment| &assignment.action);
+                let expected = match requested_action {
+                    None | Some(ButtonAction::Disabled) => None,
+                    Some(ButtonAction::Macro(_)) => {
+                        lxhub_core::macro_marker_binding(button, layer)
+                            .map(ButtonAction::Keyboard)
+                    }
+                    Some(other) => Some(other.clone()),
+                };
+                let actual = stored_list
+                    .iter()
+                    .find(|assignment| assignment.button == button)
+                    .map(|assignment| assignment.action.clone())
+                    .filter(|action| *action != ButtonAction::Disabled);
+                if expected == actual {
+                    continue;
+                }
+                let expected_bytes = match requested_action {
+                    Some(action) if *action != ButtonAction::Disabled => {
+                        lxhub_hidpp::profiles::buttons::action_to_bytes_at(action, button, layer)
+                    }
+                    _ => [0xFF; 4],
+                };
+                let offset = base + usize::from(button - 1) * 4;
+                let stored_bytes: [u8; 4] = raw_sector
+                    .get(offset..offset + 4)
+                    .and_then(|slice| slice.try_into().ok())
+                    .unwrap_or([0xFF; 4]);
+                let expected_label = match requested_action {
+                    Some(ButtonAction::Macro(id)) => match &expected {
+                        Some(ButtonAction::Keyboard(binding)) => format!(
+                            "Macro {id} (trigger marker {})",
+                            crate::actions::action_label(&ButtonAction::Keyboard(*binding))
+                        ),
+                        _ => format!("Macro {id}"),
+                    },
+                    Some(action) => crate::actions::action_label(action),
+                    None => "Disabled".into(),
+                };
+                let stored_label = actual
+                    .as_ref()
+                    .map(crate::actions::action_label)
+                    .unwrap_or_else(|| "Disabled/unreadable".into());
+                mismatches.push(format!(
+                    "button {button} ({layer_label}) expected {expected_label} bytes {:02X} {:02X} {:02X} {:02X}, mouse stored {stored_label} bytes {:02X} {:02X} {:02X} {:02X}",
+                    expected_bytes[0],
+                    expected_bytes[1],
+                    expected_bytes[2],
+                    expected_bytes[3],
+                    stored_bytes[0],
+                    stored_bytes[1],
+                    stored_bytes[2],
+                    stored_bytes[3],
+                ));
+            }
+        }
+        mismatches
+    }
+
     /// Writes the active profile, verifies the device stored the button tables,
     /// and reloads the onboard profile so the hardware applies them immediately.
     pub(crate) fn write_active_profile_and_reload(
@@ -161,14 +256,33 @@ impl Session {
             let device = self.hidpp()?;
             device
                 .write_profile(format, sector, size, profile)
-                .map_err(|err| err.to_string())?;
-            let readback = device
-                .read_profile(format, sector, size)
-                .map_err(|err| format!("onboard profile readback failed: {err}"))?;
-            if readback.buttons != profile.buttons
-                || readback.gshift_buttons != profile.gshift_buttons
-            {
-                return Err("the mouse did not store the requested button bindings".into());
+                .map_err(|err| {
+                    format!(
+                        "failed to write onboard profile (format {format}, sector 0x{sector:04x}, profile slot {}): {err}",
+                        slot.saturating_add(1)
+                    )
+                })?;
+            let raw = OnboardProfiles::read_sector(device.client_mut(), sector, size).map_err(
+                |err| {
+                    format!(
+                        "onboard profile readback failed (format {format}, sector 0x{sector:04x}): {err}"
+                    )
+                },
+            )?;
+            let readback = lxhub_hidpp::profiles::decode_profile(format, &raw).map_err(|err| {
+                format!(
+                    "onboard profile readback decode failed (format {format}, sector 0x{sector:04x}): {err}"
+                )
+            })?;
+            let mismatches = Self::binding_mismatches(profile, &readback, &raw);
+            if !mismatches.is_empty() {
+                let message = format!(
+                    "the mouse did not store the requested button bindings (format {format}, sector 0x{sector:04x}, profile slot {}): {}",
+                    slot.saturating_add(1),
+                    mismatches.join("; ")
+                );
+                eprintln!("LX-Hub-Next: {message}");
+                return Err(message);
             }
         }
         self.reload_onboard_profile_at(slot)?;

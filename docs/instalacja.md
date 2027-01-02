@@ -64,8 +64,10 @@ Ta opcjonalna ścieżka software'owa (`event*` i `uinput`) jest sprawdzana i
 uruchamiana **wyłącznie na żądanie** — przy nagrywaniu, Button Spy, wyzwalaniu
 przypisanego makra lub teście makra. Uruchomienie aplikacji, zmiana ustawień,
 DPI/RGB i przypisań HID++ nie otwiera `/dev/input/event*` ani `/dev/uinput`, a
-reguła udev zawiera opcjonalne wpisy `event*` (tylko myszy, `ID_INPUT_MOUSE`) i
-`uinput` (`static_node=uinput`) z `uaccess`. Jeśli opcjonalny dostęp do makr jest
+reguła udev zawiera opcjonalne wpisy `event*` (`ID_INPUT_MOUSE` dla węzła myszy
+oraz `ID_INPUT_KEYBOARD` dla kolekcji klawiaturowej/konsumenckiej, przez którą
+myszy G-series wysyłają przypisania klawiszy onboard i znaczniki wyzwalaczy
+makr) oraz `uinput` (`static_node=uinput`) z `uaccess`. Jeśli opcjonalny dostęp do makr jest
 niedostępny, strona **Makra** pokazuje dokładny komunikat i nie blokuje
 zapisywania/edycji makr ani podstawowych funkcji urządzenia. Tryby odtwarzania:
 **Bez powtarzania**, **Powtarzaj przy przytrzymaniu**, **Przełącznik** i
