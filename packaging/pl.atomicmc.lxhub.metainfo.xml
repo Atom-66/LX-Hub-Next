@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.19.2" date="2027-01-02">
+      <description>
+        <p>Macro trigger listener fix for doubled cursor sensitivity: the listener now inspects real evdev capabilities (EVIOCGBIT/EVIOCGPROP) and grabs only Logitech keyboard nodes that can emit an active marker key. Physical pointer nodes (EV_REL or INPUT_PROP_POINTER) are never grabbed, so KWin/libinput keeps applying the mouse's per-device acceleration profile, and the forwarding proxy is created as a keyboard-only uinput device (EV_KEY, no relative axes, no INPUT_PROP_POINTER). Marker triggers and forwarding of regular/media keys are preserved; HID++ DPI handling is unchanged and covered by real G502 X byte-level regression fixtures.</p>
+      </description>
+    </release>
     <release version="0.19.1" date="2027-01-02">
       <description>
         <p>Onboard profile correctness and data-safety release: migration no longer discards the user profile catalog (a valid directory is preserved and the ROM copy goes to the first free slot, while a fresh mouse receives every available factory slot); delete, copy, import and activation work on a fresh mouse; every onboard profile and directory write is confirmed by full readback (buttons, DPI ladder/stage, name, polling rate, lighting, CRC, terminator and entries) with detailed field errors, snapshot protection and rollback of the previous valid sector/directory on failure; directory validation rejects reserved, duplicate, out-of-range and disabled-only entries before writing.</p>

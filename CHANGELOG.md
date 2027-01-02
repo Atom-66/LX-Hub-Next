@@ -6,6 +6,46 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.19.2] - 2027-01-02
+
+### Fixed
+
+- **Macro assignment no longer doubles cursor sensitivity on the G502 X** —
+  assigning a macro activated the trigger listener, which used `EVIOCGRAB` on
+  every Logitech `/dev/input/event*` node (including the physical mouse
+  pointer) and created a virtual proxy device that always declared
+  `EV_KEY + EV_REL + INPUT_PROP_POINTER`. KWin/libinput therefore stopped
+  seeing the physical mouse with its per-device acceleration profile and
+  treated the virtual pointer as a new mouse with the default adaptive profile,
+  making the cursor move roughly twice as fast at unchanged HID++ DPI. The
+  trigger listener now checks each node's real capabilities (`EVIOCGBIT` /
+  `EVIOCGPROP`): pointer nodes (`EV_REL` or `INPUT_PROP_POINTER`) are never
+  grabbed, and a node is grabbed only when its `EV_KEY` bitmap can emit one of
+  the active trigger marker keys. The trigger proxy is created as a
+  keyboard-only uinput device (`EV_KEY`, no relative axes and no
+  `INPUT_PROP_POINTER`), so KWin classifies it as a keyboard while the
+  physical pointer keeps its own settings. Non-marker keys (including media
+  keys) from the grabbed keyboard node are still forwarded, marker triggers
+  are still detected, and no DPI logic or HID++ `0x2201`/`0x8100` handling was
+  changed.
+
+### Tests
+
+- Real G502 X byte-level regression fixture (sector `0x0002` header
+  `01 02 00 20 03 b0 04 40 06 60 09 80 0c` with 800/1200/1600/2400/3200
+  stages and the second capture `01 01 00 b8 0b b8 0b` with 3000 DPI stages;
+  `0x2201` replies for 800/1600 and 3000/1600): macro assignment on DPI Up
+  writes the `80 02 00 71` marker over `90 03 00 00`, performs the
+  `Host → Onboard` reload with `setCurrentProfile(0, 2)`, keeps the DPI
+  header and sensor DPI (800 or 3000) with default 1600 unchanged, and makes
+  no `0x2202` requests on a G502 X that does not advertise that feature.
+- Listener regression tests with a pointer node (`EV_REL + EV_KEY`, no marker
+  bits) and a keyboard node carrying a marker bit: the pointer never reaches
+  the grab callback, only the keyboard node is grabbed, the proxy kind
+  declares `EV_KEY` only (no `EV_REL`, no `INPUT_PROP_POINTER`), marker press
+  and release still report triggers, and regular/media keys and `EV_SYN` are
+  forwarded while a keyboard-only proxy rejects relative axes.
+
 ## [0.19.1] - 2027-01-02
 
 ### Fixed

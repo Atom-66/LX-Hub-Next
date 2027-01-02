@@ -80,6 +80,93 @@ pub struct PlannedStep {
     pub delay_ms: u16,
 }
 
+/// evdev capabilities relevant when deciding whether an input node may emit
+/// macro trigger keys.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InputCapabilities {
+    /// `EVIOCGBIT(EV_KEY, ...)` bitmap, one bit per Linux key/button code.
+    pub key_bits: Vec<u8>,
+    /// `true` when the node declares relative axes (`EV_REL`), like a mouse.
+    pub relative_axes: bool,
+    /// `true` when `INPUT_PROP_POINTER` is set.
+    pub pointer: bool,
+}
+
+impl InputCapabilities {
+    /// Returns `true` when the node's `EV_KEY` bitmap advertises `code`.
+    pub fn supports_key(&self, code: u16) -> bool {
+        key_bitmap_contains(&self.key_bits, code)
+    }
+
+    /// Pointer-like nodes (relative axes or `INPUT_PROP_POINTER`) must keep
+    /// being handled by the desktop input stack with their per-device settings.
+    pub fn is_pointer_device(&self) -> bool {
+        self.relative_axes || self.pointer
+    }
+}
+
+/// Tests one bit of an `EVIOCGBIT(EV_KEY, ...)` bitmap.
+pub fn key_bitmap_contains(bitmap: &[u8], code: u16) -> bool {
+    let index = usize::from(code) / 8;
+    let bit = usize::from(code) % 8;
+    bitmap
+        .get(index)
+        .is_some_and(|byte| byte & (1u8 << bit) != 0)
+}
+
+/// Reads the capability bitmap of an opened `/dev/input/event*` node.
+///
+/// Returns `None` when the key bitmap cannot be queried; callers treat such a
+/// node as ineligible for grabbing.
+#[cfg(target_os = "linux")]
+pub fn device_capabilities(file: &std::fs::File) -> Option<InputCapabilities> {
+    const KEY_MAX_CODE: usize = 0x2ff;
+    const KEY_BITMAP_LEN: usize = (KEY_MAX_CODE + 8) / 8;
+    // _IOC(_IOC_READ, 'E', 0x20 + ev, len) with the Linux evdev ABI.
+    const EVIOCGBIT_EV_KEY: libc::c_ulong = 0x8060_4521; // len 96
+    const EVIOCGBIT_EV_REL: libc::c_ulong = 0x8008_4522; // len 8
+    const EVIOCGPROP: libc::c_ulong = 0x8008_4509; // len 8
+    let fd = file.as_raw_fd();
+
+    let mut key_bits = vec![0u8; KEY_BITMAP_LEN];
+    let rc = unsafe {
+        libc::ioctl(
+            fd,
+            EVIOCGBIT_EV_KEY,
+            key_bits.as_mut_ptr().cast::<libc::c_char>(),
+        )
+    };
+    if rc < 0 {
+        return None;
+    }
+
+    let mut rel_bits = [0u8; 8];
+    let rel_rc = unsafe {
+        libc::ioctl(
+            fd,
+            EVIOCGBIT_EV_REL,
+            rel_bits.as_mut_ptr().cast::<libc::c_char>(),
+        )
+    };
+    let relative_axes = rel_rc >= 0 && rel_bits.iter().any(|byte| *byte != 0);
+
+    let mut prop_bits = [0u8; 8];
+    let prop_rc = unsafe {
+        libc::ioctl(
+            fd,
+            EVIOCGPROP,
+            prop_bits.as_mut_ptr().cast::<libc::c_char>(),
+        )
+    };
+    let pointer = prop_rc >= 0 && (prop_bits[0] & 0x01 != 0);
+
+    Some(InputCapabilities {
+        key_bits,
+        relative_axes,
+        pointer,
+    })
+}
+
 fn click(code: u16) -> Vec<InputEvent> {
     vec![
         InputEvent::key(code, 1),
@@ -818,6 +905,36 @@ mod capture_tests {
             None
         ));
         assert!(!is_virtual_input_identity(None, None, None, None));
+    }
+
+    #[test]
+    fn key_bitmap_helpers_match_evdev_bit_layout() {
+        let mut bitmap = vec![0u8; 96];
+        bitmap[30 / 8] |= 1 << (30 % 8); // KEY_A
+        bitmap[192 / 8] |= 1 << (192 % 8); // KEY_F22 marker
+        assert!(key_bitmap_contains(&bitmap, 30));
+        assert!(key_bitmap_contains(&bitmap, 192));
+        assert!(!key_bitmap_contains(&bitmap, 31));
+        assert!(!key_bitmap_contains(&bitmap, 0x2ff));
+
+        let keyboard = InputCapabilities {
+            key_bits: bitmap,
+            relative_axes: false,
+            pointer: false,
+        };
+        assert!(!keyboard.is_pointer_device());
+        let pointer = InputCapabilities {
+            key_bits: vec![0u8; 96],
+            relative_axes: true,
+            pointer: false,
+        };
+        assert!(pointer.is_pointer_device());
+        let prop_pointer = InputCapabilities {
+            key_bits: vec![0u8; 96],
+            relative_axes: false,
+            pointer: true,
+        };
+        assert!(prop_pointer.is_pointer_device());
     }
 
     #[test]

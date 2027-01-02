@@ -19,6 +19,7 @@ use lxhub_core::{
     ButtonAction, DpiLevel, Key, KeyModifiers, KeyboardBinding, MouseAction, PollingRate, Profile,
 };
 use lxhub_hidpp::crc16::{append_crc16, verify_crc16};
+use lxhub_hidpp::features::onboard::OnboardProfiles;
 use lxhub_hidpp::features::reprog_controls::CID_BACK;
 use lxhub_hidpp::framing::Report;
 use lxhub_hidpp::profiles;
@@ -111,6 +112,9 @@ struct EmuState {
     dpi_index: u8,
     dpi_writes: Vec<[u8; 16]>,
     dpi_index_error: bool,
+    /// Counts any 0x2202 ExtendedAdjustableDpi traffic (feature queries or
+    /// requests), so tests can assert a device without 0x2202 never touches it.
+    extended_dpi_requests: usize,
     // Fault injection for write/verification regression tests.
     write_end_error: Option<u8>,
     mutate_sector_binding: Option<(usize, [u8; 4])>,
@@ -343,6 +347,9 @@ fn handle_request(
             // IRoot.getFeature
             0 => {
                 let feature = u16::from_be_bytes([params[0], params[1]]);
+                if feature == 0x2202 {
+                    state.extended_dpi_requests += 1;
+                }
                 let entry = state
                     .features()
                     .into_iter()
@@ -514,6 +521,7 @@ fn handle_dpi_extended(
     request: &Report,
     params: &[u8],
 ) -> Result<Vec<u8>, u8> {
+    state.extended_dpi_requests += 1;
     match request.function_id() {
         // getSensorCount
         0 => Ok(vec![1]),
@@ -1238,6 +1246,7 @@ fn blank_state(format: u8, reprog_enabled: bool) -> EmuState {
         dpi_index: 0,
         dpi_writes: Vec::new(),
         dpi_index_error: false,
+        extended_dpi_requests: 0,
         write_end_error: None,
         mutate_sector_binding: None,
         mutate_sector_once: None,
@@ -2165,6 +2174,191 @@ fn g502x_adjustable_dpi_list_read_set_rounding_and_macro_bindings_preserve_dpi()
         assert_eq!(session.snapshot.current_dpi, 800);
         assert_eq!(session.snapshot.active_stage, 0);
     });
+}
+
+/// Physical G502 X (`046d:c099`) sector 0x0002 DPI header captured from the
+/// mouse: 1 ms polling, default stage 2 (1600 DPI), no sniper stage, five
+/// stages 800/1200/1600/2400/3200 stored little-endian.
+const G502X_REAL_DPI_HEADER: [u8; 13] = [
+    0x01, 0x02, 0x00, 0x20, 0x03, 0xB0, 0x04, 0x40, 0x06, 0x60, 0x09, 0x80, 0x0C,
+];
+/// Second G502 X capture: header `01 01 00 b8 0b b8 0b ...`, two 3000 DPI
+/// stages, live stage 1 at 3000 DPI, sensor default 1600 DPI.
+const G502X_REAL_3000_DPI_HEADER: [u8; 7] = [0x01, 0x01, 0x00, 0xB8, 0x0B, 0xB8, 0x0B];
+/// Button 10 (DPI Up) binding bytes before and after assigning a macro.
+const G502X_BUTTON10_DPI_UP: [u8; 4] = [0x90, 0x03, 0x00, 0x00];
+const G502X_BUTTON10_MARKER: [u8; 4] = [0x80, 0x02, 0x00, 0x71];
+
+fn g502x_real_sector(stages: &[u16], default_stage: usize) -> Vec<u8> {
+    let mut profile = factory_profile();
+    profile.dpi_levels = stages
+        .iter()
+        .enumerate()
+        .map(|(index, dpi)| {
+            let mut level = DpiLevel::uniform(*dpi);
+            level.is_default = index == default_stage;
+            level.is_sniper = index == 0;
+            level
+        })
+        .collect();
+    profile.active_dpi = default_stage as u8;
+    let sector = formatted_profile(4, &profile);
+    assert_eq!(
+        &sector[68..72],
+        &G502X_BUTTON10_DPI_UP,
+        "factory profile button 10 must hold the native DPI Up action"
+    );
+    sector
+}
+
+fn g502x_real_fixture_state(stages: &[u16], default_stage: usize) -> EmuState {
+    let sector = g502x_real_sector(stages, default_stage);
+    let mut state = blank_state(4, false);
+    state.dpi_adjustable = true;
+    state.dpi_extended = false; // 0x2202 is not advertised on this G502 X
+    state.dpi_default = 1600;
+    state.current = (0, 2);
+    state.sectors.insert(0x0002, sector);
+    // User directory slot index 1 (profile number 2) is the only enabled
+    // profile, so reloading it bounces Host -> Onboard and selects profile 2.
+    write_directory_sector(&mut state, 0x0000, &[(0x0001, false), (0x0002, true)]);
+    state
+}
+
+fn assert_g502x_macro_assignment_preserves_dpi(
+    stages: &[u16],
+    default_stage: usize,
+    live_stage: u8,
+    live_dpi: u16,
+    expected_header: &[u8],
+) {
+    with_lighting_config(|| {
+        let mut device = PtyDevice::new(g502x_real_fixture_state(stages, default_stage), 4, false);
+        let mut session = open_session(&mut device);
+        session.snapshot.model_id = "g502x".into();
+
+        // Live hardware state before the macro assignment (captured on the
+        // physical G502 X): sensor DPI and active stage, profile sector bytes.
+        {
+            let mut st = device.state();
+            st.dpi_current = live_dpi;
+            st.dpi_index = live_stage;
+            let sector = st.sectors.get(&0x0002).expect("fixture sector 0x0002");
+            assert_eq!(
+                &sector[..expected_header.len()],
+                expected_header,
+                "fixture sector header matches the physical capture"
+            );
+            assert_eq!(&sector[68..72], &G502X_BUTTON10_DPI_UP);
+        }
+        let reading = session
+            .hidpp()
+            .expect("HID++ handle")
+            .sensor_dpi(0)
+            .expect("0x2201 getSensorDpi before assignment");
+        assert_eq!(reading.sensor, 0);
+        assert_eq!(reading.current, live_dpi);
+        assert_eq!(reading.default, Some(1600));
+        assert_eq!(
+            OnboardProfiles::get_current_dpi_index(session.hidpp().unwrap().client_mut())
+                .expect("0x8100 getCurrentDpiIndex before assignment"),
+            live_stage
+        );
+        let extended_before = device.state().extended_dpi_requests;
+
+        session
+            .assign_action(10, 0, "macro:clicker")
+            .expect("macro assignment on DPI Up stores the trigger marker");
+
+        {
+            let st = device.state();
+            let sector = st.sectors.get(&0x0002).expect("profile sector 0x0002");
+            assert_eq!(
+                &sector[..expected_header.len()],
+                expected_header,
+                "DPI header must stay byte-identical after macro assignment"
+            );
+            assert_eq!(
+                sector[1], default_stage as u8,
+                "default DPI stage unchanged"
+            );
+            assert_eq!(
+                &sector[68..72],
+                &G502X_BUTTON10_MARKER,
+                "button 10 binding becomes the F22 trigger marker"
+            );
+            assert_eq!(
+                st.sector_writes,
+                vec![0x0002],
+                "only the active profile sector is written"
+            );
+            assert!(
+                st.modes_set.windows(2).any(|pair| pair == [2, 1]),
+                "reload performs Host -> Onboard: {:?}",
+                st.modes_set
+            );
+            assert_eq!(
+                st.current_history.last().copied(),
+                Some((0, 2)),
+                "setCurrentProfile(bank=0, number=2) selects the active profile"
+            );
+            assert_eq!(st.dpi_current, live_dpi, "sensor DPI must not change");
+            assert_eq!(st.dpi_index, live_stage, "active DPI index restored");
+            assert_eq!(st.dpi_default, 1600, "sensor default DPI stays 1600");
+            assert!(
+                st.dpi_writes.is_empty(),
+                "no 0x2201 sensor DPI write was needed: {:?}",
+                st.dpi_writes
+            );
+            assert_eq!(
+                st.extended_dpi_requests, extended_before,
+                "no 0x2202 requests on a G502 X without feature 0x2202"
+            );
+        }
+
+        let reading = session
+            .hidpp()
+            .expect("HID++ handle")
+            .sensor_dpi(0)
+            .expect("0x2201 getSensorDpi after assignment");
+        assert_eq!(reading.sensor, 0);
+        assert_eq!(reading.current, live_dpi);
+        assert_eq!(reading.default, Some(1600));
+        assert_eq!(
+            OnboardProfiles::get_current_dpi_index(session.hidpp().unwrap().client_mut())
+                .expect("0x8100 getCurrentDpiIndex after assignment"),
+            live_stage
+        );
+        assert_eq!(session.snapshot.current_dpi, live_dpi);
+        assert_eq!(session.snapshot.active_stage, live_stage);
+        assert_eq!(
+            device.state().extended_dpi_requests,
+            extended_before,
+            "post-assignment reads stay on 0x2201"
+        );
+    });
+}
+
+#[test]
+fn g502x_real_fixture_bytes_macro_binding_keeps_800_dpi_default_1600() {
+    assert_g502x_macro_assignment_preserves_dpi(
+        &[800, 1200, 1600, 2400, 3200],
+        2,
+        0,
+        800,
+        &G502X_REAL_DPI_HEADER,
+    );
+}
+
+#[test]
+fn g502x_real_fixture_bytes_macro_binding_keeps_3000_dpi_default_1600() {
+    assert_g502x_macro_assignment_preserves_dpi(
+        &[3000, 3000],
+        1,
+        1,
+        3000,
+        &G502X_REAL_3000_DPI_HEADER,
+    );
 }
 
 /// Serializes tests that redirect `LXHUB_CONFIG_DIR` to a temp directory or

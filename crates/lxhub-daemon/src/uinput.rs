@@ -34,8 +34,62 @@ const REL_WHEEL_HI_RES: u16 = 0x0c;
 pub const VIRTUAL_PREFIX: &str = "LX-Hub-Next";
 /// Virtual device used for macro playback events.
 pub const MACRO_DEVICE_NAME: &str = "LX-Hub-Next Macro Input";
-/// Virtual device used to proxy grabbed physical mouse input.
+/// Virtual device used to proxy grabbed physical keyboard input.
 pub const PROXY_DEVICE_NAME: &str = "LX-Hub-Next Virtual Input";
+
+/// Capabilities declared by a virtual input device.
+///
+/// A keyboard-only device exposes just `EV_KEY` (plus the implicit `EV_SYN`),
+/// so desktop input stacks classify it as a keyboard rather than a pointer.
+/// Devices that also need to forward relative motion/scroll explicitly opt in
+/// to the pointer variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceKind {
+    Keyboard,
+    KeyboardAndPointer,
+}
+
+impl DeviceKind {
+    /// Event types declared through `UI_SET_EVBIT`.
+    pub fn event_types(self) -> &'static [u16] {
+        match self {
+            Self::Keyboard => &[EV_KEY],
+            Self::KeyboardAndPointer => &[EV_KEY, EV_REL],
+        }
+    }
+
+    /// Relative axes declared through `UI_SET_RELBIT`.
+    pub fn relative_axes(self) -> &'static [u16] {
+        match self {
+            Self::Keyboard => &[],
+            Self::KeyboardAndPointer => &[
+                REL_X,
+                REL_Y,
+                REL_HWHEEL,
+                REL_WHEEL,
+                REL_HWHEEL_HI_RES,
+                REL_WHEEL_HI_RES,
+            ],
+        }
+    }
+
+    /// Whether `INPUT_PROP_POINTER` is set on the device.
+    pub fn declares_pointer_property(self) -> bool {
+        matches!(self, Self::KeyboardAndPointer)
+    }
+
+    /// Whether a raw event of `ev_type` can be forwarded to this device.
+    ///
+    /// `EV_SYN` packets are always accepted; relative axes are only accepted
+    /// by the pointer variant because keyboard-only devices do not declare
+    /// `EV_REL`.
+    pub fn accepts_forwarded_event(self, ev_type: u16) -> bool {
+        const EV_SYN: u16 = 0x00;
+        ev_type == EV_SYN
+            || ev_type == EV_KEY
+            || (ev_type == EV_REL && matches!(self, Self::KeyboardAndPointer))
+    }
+}
 
 /// `UI_DEV_CREATE` ioctl request (`_IO('U', 1)`).
 const UI_DEV_CREATE: u32 = 0x5501;
@@ -95,6 +149,7 @@ fn c_name(name: &str) -> [libc::c_char; UINPUT_MAX_NAME_SIZE] {
 pub struct UinputDevice {
     file: File,
     name: String,
+    kind: DeviceKind,
     destroyed: bool,
 }
 
@@ -108,34 +163,42 @@ pub fn probe_uinput() -> Result<()> {
 }
 
 impl UinputDevice {
-    /// Creates a virtual mouse/keyboard device with the given display name.
+    /// Creates a virtual keyboard/pointer device with the given display name.
     pub fn create(name: &str) -> Result<Self> {
+        Self::create_with_kind(name, DeviceKind::KeyboardAndPointer)
+    }
+
+    /// Creates a virtual keyboard-only device (`EV_KEY`, no relative axes and
+    /// no `INPUT_PROP_POINTER`).
+    pub fn create_keyboard(name: &str) -> Result<Self> {
+        Self::create_with_kind(name, DeviceKind::Keyboard)
+    }
+
+    /// Creates a virtual input device with an explicit capability set.
+    pub fn create_with_kind(name: &str, kind: DeviceKind) -> Result<Self> {
         let file = OpenOptions::new()
             .write(true)
             .open("/dev/uinput")
             .map_err(|e| DaemonError::Uinput(format!("open /dev/uinput: {e}")))?;
         let fd = file.as_raw_fd();
 
-        ioctl_bits(fd, UI_SET_EVBIT, EV_KEY as libc::c_int)?;
-        ioctl_bits(fd, UI_SET_EVBIT, EV_REL as libc::c_int)?;
+        for event_type in kind.event_types() {
+            ioctl_bits(fd, UI_SET_EVBIT, *event_type as libc::c_int)?;
+        }
         // Declare the full Linux key/button range so macros can replay any key,
         // mouse button or media key and the input proxy can forward them.
         for key in 1..=0x2ffu16 {
             ioctl_bits(fd, UI_SET_KEYBIT, key as libc::c_int)?;
         }
-        for rel in [
-            REL_X,
-            REL_Y,
-            REL_HWHEEL,
-            REL_WHEEL,
-            REL_HWHEEL_HI_RES,
-            REL_WHEEL_HI_RES,
-        ] {
-            ioctl_bits(fd, UI_SET_RELBIT, rel as libc::c_int)?;
+        for rel in kind.relative_axes() {
+            ioctl_bits(fd, UI_SET_RELBIT, *rel as libc::c_int)?;
         }
-        match unsafe { libc::ioctl(fd, UI_SET_PROPBIT as libc::c_ulong, INPUT_PROP_POINTER) } {
-            rc if rc < 0 => return Err(last_os()),
-            _ => {}
+        if kind.declares_pointer_property() {
+            let rc =
+                unsafe { libc::ioctl(fd, UI_SET_PROPBIT as libc::c_ulong, INPUT_PROP_POINTER) };
+            if rc < 0 {
+                return Err(last_os());
+            }
         }
 
         let setup = UinputSetup {
@@ -166,6 +229,7 @@ impl UinputDevice {
         Ok(Self {
             file,
             name: name.to_string(),
+            kind,
             destroyed: false,
         })
     }
@@ -173,6 +237,11 @@ impl UinputDevice {
     /// The display name of the virtual device.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Capabilities declared when this device was created.
+    pub fn kind(&self) -> DeviceKind {
+        self.kind
     }
 
     /// Writes a batch of events to the virtual device.
@@ -262,6 +331,24 @@ mod tests {
         assert_eq!(VIRTUAL_PREFIX, "LX-Hub-Next");
         assert!(MACRO_DEVICE_NAME.starts_with(VIRTUAL_PREFIX));
         assert!(PROXY_DEVICE_NAME.starts_with(VIRTUAL_PREFIX));
+    }
+
+    #[test]
+    fn keyboard_only_device_declares_no_relative_axes_or_pointer_property() {
+        assert_eq!(DeviceKind::Keyboard.event_types(), &[EV_KEY]);
+        assert!(DeviceKind::Keyboard.relative_axes().is_empty());
+        assert!(!DeviceKind::Keyboard.declares_pointer_property());
+        assert!(DeviceKind::Keyboard.accepts_forwarded_event(EV_KEY));
+        assert!(DeviceKind::Keyboard.accepts_forwarded_event(0x00));
+        assert!(!DeviceKind::Keyboard.accepts_forwarded_event(EV_REL));
+
+        assert_eq!(
+            DeviceKind::KeyboardAndPointer.event_types(),
+            &[EV_KEY, EV_REL]
+        );
+        assert!(!DeviceKind::KeyboardAndPointer.relative_axes().is_empty());
+        assert!(DeviceKind::KeyboardAndPointer.declares_pointer_property());
+        assert!(DeviceKind::KeyboardAndPointer.accepts_forwarded_event(EV_REL));
     }
 
     #[test]

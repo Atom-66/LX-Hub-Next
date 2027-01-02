@@ -88,7 +88,13 @@ bibliotekę (`~/.config/lx-hub/macros.json`) i przypisania klawiszy
 zarezerwowany znacznik klawiatury dla danego przycisku i warstwy (Primary/G-Shift).
 Ta opcjonalna ścieżka software'owa (`event*` i `uinput`) jest sprawdzana i
 uruchamiana **wyłącznie na żądanie** — przy nagrywaniu, Button Spy, wyzwalaniu
-przypisanego makra lub teście makra. Uruchomienie aplikacji, zmiana ustawień,
+przypisanego makra lub teście makra. Gdy wyzwalacze makr są aktywne, nasłuch
+przejmuje (`EVIOCGRAB`) tylko węzły klawiaturowe Logitecha, których bitmapa
+`EV_KEY` może wyemitować aktywny kod znacznika; węzły wskaźnika (`EV_REL` /
+`INPUT_PROP_POINTER`) nigdy nie są przejmowane, więc pulpit zachowuje
+ustawienia czułości/przyspieszenia myszy, a pozostałe klawisze (w tym media) są
+przekazywane przez wirtualny proxy wyłącznie klawiaturowy (`EV_KEY`, bez osi
+względnych i właściwości wskaźnika). Uruchomienie aplikacji, zmiana ustawień,
 DPI/RGB i przypisań HID++ nie otwiera `/dev/input/event*` ani `/dev/uinput`, a
 reguła udev zawiera opcjonalne wpisy `event*` (`ID_INPUT_MOUSE` dla węzła myszy
 oraz `ID_INPUT_KEYBOARD` dla kolekcji klawiaturowej/konsumenckiej, przez którą
