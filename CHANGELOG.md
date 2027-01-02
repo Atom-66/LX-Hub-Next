@@ -6,6 +6,32 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.11.0] - 2027-01-02
+
+### Added
+
+- **Buttons** now has a direct keyboard key picker with search, category filters
+  (alphanumeric, full numpad, modifiers, function keys, navigation/editing,
+  punctuation, media/system) and Ctrl/Shift/Alt/Super modifier toggles, so
+  shortcuts such as `Ctrl + Numpad Enter` can be assigned without recording.
+  The current binding is shown explicitly with a one-click **Clear** action,
+  and the selected key/modifier state is highlighted. Recording remains an
+  optional alternative.
+- The picker covers the complete Numpad (`0–9`, `+`, `-`, `*`, `/`, `Enter`,
+  `.`, `=`, `Num Lock`), punctuation keys, F1–F24, navigation/editing keys and
+  basic media/system keys.
+- Demo mode persists button profiles in `$XDG_CONFIG_HOME/lx-hub/demo-profiles.json`
+  so assignments survive restarts without physical hardware.
+
+### Fixed
+
+- Numpad and punctuation keys are mapped to distinct raw HID usages and
+  Linux keypad key codes (`KP_0`–`KP_9`, `KP_Enter`, `KP_Add`, `KP_Subtract`,
+  `KP_Multiply`, `KP_Divide`, `KP_Decimal`) in both onboard profiles and uinput
+  output instead of collapsing onto top-row digits or plain Enter. This applies
+  to recorded and directly selected shortcuts on both Primary and G-Shift
+  layers, and the UI labels use the `Numpad …` naming.
+
 ## [0.10.0] - 2027-01-01
 
 ### Added

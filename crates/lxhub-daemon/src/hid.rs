@@ -116,6 +116,38 @@ mod tests {
     }
 
     #[test]
+    fn numpad_usages_map_to_distinct_keypad_evdev_codes() {
+        assert_eq!(hid_usage_to_evdev(0x53), Some(69)); // Num Lock
+        assert_eq!(hid_usage_to_evdev(0x54), Some(98)); // KP /
+        assert_eq!(hid_usage_to_evdev(0x55), Some(55)); // KP *
+        assert_eq!(hid_usage_to_evdev(0x56), Some(74)); // KP -
+        assert_eq!(hid_usage_to_evdev(0x57), Some(78)); // KP +
+        assert_eq!(hid_usage_to_evdev(0x58), Some(96)); // KP Enter
+        assert_eq!(hid_usage_to_evdev(0x59), Some(79)); // KP 1
+        assert_eq!(hid_usage_to_evdev(0x5A), Some(80));
+        assert_eq!(hid_usage_to_evdev(0x5B), Some(81));
+        assert_eq!(hid_usage_to_evdev(0x5C), Some(75));
+        assert_eq!(hid_usage_to_evdev(0x5D), Some(76));
+        assert_eq!(hid_usage_to_evdev(0x5E), Some(77));
+        assert_eq!(hid_usage_to_evdev(0x5F), Some(71));
+        assert_eq!(hid_usage_to_evdev(0x60), Some(72));
+        assert_eq!(hid_usage_to_evdev(0x61), Some(73));
+        assert_eq!(hid_usage_to_evdev(0x62), Some(82)); // KP 0
+        assert_eq!(hid_usage_to_evdev(0x63), Some(83)); // KP .
+        assert_eq!(hid_usage_to_evdev(0x67), Some(117)); // KP =
+        // Numpad digits never collapse onto the top-row number keys.
+        for usage in 0x59..=0x61u16 {
+            let keypad = hid_usage_to_evdev(usage).unwrap();
+            let digit = usage - 0x59 + 0x1E;
+            assert_ne!(keypad, hid_usage_to_evdev(digit).unwrap());
+        }
+        assert_ne!(
+            hid_usage_to_evdev(0x58).unwrap(),
+            hid_usage_to_evdev(0x28).unwrap()
+        );
+    }
+
+    #[test]
     fn modifiers_and_unknowns() {
         assert_eq!(hid_usage_to_evdev(0xE0), Some(29)); // LeftCtrl
         assert_eq!(hid_usage_to_evdev(0xE3), Some(125)); // LeftGui

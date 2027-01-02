@@ -48,6 +48,15 @@ pub struct RateView {
     pub selected: bool,
 }
 
+/// Structured keyboard shortcut attached to a physical button, so the UI can
+/// show and highlight the exact key without decoding the human label.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyboardBindingView {
+    pub key: lxhub_core::Key,
+    pub modifiers: lxhub_core::KeyModifiers,
+}
+
 /// One physical button in the assignments list.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,6 +66,8 @@ pub struct ButtonView {
     pub action: String,
     /// Macro id when this button is bound to a software macro.
     pub macro_id: Option<String>,
+    /// Keyboard shortcut when the button is bound to a key press.
+    pub keyboard: Option<KeyboardBindingView>,
 }
 
 /// One button hotspot on the mouse stage, positioned as a percentage of the
@@ -656,6 +667,13 @@ fn button_views(
                 lxhub_core::ButtonAction::Macro(id) => Some(id.clone()),
                 _ => None,
             });
+            let keyboard = assignment.and_then(|assignment| match &assignment.action {
+                lxhub_core::ButtonAction::Keyboard(binding) => Some(KeyboardBindingView {
+                    key: binding.key,
+                    modifiers: binding.modifiers,
+                }),
+                _ => None,
+            });
             let spot_label = spots
                 .iter()
                 .find(|spot| spot.button == button)
@@ -666,6 +684,7 @@ fn button_views(
                 label,
                 action,
                 macro_id,
+                keyboard,
             }
         })
         .collect()
@@ -1209,10 +1228,13 @@ mod tests {
         let view = snapshot_view(&snapshot);
         let button6 = view.buttons.iter().find(|b| b.button == 6).unwrap();
         assert_eq!(button6.label, "Forward");
-        assert_eq!(button6.action, "Keypad +");
+        assert_eq!(button6.action, "Numpad +");
+        let binding = button6.keyboard.as_ref().expect("keyboard binding view");
+        assert_eq!(binding.key, lxhub_core::Key::Raw(0x57));
+        assert_eq!(binding.modifiers, lxhub_core::KeyModifiers::NONE);
         let button10 = view.buttons.iter().find(|b| b.button == 10).unwrap();
         assert_eq!(button10.label, "DPI Up");
-        assert_eq!(button10.action, "Keypad -");
+        assert_eq!(button10.action, "Numpad -");
         assert!(view.buttons.iter().all(|b| !b.action.contains("Raw(")));
         let spot = view.spots.iter().find(|s| s.button == 6).unwrap();
         assert_eq!(spot.label, "Forward");

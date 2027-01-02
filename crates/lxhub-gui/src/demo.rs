@@ -8,9 +8,13 @@
 //! device built from the real TOML descriptor. Values are synthetic demo data.
 
 use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
 
 use lxhub_audio::{AudioNodeKind, DeviceIdentity};
 use lxhub_core::{
@@ -157,6 +161,66 @@ struct DemoWorker {
     macro_previous: HashMap<(u8, u8, u8), ButtonAction>,
 }
 
+/// On-disk demo profile snapshot so button bindings survive restarts without
+/// physical hardware. Only read/written when `LXHUB_DEMO_DEVICE` is set.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct DemoProfilesFile {
+    #[serde(default = "default_demo_profiles_version")]
+    version: u32,
+    #[serde(default)]
+    model_id: String,
+    #[serde(default)]
+    active: u8,
+    #[serde(default)]
+    profiles: Vec<Profile>,
+}
+
+fn default_demo_profiles_version() -> u32 {
+    1
+}
+
+const DEMO_PROFILES_VERSION: u32 = 1;
+
+fn demo_profiles_path() -> Option<PathBuf> {
+    std::env::var_os("LXHUB_DEMO_DEVICE")?;
+    crate::audio::config_dir().map(|dir| dir.join("demo-profiles.json"))
+}
+
+fn load_demo_profiles(path: &Path, model_id: &str) -> Option<(Vec<Profile>, u8)> {
+    let bytes = fs::read(path).ok()?;
+    let file: DemoProfilesFile = serde_json::from_slice(&bytes).ok()?;
+    if file.version != DEMO_PROFILES_VERSION
+        || file.model_id != model_id
+        || file.profiles.is_empty()
+    {
+        return None;
+    }
+    Some((file.profiles, file.active))
+}
+
+fn save_demo_profiles(
+    path: &Path,
+    model_id: &str,
+    active: u8,
+    profiles: &[Profile],
+) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|err| format!("Failed to create {}: {err}", parent.display()))?;
+    }
+    let file = DemoProfilesFile {
+        version: DEMO_PROFILES_VERSION,
+        model_id: model_id.to_string(),
+        active,
+        profiles: profiles.to_vec(),
+    };
+    let json = serde_json::to_vec_pretty(&file)
+        .map_err(|err| format!("Failed to serialize demo profiles: {err}"))?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, json).map_err(|err| format!("Failed to write {}: {err}", tmp.display()))?;
+    fs::rename(&tmp, path).map_err(|err| format!("Failed to replace {}: {err}", path.display()))
+}
+
 impl DemoWorker {
     fn new(emitter: Emitter, model: String) -> Self {
         let models = std::env::var("LXHUB_DEMO_DEVICES")
@@ -261,11 +325,18 @@ impl DemoWorker {
             capabilities.has_gshift,
             max_profiles,
         );
+        let mut active = 0u8;
+        if let Some(path) = demo_profiles_path()
+            && let Some((saved, saved_active)) = load_demo_profiles(&path, &model_id)
+        {
+            profiles = saved;
+            active = saved_active
+                .min(profiles.len().saturating_sub(1) as u8);
+        }
         let binding_store = MacroBindingStore::load_default();
         for profile in &mut profiles {
             apply_macro_bindings(profile, &binding_store, &model_id, profile.index);
         }
-        let active = 0u8;
 
         let mut model_ids = if models.is_empty() {
             vec![model_id.clone()]
@@ -751,6 +822,7 @@ impl DemoWorker {
             Command::ActivateProfile(slot) => {
                 if self.profiles.iter().any(|p| p.index == slot) {
                     self.active = slot;
+                    self.persist_demo_profiles();
                     self.publish_both();
                 }
             }
@@ -1049,10 +1121,20 @@ impl DemoWorker {
         if let Err(err) = store.save_default() {
             self.toast(format!("Could not save macro binding: {err}"), true);
         }
+        self.persist_demo_profiles();
         self.publish_profiles();
         let snapshot = self.snapshot.clone();
         self.emit(Event::Snapshot(snapshot));
         self.toast("Button binding saved", false);
+    }
+
+    fn persist_demo_profiles(&self) {
+        let Some(path) = demo_profiles_path() else {
+            return;
+        };
+        if let Err(err) = save_demo_profiles(&path, &self.model_id, self.active, &self.profiles) {
+            self.toast(format!("Could not save demo profiles: {err}"), true);
+        }
     }
 }
 
@@ -1259,6 +1341,37 @@ mod tests {
                 badge: None,
             })
             .collect()
+    }
+
+    #[test]
+    fn demo_profiles_round_trip_keypad_bindings() {
+        let dir = std::env::temp_dir().join(format!(
+            "lxhub-demo-profiles-roundtrip-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("demo-profiles.json");
+        let mut profile = Profile::default();
+        profile.buttons.push(ButtonAssignment::new(
+            4,
+            ButtonAction::Keyboard(KeyboardBinding::new(
+                KeyModifiers::new(true, false, false, false),
+                Key::Raw(0x5B),
+            )),
+        ));
+        profile.gshift_buttons.push(ButtonAssignment::new(
+            5,
+            ButtonAction::Keyboard(KeyboardBinding::new(
+                KeyModifiers::NONE,
+                Key::Raw(0x58),
+            )),
+        ));
+        save_demo_profiles(&path, "g502x-plus", 0, &[profile.clone()]).unwrap();
+        let (loaded, active) = load_demo_profiles(&path, "g502x-plus").expect("saved profiles");
+        assert_eq!(active, 0);
+        assert_eq!(loaded, vec![profile]);
+        assert!(load_demo_profiles(&path, "other-model").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

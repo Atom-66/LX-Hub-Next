@@ -249,11 +249,37 @@ mod tests {
             Key::LeftGui,
             Key::RightGui,
             Key::Raw(0x65),
+            Key::Raw(0x53),
+            Key::Raw(0x54),
+            Key::Raw(0x55),
+            Key::Raw(0x56),
+            Key::Raw(0x57),
+            Key::Raw(0x58),
+            Key::Raw(0x59),
+            Key::Raw(0x60),
+            Key::Raw(0x61),
+            Key::Raw(0x62),
+            Key::Raw(0x63),
+            Key::Raw(0x67),
         ];
         for key in keys {
             let usage = key_to_usage(key);
             assert_eq!(key_from_usage(usage), key);
         }
+    }
+
+    #[test]
+    fn numpad_usages_stay_distinct_from_top_row_keys() {
+        assert_eq!(key_to_usage(Key::Raw(0x59)), 0x59); // Numpad 1
+        assert_ne!(key_to_usage(Key::Raw(0x59)), key_to_usage(Key::Num1));
+        assert_eq!(key_from_usage(0x59), Key::Raw(0x59));
+        assert_eq!(key_from_usage(0x1E), Key::Num1);
+        assert_eq!(key_to_usage(Key::Raw(0x58)), 0x58); // Numpad Enter
+        assert_ne!(key_to_usage(Key::Raw(0x58)), key_to_usage(Key::Enter));
+        assert_eq!(key_to_usage(Key::Raw(0x57)), 0x57); // Numpad +
+        assert_eq!(key_to_usage(Key::Raw(0x63)), 0x63); // Numpad .
+        assert_eq!(key_to_usage(Key::Raw(0x62)), 0x62); // Numpad 0
+        assert_ne!(key_to_usage(Key::Raw(0x62)), key_to_usage(Key::Num0));
     }
 
     #[test]

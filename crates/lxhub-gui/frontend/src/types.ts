@@ -127,6 +127,17 @@ export interface ButtonView {
   action: string;
   /** Macro id when a software macro is bound to this button. */
   macroId?: string | null;
+  /** Structured shortcut when the button is bound to a key press. */
+  keyboard?: KeyboardBindingView | null;
+}
+
+/** A serde `Key` token: a named variant or a raw HID usage code. */
+export type KeyToken = string | { raw: number };
+
+/** Structured keyboard shortcut attached to a physical button. */
+export interface KeyboardBindingView {
+  key: KeyToken;
+  modifiers: KeyModifiers;
 }
 
 export interface SpotView {
@@ -387,7 +398,7 @@ export type MacroMouseButton =
   | "scroll_left"
   | "scroll_right";
 
-export type MacroKey = string | { raw: number };
+export type MacroKey = KeyToken;
 
 export interface MacroStepKey {
   kind: "key" | "keyDown" | "keyUp";

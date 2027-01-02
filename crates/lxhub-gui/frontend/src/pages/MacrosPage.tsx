@@ -32,6 +32,7 @@ import {
   type SegmentedOption,
 } from "../components/ui";
 import { useLanguage } from "../i18n";
+import { keyTokenLabel } from "../keyCatalog";
 import { keyTokenForCode, layerIndex, modifiersFromEvent } from "../keys";
 import type { Message } from "../locales/en";
 import { useApp } from "../store";
@@ -103,13 +104,7 @@ function definitionToDraft(definition: MacroDefinition): MacroDraft {
 }
 
 function keyLabel(key: MacroKey): string {
-  if (typeof key === "string") {
-    return key
-      .split("_")
-      .map((part) => (part.length <= 2 ? part.toUpperCase() : part[0].toUpperCase() + part.slice(1)))
-      .join(" ");
-  }
-  return `HID 0x${key.raw.toString(16).padStart(2, "0")}`;
+  return keyTokenLabel(key);
 }
 
 function modifierPrefix(modifiers: KeyModifiers): string {

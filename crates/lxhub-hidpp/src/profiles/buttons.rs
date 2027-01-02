@@ -257,6 +257,35 @@ mod tests {
     }
 
     #[test]
+    fn keypad_shortcuts_encode_their_keypad_usage_not_digits() {
+        let numpad_one = ButtonAction::Keyboard(KeyboardBinding::new(
+            KeyModifiers::new(true, false, false, false),
+            Key::Raw(0x59),
+        ));
+        assert_eq!(action_to_bytes(&numpad_one), [0x80, 0x02, 0x01, 0x59]);
+        assert_eq!(action_from_bytes([0x80, 0x02, 0x01, 0x59]), Some(numpad_one));
+        let digit_one = ButtonAction::Keyboard(KeyboardBinding::new(
+            KeyModifiers::new(true, false, false, false),
+            Key::Num1,
+        ));
+        assert_eq!(action_to_bytes(&digit_one), [0x80, 0x02, 0x01, 0x1E]);
+        let numpad_enter = ButtonAction::Keyboard(KeyboardBinding::new(
+            KeyModifiers::NONE,
+            Key::Raw(0x58),
+        ));
+        assert_eq!(action_to_bytes(&numpad_enter), [0x80, 0x02, 0x00, 0x58]);
+        assert_eq!(
+            action_from_bytes([0x80, 0x02, 0x00, 0x58]),
+            Some(numpad_enter)
+        );
+        let numpad_plus = ButtonAction::Keyboard(KeyboardBinding::new(
+            KeyModifiers::NONE,
+            Key::Raw(0x57),
+        ));
+        assert_eq!(action_to_bytes(&numpad_plus), [0x80, 0x02, 0x00, 0x57]);
+    }
+
+    #[test]
     fn macro_bindings_encode_reserved_trigger_markers_per_slot_and_layer() {
         for layer in 0..2u8 {
             for button in 1..=16u8 {

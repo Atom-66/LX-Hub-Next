@@ -8,6 +8,7 @@ import type {
   CachedPackView,
   BootstrapView,
   KeyModifiers,
+  KeyToken,
   LiveLightingMode,
   MacroDraft,
   RecordOptions,
@@ -58,11 +59,11 @@ export const api = {
   assignAction: (button: number, layer: number, token: string) =>
     invoke<void>("assign_action", { button, layer, token }),
 
-  /** Binds a keyboard shortcut. `key` is a serde `Key` name (e.g. `"arrow_up"`). */
+  /** Binds a keyboard shortcut. `key` is a serde `Key` name or `{ raw: usage }`. */
   assignKeybind: (
     button: number,
     layer: number,
-    key: string,
+    key: KeyToken,
     modifiers: KeyModifiers,
   ) => invoke<void>("assign_keybind", { button, layer, key, modifiers }),
 

@@ -419,26 +419,26 @@ fn raw_key_name(code: u16) -> String {
         0x37 => "Period",
         0x38 => "Slash",
         0x53 => "Num Lock",
-        0x54 => "Keypad /",
-        0x55 => "Keypad *",
-        0x56 => "Keypad -",
-        0x57 => "Keypad +",
-        0x58 => "Keypad Enter",
-        0x59 => "Keypad 1",
-        0x5A => "Keypad 2",
-        0x5B => "Keypad 3",
-        0x5C => "Keypad 4",
-        0x5D => "Keypad 5",
-        0x5E => "Keypad 6",
-        0x5F => "Keypad 7",
-        0x60 => "Keypad 8",
-        0x61 => "Keypad 9",
-        0x62 => "Keypad 0",
-        0x63 => "Keypad .",
+        0x54 => "Numpad /",
+        0x55 => "Numpad *",
+        0x56 => "Numpad -",
+        0x57 => "Numpad +",
+        0x58 => "Numpad Enter",
+        0x59 => "Numpad 1",
+        0x5A => "Numpad 2",
+        0x5B => "Numpad 3",
+        0x5C => "Numpad 4",
+        0x5D => "Numpad 5",
+        0x5E => "Numpad 6",
+        0x5F => "Numpad 7",
+        0x60 => "Numpad 8",
+        0x61 => "Numpad 9",
+        0x62 => "Numpad 0",
+        0x63 => "Numpad .",
         0x64 => "Non-US \\",
         0x65 => "Application",
         0x66 => "Power",
-        0x67 => "Keypad =",
+        0x67 => "Numpad =",
         0x68..=0x73 => return key_name(Key::F1).replace("F1", &format!("F{}", code - 0x68 + 13)),
         _ => return format!("HID key 0x{code:02X}"),
     };
@@ -602,15 +602,60 @@ mod tests {
         let plus = KeyboardBinding::new(lxhub_core::KeyModifiers::NONE, Key::Raw(0x57));
         let minus = KeyboardBinding::new(lxhub_core::KeyModifiers::NONE, Key::Raw(0x56));
         let unknown = KeyboardBinding::new(lxhub_core::KeyModifiers::NONE, Key::Raw(0x7E));
-        assert_eq!(keyboard_label(&plus), "Keypad +");
-        assert_eq!(keyboard_label(&minus), "Keypad -");
+        assert_eq!(keyboard_label(&plus), "Numpad +");
+        assert_eq!(keyboard_label(&minus), "Numpad -");
         assert_eq!(keyboard_label(&unknown), "HID key 0x7E");
         assert_eq!(
             action_label(&ButtonAction::Keyboard(minus)),
-            "Keypad -",
+            "Numpad -",
             "raw(86) must never be exposed as a debug value"
         );
         assert!(!action_label(&ButtonAction::Keyboard(plus)).contains("Raw("));
+        let ctrl = KeyboardBinding::new(
+            lxhub_core::KeyModifiers::new(true, false, false, false),
+            Key::Raw(0x58),
+        );
+        assert_eq!(keyboard_label(&ctrl), "Ctrl+Numpad Enter");
+        let keypad = KeyboardBinding::new(lxhub_core::KeyModifiers::NONE, Key::Raw(0x59));
+        let digit = KeyboardBinding::new(lxhub_core::KeyModifiers::NONE, Key::Num1);
+        assert_ne!(
+            action_label(&ButtonAction::Keyboard(keypad)),
+            action_label(&ButtonAction::Keyboard(digit))
+        );
+        assert_eq!(keyboard_label(&keypad), "Numpad 1");
+        assert_eq!(raw_key_name(0x62), "Numpad 0");
+        assert_eq!(raw_key_name(0x53), "Num Lock");
+        assert_eq!(raw_key_name(0x54), "Numpad /");
+        assert_eq!(raw_key_name(0x55), "Numpad *");
+        assert_eq!(raw_key_name(0x63), "Numpad .");
+    }
+
+    #[test]
+    fn raw_keypad_hid_usages_parse_from_frontend_tokens() {
+        for (usage, expected) in [
+            (0x53u16, Key::Raw(0x53)),
+            (0x54, Key::Raw(0x54)),
+            (0x55, Key::Raw(0x55)),
+            (0x56, Key::Raw(0x56)),
+            (0x57, Key::Raw(0x57)),
+            (0x58, Key::Raw(0x58)),
+            (0x59, Key::Raw(0x59)),
+            (0x5A, Key::Raw(0x5A)),
+            (0x5B, Key::Raw(0x5B)),
+            (0x5C, Key::Raw(0x5C)),
+            (0x5D, Key::Raw(0x5D)),
+            (0x5E, Key::Raw(0x5E)),
+            (0x5F, Key::Raw(0x5F)),
+            (0x60, Key::Raw(0x60)),
+            (0x61, Key::Raw(0x61)),
+            (0x62, Key::Raw(0x62)),
+            (0x63, Key::Raw(0x63)),
+            (0x67, Key::Raw(0x67)),
+        ] {
+            let token = format!("{{\"raw\":{usage}}}");
+            let parsed: Key = serde_json::from_str(&token).unwrap();
+            assert_eq!(parsed, expected, "token {token}");
+        }
     }
 
     #[test]
