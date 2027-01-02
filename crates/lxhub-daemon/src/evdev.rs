@@ -10,6 +10,7 @@ use std::os::unix::io::AsRawFd;
 use lxhub_core::{ButtonAction, Key, KeyboardBinding, MediaKey, MouseAction};
 
 use crate::hid::hid_usage_to_evdev;
+use crate::uinput::{VIRTUAL_PREFIX, VIRTUAL_PRODUCT, VIRTUAL_VENDOR};
 
 /// `EV_SYN`: synchronization event type.
 pub const EV_SYN: u16 = 0x00;
@@ -542,6 +543,37 @@ struct InputDevice {
     file: std::fs::File,
 }
 
+/// Returns true when an input device belongs to LX-Hub-Next's own virtual
+/// uinput devices, checked by identity (name prefix or vendor/product pair) and
+/// by sysfs path. Used to make sure macro/listener capture can never consume
+/// injected events and trigger a macro recursively.
+pub fn is_virtual_input_identity(
+    name: Option<&str>,
+    vendor: Option<u16>,
+    product: Option<u16>,
+    sysfs_target: Option<&str>,
+) -> bool {
+    let by_name = name.is_some_and(|value| {
+        value
+            .trim_start()
+            .starts_with(VIRTUAL_PREFIX)
+    });
+    let by_vendor_product = vendor == Some(VIRTUAL_VENDOR) && product == Some(VIRTUAL_PRODUCT);
+    let by_sysfs = sysfs_target.is_some_and(|target| {
+        target.contains("/devices/virtual/input/") || target.contains("/virtual/input/")
+    });
+    by_name || by_vendor_product || by_sysfs
+}
+
+/// Canonical sysfs device target for an `/dev/input/eventN` path.
+pub fn event_sysfs_target(path: &Path) -> Option<String> {
+    let event_name = path.file_name()?.to_str()?;
+    let device_link = format!("/sys/class/input/{event_name}/device");
+    std::fs::canonicalize(device_link)
+        .ok()
+        .map(|target| target.to_string_lossy().into_owned())
+}
+
 /// Opens every readable `/dev/input/event*` node without grabbing it.
 pub fn open_input_capture() -> InputCapture {
     open_input_capture_filtered(&[], true)
@@ -549,6 +581,10 @@ pub fn open_input_capture() -> InputCapture {
 
 /// Opens readable `/dev/input/event*` nodes, skipping `skip_paths` and any
 /// virtual device created by LX-Hub-Next when `skip_virtual` is set.
+///
+/// Virtual devices are rejected by name prefix, vendor/product id and sysfs
+/// path so injected macro events can never feed back into capture even if a
+/// device is renamed or a name lookup is unavailable.
 pub fn open_input_capture_filtered(skip_paths: &[String], skip_virtual: bool) -> InputCapture {
     #[cfg(target_os = "linux")]
     {
@@ -588,10 +624,16 @@ pub fn open_input_capture_filtered(skip_paths: &[String], skip_virtual: bool) ->
             {
                 Ok(file) => {
                     if skip_virtual {
-                        if let Some(name) = device_name(&file) {
-                            if name.starts_with("LX-Hub-Next") {
-                                continue;
-                            }
+                        let name = device_name(&file);
+                        let (vendor, product) = device_vendor_product(&file);
+                        let target = event_sysfs_target(&path);
+                        if is_virtual_input_identity(
+                            name.as_deref(),
+                            vendor,
+                            product,
+                            target.as_deref(),
+                        ) {
+                            continue;
                         }
                     }
                     devices.push(InputDevice {
@@ -620,6 +662,26 @@ pub fn open_input_capture_filtered(skip_paths: &[String], skip_virtual: bool) ->
             }],
         }
     }
+}
+
+/// Reads the evdev vendor/product id through `EVIOCGID`.
+#[cfg(target_os = "linux")]
+fn device_vendor_product(file: &std::fs::File) -> (Option<u16>, Option<u16>) {
+    const EVIOCGID: libc::c_ulong = 0x8008_4502;
+    let mut buffer = [0u8; 8];
+    let rc = unsafe {
+        libc::ioctl(
+            file.as_raw_fd(),
+            EVIOCGID,
+            buffer.as_mut_ptr().cast::<libc::c_char>(),
+        )
+    };
+    if rc < 0 {
+        return (None, None);
+    }
+    let vendor = u16::from_le_bytes([buffer[2], buffer[3]]);
+    let product = u16::from_le_bytes([buffer[4], buffer[5]]);
+    (Some(vendor), Some(product))
 }
 
 /// Reads the evdev device name through `EVIOCGNAME`.
@@ -721,6 +783,41 @@ mod capture_tests {
             Some(lxhub_core::MouseAction::Back)
         );
         assert_eq!(mouse_action_from_evdev(0x130), None);
+    }
+
+    #[test]
+    fn virtual_input_identity_matches_name_vendor_product_and_sysfs() {
+        assert!(is_virtual_input_identity(
+            Some("LX-Hub-Next Macro Input"),
+            None,
+            None,
+            None
+        ));
+        assert!(is_virtual_input_identity(
+            None,
+            Some(VIRTUAL_VENDOR),
+            Some(VIRTUAL_PRODUCT),
+            None
+        ));
+        assert!(is_virtual_input_identity(
+            Some("Renamed device"),
+            None,
+            None,
+            Some("/sys/devices/virtual/input/input44")
+        ));
+        assert!(!is_virtual_input_identity(
+            Some("Logitech G502 X"),
+            Some(0x046d),
+            Some(0xc548),
+            Some("/sys/devices/pci0000:00/0000:00:14.0/usb1/1-8/input/input25")
+        ));
+        assert!(!is_virtual_input_identity(
+            Some("Other device"),
+            Some(VIRTUAL_VENDOR),
+            Some(0x9999),
+            None
+        ));
+        assert!(!is_virtual_input_identity(None, None, None, None));
     }
 
     #[test]

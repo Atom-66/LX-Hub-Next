@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.12.2" date="2027-01-02">
+      <description>
+        <p>Hardens macro engine safety: evdev capture now rejects LX-Hub-Next virtual uinput devices by name prefix, vendor/product id (0x1209:0x4c58) and sysfs virtual path so macros can never trigger themselves; adds regression coverage alongside the verified LMB single-click, No Repeat default, repeat interval/iteration/duration caps, kill-switch and release-on-stop behaviour.</p>
+      </description>
+    </release>
     <release version="0.12.1" date="2027-01-02">
       <description>
         <p>Hardens macro deletion: Polish translations for deletion and binding-cleanup toasts (including the unbound button count), and deleting a macro with an unreadable or corrupt macro-bindings.json now preserves the damaged file as a timestamped .corrupt backup and writes a clean bindings table so stale bindings cannot return after restart.</p>

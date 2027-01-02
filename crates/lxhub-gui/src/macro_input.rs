@@ -91,17 +91,10 @@ impl KillSwitchState {
 }
 
 /// Returns true for any device identity belonging to LX-Hub-Next's own
-/// virtual uinput devices (name prefix or `/sys/devices/virtual/input` path).
+/// virtual uinput devices (name prefix, vendor/product id or
+/// `/sys/devices/virtual/input` path).
 pub fn is_virtual_device_identity(name: Option<&str>, sysfs_target: Option<&str>) -> bool {
-    let by_name = name.is_some_and(|value| {
-        value
-            .trim_start()
-            .starts_with(lxhub_daemon::uinput::VIRTUAL_PREFIX)
-    });
-    let by_sysfs = sysfs_target.is_some_and(|target| {
-        target.contains("/devices/virtual/input/") || target.contains("/virtual/input/")
-    });
-    by_name || by_sysfs
+    lxhub_daemon::evdev::is_virtual_input_identity(name, None, None, sysfs_target)
 }
 
 impl ListenerStatus {

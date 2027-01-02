@@ -6,6 +6,22 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.12.2] - 2027-01-02
+
+### Fixed
+
+- Hardened macro trigger and recorder capture against self-triggering: the
+  shared evdev capture filter now rejects LX-Hub-Next virtual `uinput` devices
+  by three independent signals — device name prefix, non-Logitech
+  vendor/product ID (`0x1209:0x4c58`) read via `EVIOCGID`, and the sysfs
+  `/devices/virtual/input/` path — so injected macro events can never be read
+  back as physical triggers even if a virtual device is renamed or its name
+  lookup is unavailable.
+- Added regression coverage for virtual input identity matching across name,
+  vendor/product and sysfs inputs, complementing the existing LMB click,
+  No Repeat default, repeat safety limit, kill-switch and release-on-stop
+  tests.
+
 ## [0.12.1] - 2027-01-02
 
 ### Fixed
