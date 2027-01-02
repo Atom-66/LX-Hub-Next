@@ -42,7 +42,7 @@ Skrypt jest publiczny i można go przejrzeć przed uruchomieniem pod adresem
 
 ## Features
 
-- **HID++ 2.0 / 4.2 transport** — clean-room short (7-byte) and long (20-byte) framing with `IRoot` / `IFeatureSet` discovery and request/response matching.
+- **HID++ 2.0 / 4.2 transport** — clean-room short (7-byte) and long (20-byte) framing with `IRoot` / `IFeatureSet` discovery and request/response matching. **Wireless receivers (LIGHTSPEED / Unifying / Nano / Bolt)** are enumerated slot by slot: the receiver node is queried through HID++ 1.0 registers (`0x02` pairing count, `0xB5` pairing/name records, Bolt `0x50`/`0x60` sub-registers) and each paired, online slot becomes its own device entry (`receiver:<hidraw>:<slot>`) addressed with its HID++ device index `1..=6`; descriptor resolution uses the slot's HID++ name, snapshots report `connection = "receiver"`, DPI/profiles/RGB/battery work independently per slot, and offline or sleeping slots are skipped with short timeouts so they never block discovery. Direct USB/Bluetooth devices keep device index `0xFF`.
 - **DPI ruler** — interactive sensitivity-stage editor with draggable glowing nodes across the sensor's full range, default and sniper markers, numeric steppers, and per-stage add/remove/reset controls.
 - **Polling rate** — read and set supported rates through `AdjustableReportRate` (`0x8060`) and extended report rate (`0x8061`), from 125 Hz up to 1000 Hz on most gaming mice and up to 2000 Hz where the descriptor/device supports it.
 - **Assignments & G-Shift** — editable Primary and G-Shift layers covering mouse buttons/clicks, media keys, keyboard combos (including Numpad) and hardware DPI/profile actions. Onboard profiles are written into a sealed directory, verified by readback and reloaded through onboard mode (host→onboard round trip) so the mouse applies changes immediately; fresh mice are migrated automatically from the read-only factory profile to a writable user profile. Mice exposing HID++ ReprogControlsV4 (`0x1b04`) also support control-ID inspection (`lxhub controls`) and runtime remapping of mouse/media actions. Software macros can be bound to any physical button on either layer: the application stores the macro binding locally, writes a reserved trigger marker to onboard memory and restores the previous hardware action when the macro is unbound.
@@ -168,9 +168,9 @@ curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall
 curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall --purge
 
 # Manual package links (verified by SHA256SUMS.txt and its Ed25519 signature)
-sudo apt install ./LX-Hub-Next_0.14.3_amd64.deb
-sudo dnf install ./LX-Hub-Next-0.14.3-1.x86_64.rpm
-chmod +x LX-Hub-Next_0.14.3_amd64.AppImage && ./LX-Hub-Next_0.14.3_amd64.AppImage
+sudo apt install ./LX-Hub-Next_0.15.0_amd64.deb
+sudo dnf install ./LX-Hub-Next-0.15.0-1.x86_64.rpm
+chmod +x LX-Hub-Next_0.15.0_amd64.AppImage && ./LX-Hub-Next_0.15.0_amd64.AppImage
 ```
 
 The public installer script is readable before running at

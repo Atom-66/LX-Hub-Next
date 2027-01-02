@@ -230,13 +230,23 @@ pub async fn refresh_devices(state: State<'_, WorkerChannel>) -> Result<(), Stri
     state.send(Command::RefreshDevices)
 }
 
-/// Open the given hidraw node as the active device.
+/// Open the given hidraw node (or receiver slot selector) as the active device.
 #[tauri::command]
-pub async fn select_device(path: String, state: State<'_, WorkerChannel>) -> Result<(), String> {
+pub async fn select_device(
+    path: String,
+    device_index: Option<u8>,
+    state: State<'_, WorkerChannel>,
+) -> Result<(), String> {
     // Cancel in-flight polling/handshake for the previous device first, then
     // queue the switch so the next read slice aborts immediately.
     let epoch = state.cancel_in_flight();
-    state.send(Command::SelectDevice { path, epoch })
+    let device_index = device_index
+        .unwrap_or_else(|| lxhub_hidpp::parse_device_selector(&path).1);
+    state.send(Command::SelectDevice {
+        path,
+        device_index,
+        epoch,
+    })
 }
 
 /// Apply a live sensor DPI value.

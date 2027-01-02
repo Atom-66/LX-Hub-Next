@@ -47,6 +47,8 @@ export interface DeviceView {
   name: string;
   short: string;
   path: string;
+  /** HID++ device index: 255 for a direct device, 1-6 for a receiver slot. */
+  deviceIndex: number;
   accessible: boolean;
   supported: boolean;
   /** Device category driving the switcher icon fallback: mouse/headset/microphone/keyboard/device. */

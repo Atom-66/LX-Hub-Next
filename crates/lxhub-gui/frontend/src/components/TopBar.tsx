@@ -60,8 +60,8 @@ export function TopBar() {
         <DeviceSwitcher
           devices={devices}
           selectedPath={device?.path ?? null}
-          onSelect={(path) =>
-            requestGuarded(() => void call(api.selectDevice(path)))
+          onSelect={(path, deviceIndex) =>
+            requestGuarded(() => void call(api.selectDevice(path, deviceIndex)))
           }
         />
       ) : null}

@@ -9,7 +9,10 @@ use std::time::{Duration, Instant};
 use lxhub_audio::DeviceIdentity;
 use lxhub_core::DeviceCategory;
 use lxhub_devices::DeviceRegistry;
-use lxhub_hidpp::{CancelSignal, CancelToken, HidrawDeviceInfo, LOGITECH_VID, discover_devices};
+use lxhub_hidpp::{
+    CancelSignal, CancelToken, DEVICE_INDEX_DIRECT, HidrawDeviceInfo, LOGITECH_VID, ReceiverSlot,
+    discover_devices, receiver_protocol, receiver_selector,
+};
 
 use crate::actions::macro_triggers_from_bindings;
 use crate::audio::AudioControl;
@@ -177,8 +180,12 @@ impl Worker {
                     self.refresh_devices(true);
                     next_discovery = Instant::now() + discovery_interval;
                 }
-                Ok(Command::SelectDevice { path, epoch }) => {
-                    self.select_device(&path, epoch);
+                Ok(Command::SelectDevice {
+                    path,
+                    device_index,
+                    epoch,
+                }) => {
+                    self.select_device(&path, device_index, epoch);
                     next_discovery = Instant::now() + discovery_interval;
                 }
                 Ok(Command::AudioEvents) => {
@@ -425,7 +432,11 @@ impl Worker {
     fn handle(&mut self, command: Command) {
         match command {
             Command::RefreshDevices => self.refresh_devices(true),
-            Command::SelectDevice { path, epoch } => self.select_device(&path, epoch),
+            Command::SelectDevice {
+                path,
+                device_index,
+                epoch,
+            } => self.select_device(&path, device_index, epoch),
             Command::AssetsReady { model_id, success } => {
                 if success
                     && self
@@ -925,9 +936,23 @@ impl Worker {
 /// non-mouse devices that have no HID++ sibling (e.g. the G213, the Blue Yeti);
 /// mice always require `is_hidpp == true`.
 pub(crate) fn collect_device_entries(
-    mut discovered: Vec<HidrawDeviceInfo>,
+    discovered: Vec<HidrawDeviceInfo>,
     registry: Option<&DeviceRegistry>,
 ) -> Vec<DeviceEntry> {
+    collect_entries_with_probe(discovered, registry, &mut |_| Vec::new())
+}
+
+/// Expands discovered hidraw nodes into switcher entries. Receiver nodes
+/// (`receiver_pids` / known Logitech dongles) are probed via `probe` and yield
+/// one entry per online paired slot; direct devices keep their single entry.
+pub(crate) fn collect_entries_with_probe<F>(
+    mut discovered: Vec<HidrawDeviceInfo>,
+    registry: Option<&DeviceRegistry>,
+    probe: &mut F,
+) -> Vec<DeviceEntry>
+where
+    F: FnMut(&HidrawDeviceInfo) -> Vec<ReceiverSlot>,
+{
     // Stable sort keeps the hidraw name order within each group while moving
     // every HID++ node ahead of its plain HID siblings.
     discovered.sort_by_key(|info| !info.is_hidpp);
@@ -944,6 +969,50 @@ pub(crate) fn collect_device_entries(
             continue;
         }
         let path = info.path.display().to_string();
+        if receiver_protocol(info.product_id).is_some() {
+            // A receiver is not a mouse: HID++ at 0xFF only reaches the dongle.
+            // Each paired, online slot becomes its own switcher entry addressed
+            // through its slot index. Offline/sleeping slots are skipped so they
+            // never block discovery or the remaining slots.
+            if !info.is_hidpp || !info.accessible {
+                continue;
+            }
+            for slot in probe(&info).into_iter().filter(|slot| slot.online) {
+                let selector = receiver_selector(&path, slot.slot);
+                let resolved = registry.and_then(|registry| {
+                    registry.resolve(info.vendor_id, info.product_id, slot.name.as_deref())
+                });
+                let name = resolved
+                    .map(|lookup| lookup.device.name.clone())
+                    .or_else(|| slot.name.clone())
+                    .unwrap_or_else(|| format!("Logitech receiver slot {}", slot.slot));
+                let short = resolved
+                    .map(|lookup| lookup.device.id.clone())
+                    .unwrap_or_else(|| format!("receiver-slot-{}", slot.slot));
+                let (category, photo_url) = match resolved {
+                    Some(lookup) => (
+                        lookup.device.category.as_str().to_string(),
+                        crate::assets::thumbnail_url(lookup.device),
+                    ),
+                    None => ("device".to_string(), None),
+                };
+                entries.push(DeviceEntry {
+                    label: format!(
+                        "{selector} · {:04x}:{:04x} · {name}",
+                        info.vendor_id, info.product_id
+                    ),
+                    path: selector,
+                    device_index: slot.slot,
+                    name,
+                    short,
+                    accessible: info.accessible,
+                    supported: resolved.is_some(),
+                    category,
+                    photo_url,
+                });
+            }
+            continue;
+        }
         // A shared LIGHTSPEED receiver PID matches several models; the real model
         // is resolved from the HID++ device name when the session opens, so the
         // list entry must not claim one model's identity up front.
@@ -1016,6 +1085,7 @@ pub(crate) fn collect_device_entries(
         };
         entries.push(DeviceEntry {
             path,
+            device_index: DEVICE_INDEX_DIRECT,
             name,
             short,
             label,
@@ -1031,7 +1101,14 @@ pub(crate) fn collect_device_entries(
 impl Worker {
     fn refresh_devices(&mut self, announce: bool) {
         let discovered = discover_devices();
-        let entries = collect_device_entries(discovered.clone(), self.registry.as_ref());
+        let entries = collect_entries_with_probe(
+            discovered.clone(),
+            self.registry.as_ref(),
+            &mut |info| {
+                lxhub_hidpp::receiver::probe_receiver_path(&info.path, info.product_id)
+                    .unwrap_or_default()
+            },
+        );
         let changed = self.last_devices.as_ref() != Some(&entries);
 
         if self
@@ -1054,7 +1131,7 @@ impl Worker {
                 .iter()
                 .find(|entry| entry.accessible && entry.supported)
                 .or_else(|| entries.iter().find(|entry| entry.accessible))
-                .map(|entry| entry.path.clone())
+                .cloned()
         } else {
             None
         };
@@ -1071,9 +1148,9 @@ impl Worker {
         self.ensure_background_audio(&entries, &discovered);
         self.last_devices = Some(entries);
 
-        if let Some(path) = auto {
+        if let Some(entry) = auto {
             let token = self.cancel.token();
-            self.open_device(&path, !announce, token);
+            self.open_device(&entry.path, entry.device_index, !announce, token);
         } else if self.session.is_some() {
             if announce {
                 self.reload_visual();
@@ -1174,16 +1251,16 @@ impl Worker {
         self.emit(Event::Busy(false));
     }
 
-    fn select_device(&mut self, path: &str, epoch: u64) {
+    fn select_device(&mut self, path: &str, device_index: u8, epoch: u64) {
         // A newer selection already queued supersedes this older request.
         if epoch != self.cancel.epoch() {
             return;
         }
         let token = self.cancel.token_for(epoch);
-        self.open_device(path, false, token);
+        self.open_device(path, device_index, false, token);
     }
 
-    fn open_device(&mut self, path: &str, quiet: bool, cancel: CancelToken) {
+    fn open_device(&mut self, path: &str, device_index: u8, quiet: bool, cancel: CancelToken) {
         // Park the live audio controller, then close the previous HID handle
         // immediately so the next node can be opened without waiting for a
         // stale read timeout or a lingering kernel handle.
@@ -1195,8 +1272,14 @@ impl Worker {
         } else {
             None
         };
-        let opened =
-            Session::open_with_audio(path, self.registry.as_ref(), &mut preserved, Some(cancel));
+        let opened = Session::open_with_audio_index(
+            path,
+            device_index,
+            self.registry.as_ref(),
+            &mut preserved,
+            Some(cancel),
+            None,
+        );
         match opened {
             Ok(session) => {
                 if let Some(audio) = preserved {
@@ -1489,13 +1572,13 @@ mod tests {
     }
 
     #[test]
-    fn shared_receiver_pid_uses_hidpp_name_for_switcher_metadata() {
-        let mut first = mouse_descriptor("mouse-a", 0xc547);
+    fn shared_receiver_pid_expands_online_slots_with_hidpp_names() {
+        let mut first = mouse_descriptor("g502x", 0xc547);
         first.receiver_pids = vec![0xc547];
         first.usb_pids = vec![];
         first.wireless_pids = vec![];
         first.name = "Logitech G502 X".into();
-        let mut second = mouse_descriptor("mouse-b", 0xc547);
+        let mut second = mouse_descriptor("g502x-ls", 0xc547);
         second.receiver_pids = vec![0xc547];
         second.usb_pids = vec![];
         second.wireless_pids = vec![];
@@ -1503,19 +1586,72 @@ mod tests {
         let registry = registry_with(vec![first, second]);
 
         let mut receiver = node("hidraw8", 0xc547, true, true);
-        receiver.device_name = "Logitech G502 X LIGHTSPEED".into();
-        let entries = collect_device_entries(vec![receiver], Some(&registry));
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].short, "hidraw8");
-        assert_eq!(entries[0].name, "Logitech G502 X LIGHTSPEED");
+        receiver.device_name = "Logitech Receiver".into();
+        let entries = collect_entries_with_probe(
+            vec![receiver.clone()],
+            Some(&registry),
+            &mut |_| {
+                vec![
+                    ReceiverSlot {
+                        slot: 1,
+                        wpid: 0x4074,
+                        kind: 2,
+                        encrypted: false,
+                        online: true,
+                        name: Some("G502 X".into()),
+                    },
+                    ReceiverSlot {
+                        slot: 2,
+                        wpid: 0x4099,
+                        kind: 2,
+                        encrypted: false,
+                        online: false,
+                        name: Some("G502 X LIGHTSPEED".into()),
+                    },
+                    ReceiverSlot {
+                        slot: 3,
+                        wpid: 0x4075,
+                        kind: 2,
+                        encrypted: false,
+                        online: true,
+                        name: Some("G502 X LIGHTSPEED".into()),
+                    },
+                ]
+            },
+        );
+        assert_eq!(entries.len(), 2, "offline slot skipped, base receiver hidden");
+        assert_eq!(entries[0].path, "receiver:/dev/hidraw8:1");
+        assert_eq!(entries[0].device_index, 1);
+        assert_eq!(entries[0].short, "g502x");
+        assert_eq!(entries[0].name, "Logitech G502 X");
         assert_eq!(entries[0].category, "mouse");
+        assert!(entries[0].supported);
+        assert_eq!(entries[1].path, "receiver:/dev/hidraw8:3");
+        assert_eq!(entries[1].device_index, 3);
+        assert_eq!(entries[1].short, "g502x-ls");
+        assert_eq!(entries[1].name, "Logitech G502 X LIGHTSPEED");
 
         let mut ambiguous = node("hidraw9", 0xc547, true, true);
         ambiguous.device_name = "Logitech Receiver".into();
-        let entries = collect_device_entries(vec![ambiguous], Some(&registry));
+        let entries = collect_entries_with_probe(
+            vec![ambiguous],
+            Some(&registry),
+            &mut |_| {
+                vec![ReceiverSlot {
+                    slot: 1,
+                    wpid: 0x1234,
+                    kind: 2,
+                    encrypted: false,
+                    online: true,
+                    name: Some("Logitech Receiver".into()),
+                }]
+            },
+        );
         assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].path, "receiver:/dev/hidraw9:1");
         assert_eq!(entries[0].category, "device");
         assert_eq!(entries[0].photo_url, None);
+        assert!(!entries[0].supported);
     }
 
     #[test]
@@ -1646,7 +1782,7 @@ mod tests {
         let epoch = worker.cancel.advance();
         let mouse_path = "/dev/lxhub-nonexistent-mouse";
         let started = Instant::now();
-        worker.select_device(mouse_path, epoch);
+        worker.select_device(mouse_path, DEVICE_INDEX_DIRECT, epoch);
         let elapsed = started.elapsed();
 
         assert!(
@@ -1696,7 +1832,7 @@ mod tests {
 
         let stale_epoch = worker.cancel.advance();
         worker.cancel.advance(); // newer device click already queued
-        worker.select_device("/dev/hidraw1", stale_epoch);
+        worker.select_device("/dev/hidraw1", DEVICE_INDEX_DIRECT, stale_epoch);
 
         assert!(
             worker.session.is_some(),

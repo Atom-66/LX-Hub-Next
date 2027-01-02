@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.15.0" date="2027-01-02">
+      <description>
+        <p>Adds full Logitech LIGHTSPEED / Unifying / Bolt receiver support: every paired slot of a receiver appears as its own device entry addressed through the slot's HID++ device index (1–6), with online/offline probing that skips sleeping slots without blocking discovery, descriptor resolution from the slot's HID++ name, per-slot DPI/profile/RGB/battery control and a receiver connection type. Direct USB/Bluetooth devices are unchanged.</p>
+      </description>
+    </release>
     <release version="0.14.3" date="2027-01-02">
       <description>
         <p>Fixes unexpected DPI changes on the Logitech G502 X when assigning a software macro or button binding: binding writes now capture the live sensor DPI and active DPI-stage index, merge them into the onboard profile sector before encoding, and restore and verify the exact DPI after the host-to-onboard reload. DPI changes go through 0x2202 ExtendedAdjustableDpi when a mouse exposes only that feature (including the G502 X 100–44000 stepped ranges), round to the sensor-reported DPI steps, verify with read-back, and persist into the active onboard DPI stage. Macro markers on DPI Up/DPI Down/DPI Shift replace the native action fully.</p>

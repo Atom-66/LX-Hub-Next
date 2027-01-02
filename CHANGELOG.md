@@ -6,6 +6,29 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.15.0] - 2027-01-02
+
+### Added
+
+- Support for Logitech LIGHTSPEED, Unifying, Nano and Bolt wireless receivers.
+  Pairing registers are read through HID++ 1.0 RAP (`0x02` pairing count,
+  `0xB5` pairing/name records for Unifying/LIGHTSPEED and `0x50`/`0x60`
+  sub-registers for Bolt), every paired slot is pinged for liveness and each
+  online slot becomes its own device entry
+  (`receiver:<hidraw-path>:<slot>`) addressed with its HID++ device index
+  `1..=6`. Descriptor resolution uses the slot's HID++ device name, the
+  snapshot reports `connection = "receiver"`, and DPI, profiles, RGB, battery
+  and other features work independently per slot. Offline or sleeping slots
+  use short timeouts and are skipped so they never block discovery or the
+  remaining slots. Direct USB/Bluetooth devices keep using device index `0xFF`.
+- Unit tests for the Unifying/Bolt pairing record parsers and slot-name
+  chunking, `ConnectionType::from_device_index` slot/wired mapping, worker
+  switcher expansion with offline-slot filtering, and a PTY receiver emulator
+  wire test covering two slots (online/offline), discovery, per-slot session
+  opening, DPI read/write isolation and bounded offline-slot probing.
+- `NOTICE.md` attribution for the receiver register layout documented by
+  OpenLogi and the public HID++ 1.0 Unifying receiver specification.
+
 ## [0.14.3] - 2027-01-02
 
 ### Fixed

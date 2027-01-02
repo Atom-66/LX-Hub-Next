@@ -3,7 +3,7 @@
 
 use lxhub_core::{DeviceCapabilities, DeviceCategory};
 use lxhub_devices::MouseDescriptor;
-use lxhub_hidpp::{CancelToken, DEVICE_INDEX_DIRECT, HidppDevice, HidppError, HidrawTransport};
+use lxhub_hidpp::{CancelToken, HidppDevice, HidppError, HidrawTransport};
 
 use crate::audio::AudioControl;
 use crate::messages::DeviceSnapshot;
@@ -42,6 +42,7 @@ pub(crate) fn open_hidpp(
     category: DeviceCategory,
     label: &str,
     cancel: Option<CancelToken>,
+    device_index: u8,
 ) -> Result<Option<HidppDevice<HidrawTransport>>, OpenFailure> {
     if category == DeviceCategory::Microphone {
         return Ok(None);
@@ -49,7 +50,7 @@ pub(crate) fn open_hidpp(
     let opened = HidrawTransport::open_with_cancel(path, cancel)
         .map_err(|err| OpenFailure::from_hidpp(format!("{label} ({path}): open failed"), &err))
         .and_then(|transport| {
-            HidppDevice::open(transport, DEVICE_INDEX_DIRECT).map_err(|err| {
+            HidppDevice::open(transport, device_index).map_err(|err| {
                 OpenFailure::from_hidpp(format!("{label} ({path}): HID++ handshake failed"), &err)
             })
         });

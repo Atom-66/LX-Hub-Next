@@ -52,7 +52,7 @@ function DeviceThumb({ entry, selected }: { entry: DeviceView; selected: boolean
 interface DeviceSwitcherProps {
   devices: DeviceView[];
   selectedPath: string | null;
-  onSelect: (path: string) => void;
+  onSelect: (path: string, deviceIndex: number) => void;
 }
 
 export function DeviceSwitcher({ devices, selectedPath, onSelect }: DeviceSwitcherProps) {
@@ -70,7 +70,7 @@ export function DeviceSwitcher({ devices, selectedPath, onSelect }: DeviceSwitch
           <button
             key={entry.path}
             type="button"
-            onClick={() => onSelect(entry.path)}
+            onClick={() => onSelect(entry.path, entry.deviceIndex)}
             aria-pressed={selected}
             title={entry.label}
             className={cn(

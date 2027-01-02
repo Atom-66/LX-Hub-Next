@@ -45,7 +45,8 @@ export const api = {
     invoke<void>("notify_desktop", { summary, body }),
 
   refreshDevices: () => invoke<void>("refresh_devices"),
-  selectDevice: (path: string) => invoke<void>("select_device", { path }),
+  selectDevice: (path: string, deviceIndex?: number) =>
+    invoke<void>("select_device", { path, deviceIndex: deviceIndex ?? null }),
   confirmWindowClose: () => invoke<void>("confirm_window_close"),
   onCloseRequested: (handler: () => void): Promise<UnlistenFn> =>
     listen("lxhub://close-requested", () => handler()),

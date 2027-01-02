@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use lxhub_core::{DeviceCapabilities, DpiRange, PollingRate, Profile};
+use lxhub_core::{DeviceCapabilities, DeviceCategory, DpiRange, PollingRate, Profile};
 use lxhub_devices::{DeviceRegistry, MouseDescriptor};
 use lxhub_hidpp::features::onboard::{
     CurrentProfile, OnboardMode, OnboardProfiles, ProfileDirectoryEntry,
@@ -73,21 +73,30 @@ impl Session {
     /// capabilities.
     #[allow(dead_code)]
     pub fn open(path: &str, registry: Option<&DeviceRegistry>) -> Result<Self, String> {
-        Self::open_with_audio(path, registry, &mut None, None).map_err(|err| err.message)
+        let device_index = lxhub_hidpp::parse_device_selector(path).1;
+        Self::open_with_audio_index(path, device_index, registry, &mut None, None, None)
+            .map_err(|err| err.message)
     }
 
-    /// Like [`Session::open`], but reattaches a preserved background audio
-    /// controller for this device path instead of recreating/restarting it.
-    ///
-    /// The optional cancel token aborts an in-flight handshake promptly when
-    /// the user selects another device.
-    pub(crate) fn open_with_audio(
+    /// Opens a device (direct node or receiver slot selector) with an explicit
+    /// HID++ device index. `info_override` lets tests supply hidraw metadata for
+    /// a PTY-backed emulator node that does not exist under `/sys/class/hidraw`.
+    pub(crate) fn open_with_audio_index(
         path: &str,
+        device_index: u8,
         registry: Option<&DeviceRegistry>,
         preserved_audio: &mut Option<AudioControl>,
         cancel: Option<CancelToken>,
+        info_override: Option<lxhub_hidpp::HidrawDeviceInfo>,
     ) -> Result<Self, OpenFailure> {
-        let mut session = Self::open_device(path, registry, preserved_audio, cancel)?;
+        let mut session = Self::open_device(
+            path,
+            device_index,
+            registry,
+            preserved_audio,
+            cancel,
+            info_override,
+        )?;
         session.refresh_battery();
         Ok(session)
     }
@@ -120,38 +129,61 @@ impl Session {
 
     fn open_device(
         path: &str,
+        requested_index: u8,
         registry: Option<&DeviceRegistry>,
         preserved_audio: &mut Option<AudioControl>,
         cancel: Option<CancelToken>,
+        info_override: Option<lxhub_hidpp::HidrawDeviceInfo>,
     ) -> Result<Self, OpenFailure> {
-        let info = discover_devices()
-            .into_iter()
-            .find(|node| node.path.display().to_string() == path);
+        let (node_path, parsed_index) = lxhub_hidpp::parse_device_selector(path);
+        let device_index = if requested_index != lxhub_hidpp::DEVICE_INDEX_DIRECT {
+            requested_index
+        } else {
+            parsed_index
+        };
+        let is_receiver_slot = device_index != lxhub_hidpp::DEVICE_INDEX_DIRECT;
+        let selector = if is_receiver_slot && parsed_index != device_index {
+            lxhub_hidpp::receiver_selector(node_path, device_index)
+        } else {
+            path.to_string()
+        };
+        let info = info_override.or_else(|| {
+            discover_devices()
+                .into_iter()
+                .find(|node| node.path.display().to_string() == node_path)
+        });
         let candidates = info
             .as_ref()
             .and_then(|node| registry.map(|reg| reg.lookup(node.vendor_id, node.product_id)))
             .unwrap_or_default();
-        let initial = if candidates.len() == 1 {
+        let initial = if !is_receiver_slot && candidates.len() == 1 {
             candidates.first().copied()
         } else {
             None
         };
-        let category = candidates
+        let initial_category = candidates
             .first()
             .map(|lookup| lookup.device.category)
             .unwrap_or_default();
+        let open_category = if is_receiver_slot {
+            DeviceCategory::Mouse
+        } else {
+            initial_category
+        };
         let pid = info.as_ref().map(|node| node.product_id).unwrap_or(0);
         let device_label = initial
             .map(|lookup| lookup.device.name.clone())
             .or_else(|| info.as_ref().map(|node| node.device_name.clone()))
             .filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| "Unknown device".into());
-        let mut device = open_hidpp(path, category, &device_label, cancel)?;
+        let mut device = open_hidpp(node_path, open_category, &device_label, cancel, device_index)?;
 
-        // Shared LIGHTSPEED receiver PIDs match several models: use the HID++
-        // device name to pick the right descriptor, and stay model-less (generic
-        // fallback, never another mouse's graphic) when the name is ambiguous.
-        let lookup = if candidates.len() > 1 {
+        // Shared LIGHTSPEED receiver PIDs match several models, and a receiver
+        // slot has no single descriptor for the dongle PID: use the HID++ device
+        // name addressed at the slot's device index to pick the right
+        // descriptor, and stay model-less (generic fallback, never another
+        // mouse's graphic) when the name is ambiguous.
+        let lookup = if is_receiver_slot || candidates.len() > 1 {
             let device_name = device.as_mut().and_then(|dev| dev.name().ok());
             info.as_ref().and_then(|node| {
                 registry.and_then(|reg| {
@@ -162,9 +194,17 @@ impl Session {
             initial
         };
         let descriptor = lookup.map(|lookup| lookup.device.clone());
-        let connection = lookup
-            .map(|lookup| lookup.kind.as_str().to_string())
-            .unwrap_or_default();
+        let category = descriptor
+            .as_ref()
+            .map(|descriptor| descriptor.category)
+            .unwrap_or(open_category);
+        let connection = if is_receiver_slot {
+            "receiver".to_string()
+        } else {
+            lookup
+                .map(|lookup| lookup.kind.as_str().to_string())
+                .unwrap_or_default()
+        };
 
         let capabilities = match device.as_mut() {
             Some(dev) => probe_capabilities(dev, descriptor.as_ref()),
@@ -189,7 +229,7 @@ impl Session {
 
         if category.is_audio() {
             return Ok(open_audio(
-                path,
+                &selector,
                 pid,
                 device,
                 capabilities,
@@ -203,7 +243,7 @@ impl Session {
         }
         if category.is_keyboard() {
             return Ok(open_keyboard(
-                path,
+                &selector,
                 device,
                 capabilities,
                 descriptor.as_ref(),
@@ -216,7 +256,7 @@ impl Session {
 
         let Some(dev) = device.as_mut() else {
             return Err(OpenFailure {
-                message: format!("{path} did not open a HID++ interface"),
+                message: format!("{selector} did not open a HID++ interface"),
                 cancelled: false,
             });
         };
@@ -307,7 +347,7 @@ impl Session {
             .collect::<Vec<_>>();
 
         let mut snapshot = DeviceSnapshot {
-            path: path.to_string(),
+            path: selector,
             device_name,
             model_id,
             model_name,

@@ -20,6 +20,8 @@ The AdjustableDpi (`0x2201`) and ExtendedAdjustableDpi (`0x2202`) protocol model
 
 The ColorLedEffects (`0x8070`), RgbEffects (`0x8071`) and Backlight2 (`0x1982`) protocol models in `crates/lxhub-hidpp/src/features/{color_led,rgb_effects,backlight}.rs` and the effect-discovery/software-control flow in `crates/lxhub-hidpp/src/lighting.rs` adapt the wire layout, effect-ID table and per-session RGB ownership conventions documented by **OpenLogi** (<https://github.com/AprilNEA/OpenLogi>, MIT / Apache-2.0, Copyright 2026 AprilNEA); its license notices and copyright remain with the OpenLogi authors.
 
+The wireless receiver pairing/name register layout and slot enumeration flow in `crates/lxhub-hidpp/src/receiver.rs` adapt the HID++ 1.0 Unifying receiver register conventions documented by **OpenLogi** (`crates/openlogi-hidpp/src/receiver/{unifying,bolt}.rs` and `crates/openlogi-device/src/inventory/probe/{unifying,bolt}.rs`, <https://github.com/AprilNEA/OpenLogi>, MIT / Apache-2.0, Copyright 2026 AprilNEA) together with the public Logitech HID++ 1.0 Unifying receiver specification and Solaar; its license notices and copyright remain with the OpenLogi authors.
+
 ## Device visuals
 
 LX-Hub-Next's device visual system uses two distinct sources:

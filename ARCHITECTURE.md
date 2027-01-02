@@ -5,7 +5,7 @@
 | Crate | Responsibility |
 |---|---|
 | `crates/lxhub-core` | Central brand constants, hardware-agnostic domain models (DPI, buttons, profiles, macros, capabilities) and shared audio EQ math. |
-| `crates/lxhub-hidpp` | Clean-room HID++ 2.0 / 4.2 transport over Linux `/dev/hidraw*`, feature discovery, onboard memory codecs, CRC-16, and mouse/keyboard feature handlers. |
+| `crates/lxhub-hidpp` | Clean-room HID++ 2.0 / 4.2 transport over Linux `/dev/hidraw*`, feature discovery, onboard memory codecs, CRC-16, mouse/keyboard feature handlers, and HID++ 1.0 receiver (LIGHTSPEED/Unifying/Bolt) slot enumeration. |
 | `crates/lxhub-audio` | Audio device profiles, HID++ headset handlers, PipeWire `filter-chain` EQ generation, and `pactl` mixer fallback for controls not exposed over HID++. |
 | `crates/lxhub-devices` | Declarative descriptor schema and registry loader for `devices/**/*.toml`, covering mice, audio devices and keyboards. |
 | `crates/lxhub-daemon` | Shared automation/protocol library embedded by the GUI (no separate daemon binary): live lighting effects (PipeWire screen/audio sampling, Valve GSI), GSI game-name rules, macro planning and passive input capture, D-Bus notification helper, and generated udev rules. Macro playback/input grabbing is not wired into the GUI yet. |
@@ -19,6 +19,12 @@
 - **Keyboards** live in `devices/keyboards/*.toml`. HID++ support covers Game Mode (`0x4522`), G-Keys (`0x8010`), M-Keys (`0x8020`), brightness/effects through `ColorLedEffects` (`0x8070`) and basic per-key RGB (`0x8081`). Descriptors may declare non-HID++ devices such as the G213 (GLightsync, no Game Mode/G-keys/per-key RGB), which is recognized as descriptor-only rather than exposing HID++ controls.
 
 The UI is capability-driven: unsupported features are hidden based on descriptor data and live HID++ probing. Keyboard HID++ handlers are covered by mock-transport tests; physical-hardware verification varies by model.
+
+## Wireless receivers (LIGHTSPEED / Unifying / Bolt)
+
+- A receiver hidraw node (`receiver_pids` such as `0xc547`, `0xc539`, `0xc53a`, `0xc548`) is not a mouse: HID++ at device index `0xFF` reaches only the dongle. `lxhub-hidpp::receiver` reads the pairing table over HID++ 1.0 RAP (`0x02` count, `0xB5` pairing and name records; Bolt uses `0x50 + slot` pairing info and `0x60 + slot` codenames) and pings each paired slot to determine online state.
+- `lxhub-gui` expands each online slot into its own `DeviceEntry`/`DeviceView` with selector `receiver:<hidraw-path>:<slot>` and `device_index` `1..=6`. `Command::SelectDevice` carries the index; `Session` opens the hidraw node with that HID++ device index, resolves the descriptor from the slot's HID++ device name and reports `connection = "receiver"`. Offline/sleeping slots get short timeouts and are skipped so discovery and other slots are never blocked. Direct USB/Bluetooth devices keep index `0xFF` and their existing behaviour.
+- udev rules already cover receiver PIDs through `receiver_pids` in the descriptors, so no permission change is needed for receiver nodes.
 
 ## Automation, Macros and Updates
 

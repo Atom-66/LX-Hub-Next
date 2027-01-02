@@ -16,10 +16,16 @@ use crate::automation::{AutomationSnapshot, LiveLightingMode, RuleDraft};
 pub enum Command {
     /// Rescan `/dev/hidraw*` and (re)populate the device switcher.
     RefreshDevices,
-    /// Open the given hidraw node as the active device. `epoch` identifies the
+    /// Open the given hidraw node (or `receiver:<path>:<slot>` selector) as the
+    /// active device. `device_index` is the HID++ device index (`0xFF` for
+    /// direct devices, `1..=6` for receiver slots). `epoch` identifies the
     /// selection so a stale queued request can be skipped and in-flight I/O
     /// for an older device can be cancelled promptly.
-    SelectDevice { path: String, epoch: u64 },
+    SelectDevice {
+        path: String,
+        device_index: u8,
+        epoch: u64,
+    },
     /// Apply a live sensor DPI value.
     SetDpi(u16),
     /// Switch the active onboard DPI stage (0-based).
@@ -204,7 +210,11 @@ pub enum Event {
 /// One discovered device node shown in the switcher.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceEntry {
+    /// Unique device selector: the hidraw path for direct devices, or
+    /// `receiver:<hidraw-path>:<slot>` for a receiver slot.
     pub path: String,
+    /// HID++ device index (`0xFF` direct, `1..=6` receiver slot).
+    pub device_index: u8,
     /// Human-readable device name for the switcher card.
     pub name: String,
     pub short: String,

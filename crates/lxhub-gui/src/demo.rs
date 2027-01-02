@@ -103,6 +103,7 @@ fn model_entries(
                     .and_then(|registry| registry.get(id))
                     .map(|descriptor| DeviceEntry {
                         path: format!("demo://lxhub-demo/{id}"),
+                        device_index: lxhub_hidpp::DEVICE_INDEX_DIRECT,
                         name: descriptor.name.clone(),
                         short: descriptor.id.clone(),
                         label: format!("demo://lxhub-demo/{id} · demo · {}", descriptor.name),
@@ -119,6 +120,7 @@ fn model_entries(
     }
     vec![DeviceEntry {
         path: current_path.to_string(),
+        device_index: lxhub_hidpp::DEVICE_INDEX_DIRECT,
         name: model_name.to_string(),
         short: model_id.to_string(),
         label: format!("{current_path} · demo · {model_name}"),
@@ -1659,6 +1661,7 @@ mod tests {
         let target = worker.devices[1].path.clone();
         worker.handle(Command::SelectDevice {
             path: target.clone(),
+            device_index: lxhub_hidpp::DEVICE_INDEX_DIRECT,
             epoch: 0,
         });
         assert_eq!(worker.model_id, "g-pro-x-headset");

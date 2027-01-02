@@ -14,6 +14,7 @@ pub mod led;
 pub mod lighting;
 pub mod matcher;
 pub mod profiles;
+pub mod receiver;
 pub mod transport;
 
 pub use cancel::{CancelSignal, CancelToken};
@@ -27,6 +28,10 @@ pub use hidraw::{
     discover_logitech_devices,
 };
 pub use matcher::{ErrorInfo, Reply, Request, match_reply};
+pub use receiver::{
+    MAX_RECEIVER_SLOTS, ReceiverProtocol, ReceiverSlot, is_receiver_selector,
+    parse_device_selector, receiver_protocol, receiver_selector,
+};
 pub use transport::{MockTransport, Transport};
 
 /// Logitech USB vendor ID.

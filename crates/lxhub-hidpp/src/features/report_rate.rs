@@ -241,6 +241,21 @@ mod tests {
     }
 
     #[test]
+    fn connection_type_maps_receiver_slots_to_wireless_and_direct_to_wired() {
+        assert_eq!(
+            ConnectionType::from_device_index(0xFF),
+            ConnectionType::Wired
+        );
+        for slot in 1..=6u8 {
+            assert_eq!(
+                ConnectionType::from_device_index(slot),
+                ConnectionType::GamingWireless,
+                "receiver slot {slot} is a wireless link"
+            );
+        }
+    }
+
+    #[test]
     fn conversion_tables() {
         assert_eq!(interval_ms_to_rate(1), Some(PollingRate::Hz1000));
         assert_eq!(interval_ms_to_rate(2), Some(PollingRate::Hz500));

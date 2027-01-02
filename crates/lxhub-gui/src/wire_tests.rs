@@ -1761,3 +1761,554 @@ fn color_led_lighting_and_backlight_are_safe_and_persist() {
         assert_eq!(device.state().backlight_level, 0);
     });
 }
+
+// ---------------------------------------------------------------------------
+// Receiver (LIGHTSPEED/Unifying) PTY emulator tests: one hidraw node exposing
+// multiple pairing slots addressed through HID++ device indices 1..=6.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+struct ReceiverSlotEmu {
+    slot: u8,
+    online: bool,
+    name: String,
+    wpid: u16,
+    dpi: u16,
+}
+
+#[derive(Debug)]
+struct ReceiverEmuState {
+    slots: Vec<ReceiverSlotEmu>,
+    /// HID++ 2.0 writes addressed to a slot: `(device_index, feature_id, function_id, params)`.
+    writes: Vec<(u8, u16, u8, Vec<u8>)>,
+}
+
+impl ReceiverEmuState {
+    fn slot_mut(&mut self, slot: u8) -> Option<&mut ReceiverSlotEmu> {
+        self.slots.iter_mut().find(|entry| entry.slot == slot)
+    }
+}
+
+struct ReceiverPty {
+    state: Arc<Mutex<ReceiverEmuState>>,
+    path: PathBuf,
+    master: Option<File>,
+    handle: Option<JoinHandle<()>>,
+    keep_slave: RawFd,
+}
+
+impl ReceiverPty {
+    fn new(slots: Vec<ReceiverSlotEmu>) -> Self {
+        let state = Arc::new(Mutex::new(ReceiverEmuState {
+            slots,
+            writes: Vec::new(),
+        }));
+        // SAFETY: valid libc calls; all pointers refer to stack locals.
+        let (master_fd, slave_fd, path) = unsafe {
+            let mut master: RawFd = -1;
+            let mut slave: RawFd = -1;
+            assert_eq!(
+                libc::openpty(
+                    &mut master,
+                    &mut slave,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                ),
+                0,
+                "openpty failed"
+            );
+            let mut term: libc::termios = std::mem::zeroed();
+            assert_eq!(libc::tcgetattr(slave, &mut term), 0);
+            libc::cfmakeraw(&mut term);
+            assert_eq!(libc::tcsetattr(slave, libc::TCSANOW, &term), 0);
+            let mut name = [0i8; 128];
+            assert_eq!(libc::ttyname_r(slave, name.as_mut_ptr(), name.len()), 0);
+            let path =
+                PathBuf::from(CStr::from_ptr(name.as_ptr()).to_string_lossy().into_owned());
+            (master, slave, path)
+        };
+        let master = unsafe { File::from_raw_fd(master_fd) };
+        let thread_state = state.clone();
+        let mut master_reader = master.try_clone().expect("clone pty master");
+        let handle = std::thread::Builder::new()
+            .name("lxhub-receiver-emulator".into())
+            .spawn(move || {
+                use std::io::{Read, Write};
+                let mut header = [0u8; 1];
+                loop {
+                    if master_reader.read_exact(&mut header).is_err() {
+                        break;
+                    }
+                    let total = match header[0] {
+                        0x10 => 7usize,
+                        0x11 => 20usize,
+                        _ => continue,
+                    };
+                    let mut buffer = [0u8; 20];
+                    buffer[0] = header[0];
+                    if master_reader.read_exact(&mut buffer[1..total]).is_err() {
+                        break;
+                    }
+                    let request = match Report::decode(&buffer[..total]) {
+                        Ok(report) => report,
+                        Err(_) => continue,
+                    };
+                    let reply = {
+                        let mut guard = thread_state.lock().expect("emulator state lock");
+                        handle_receiver_request(&mut guard, &request)
+                    };
+                    if let Some(reply) = reply
+                        && master_reader.write_all(&reply.to_bytes()).is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .expect("spawn receiver emulator thread");
+        Self {
+            state,
+            path,
+            master: Some(master),
+            handle: Some(handle),
+            keep_slave: slave_fd,
+        }
+    }
+
+    fn close_extra_slave(&mut self) {
+        if self.keep_slave >= 0 {
+            // SAFETY: fd opened by openpty above and not closed yet.
+            unsafe {
+                libc::close(self.keep_slave);
+            }
+            self.keep_slave = -1;
+        }
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, ReceiverEmuState> {
+        self.state.lock().expect("receiver emulator state lock")
+    }
+
+    fn set_online(&self, slot: u8, online: bool) {
+        if let Some(entry) = self.state().slot_mut(slot) {
+            entry.online = online;
+        }
+    }
+
+    fn dpi(&self, slot: u8) -> u16 {
+        self.state()
+            .slots
+            .iter()
+            .find(|entry| entry.slot == slot)
+            .map(|entry| entry.dpi)
+            .unwrap_or(0)
+    }
+}
+
+impl Drop for ReceiverPty {
+    fn drop(&mut self) {
+        self.close_extra_slave();
+        self.master.take();
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn receiver_reply(
+    request: &Report,
+    id: lxhub_hidpp::framing::ReportId,
+    params: &[u8],
+) -> Report {
+    let mut storage = [0u8; 16];
+    let len = params.len().min(16);
+    storage[..len].copy_from_slice(&params[..len]);
+    Report {
+        id,
+        device_index: request.device_index,
+        feature_index: request.feature_index,
+        function_byte: request.function_byte,
+        params: storage,
+    }
+}
+
+fn receiver_error(request: &Report, code: u8) -> Report {
+    let mut storage = [0u8; 16];
+    storage[0] = request.function_byte;
+    storage[1] = code;
+    Report {
+        id: lxhub_hidpp::framing::ReportId::Short,
+        device_index: request.device_index,
+        feature_index: 0xFF,
+        function_byte: request.feature_index,
+        params: storage,
+    }
+}
+
+fn handle_receiver_request(
+    state: &mut ReceiverEmuState,
+    request: &Report,
+) -> Option<Report> {
+    use lxhub_hidpp::framing::ReportId;
+    let params = request.params();
+    // HID++ 1.0 RAP access to the receiver itself (device index 0xFF).
+    if request.device_index == 0xFF {
+        if request.feature_index == 0x81 && request.function_byte == 0x02 {
+            let count = state.slots.len() as u8;
+            return Some(receiver_reply(
+                request,
+                ReportId::Short,
+                &[0x00, count, 0x00],
+            ));
+        }
+        if request.feature_index == 0x83 && request.function_byte == 0xB5 {
+            let sub = params[0];
+            if (0x20..0x30).contains(&sub) {
+                let slot = (sub & 0x0F) + 1;
+                let Some(entry) = state.slots.iter().find(|s| s.slot == slot) else {
+                    return Some(Report {
+                        id: ReportId::Short,
+                        device_index: 0xFF,
+                        feature_index: 0x8F,
+                        function_byte: 0x83,
+                        params: {
+                            let mut p = [0u8; 16];
+                            p[0] = 0xB5;
+                            p[1] = 0x08;
+                            p
+                        },
+                    });
+                };
+                let mut data = [0u8; 16];
+                data[0] = sub;
+                data[1] = slot;
+                data[2] = 8;
+                data[3] = (entry.wpid >> 8) as u8;
+                data[4] = entry.wpid as u8;
+                data[7] = 0x02;
+                return Some(receiver_reply(request, ReportId::Long, &data));
+            }
+            if (0x40..0x50).contains(&sub) {
+                let slot = (sub & 0x0F) + 1;
+                let Some(entry) = state.slots.iter().find(|s| s.slot == slot) else {
+                    return Some(Report {
+                        id: ReportId::Short,
+                        device_index: 0xFF,
+                        feature_index: 0x8F,
+                        function_byte: 0x83,
+                        params: {
+                            let mut p = [0u8; 16];
+                            p[0] = 0xB5;
+                            p[1] = 0x08;
+                            p
+                        },
+                    });
+                };
+                let name = entry.name.as_bytes();
+                let mut data = [0u8; 16];
+                data[0] = sub;
+                data[1] = name.len() as u8;
+                data[2..2 + name.len().min(14)].copy_from_slice(&name[..name.len().min(14)]);
+                return Some(receiver_reply(request, ReportId::Long, &data));
+            }
+            return Some(Report {
+                id: ReportId::Short,
+                device_index: 0xFF,
+                feature_index: 0x8F,
+                function_byte: 0x83,
+                params: {
+                    let mut p = [0u8; 16];
+                    p[0] = 0xB5;
+                    p[1] = 0x02;
+                    p
+                },
+            });
+        }
+        return None;
+    }
+    // Slot traffic (1..=6) or a direct device.
+    let Some(slot) = state.slot_mut(request.device_index) else {
+        return None;
+    };
+    if !slot.online {
+        // Sleeping/offline devices do not answer.
+        return None;
+    }
+    // HID++ 2.0 root ping.
+    if request.feature_index == 0x00 && request.function_id() == 1 {
+        return Some(receiver_reply(
+            request,
+            ReportId::Short,
+            &[0x00, 0x00, 0x00],
+        ));
+    }
+    let features: [(u8, u16, u8); 3] = [(1, 0x0001, 0), (2, 0x0005, 0), (3, 0x2202, 0)];
+    if request.feature_index == 0 {
+        if request.function_id() != 0 {
+            return Some(receiver_error(request, 2));
+        }
+        let wanted = u16::from_be_bytes([params[0], params[1]]);
+        let found = features
+            .iter()
+            .find(|(_, id, _)| *id == wanted)
+            .copied();
+        let (index, version) = found
+            .map(|(index, _, version)| (index, version))
+            .unwrap_or((0, 0));
+        return Some(receiver_reply(request, ReportId::Long, &[index, 0, version]));
+    }
+    if request.feature_index == 1 {
+        match request.function_id() {
+            0 => {
+                return Some(receiver_reply(
+                    request,
+                    ReportId::Long,
+                    &[features.len() as u8],
+                ));
+            }
+            1 => {
+                let position = usize::from(params[0]);
+                if position == 0 || position > features.len() {
+                    return Some(receiver_reply(request, ReportId::Long, &[0xFF, 0xFF, 0]));
+                }
+                let (_, id, version) = features[position - 1];
+                return Some(receiver_reply(
+                    request,
+                    ReportId::Long,
+                    &[(id >> 8) as u8, id as u8, 0, version],
+                ));
+            }
+            _ => return Some(receiver_error(request, 2)),
+        }
+    }
+    if request.feature_index == 2 {
+        let name = slot.name.as_bytes();
+        return match request.function_id() {
+            0 => Some(receiver_reply(
+                request,
+                ReportId::Short,
+                &[name.len() as u8],
+            )),
+            1 => {
+                let offset = usize::from(params[0]).min(name.len());
+                let end = (offset + 16).min(name.len());
+                Some(receiver_reply(request, ReportId::Long, &name[offset..end]))
+            }
+            2 => Some(receiver_reply(request, ReportId::Short, &[3])),
+            _ => Some(receiver_error(request, 2)),
+        };
+    }
+    if request.feature_index == 3 {
+        return match request.function_id() {
+            0 => Some(receiver_reply(request, ReportId::Long, &[1])),
+            1 => Some(receiver_reply(request, ReportId::Long, &[0, 5, 0x01])),
+            2 => {
+                let page = params[2];
+                let mut data = vec![0u8, 0, page];
+                if page == 0 {
+                    data.extend_from_slice(&[0x03, 0x20, 0x06, 0x40, 0x0C, 0x80, 0x00, 0x00]);
+                } else {
+                    data.extend_from_slice(&[0x00, 0x00]);
+                }
+                Some(receiver_reply(request, ReportId::Long, &data))
+            }
+            3 => Some(receiver_reply(
+                request,
+                ReportId::Long,
+                &[0, 0, 0x03, 0x20, 0x06, 0x40, 0x00, 0x00],
+            )),
+            5 => {
+                let dpi = slot.dpi;
+                let hi = (dpi >> 8) as u8;
+                let lo = dpi as u8;
+                Some(receiver_reply(
+                    request,
+                    ReportId::Long,
+                    &[0, hi, lo, hi, lo, hi, lo, hi, lo, 0],
+                ))
+            }
+            6 => {
+                let sensor = params[0];
+                let dpi = u16::from_be_bytes([params[1], params[2]]);
+                slot.dpi = dpi;
+                state.writes.push((
+                    request.device_index,
+                    0x2202,
+                    6,
+                    params.to_vec(),
+                ));
+                Some(receiver_reply(request, ReportId::Long, &[sensor]))
+            }
+            _ => Some(receiver_error(request, 2)),
+        };
+    }
+    Some(receiver_error(request, 2))
+}
+
+fn receiver_node(pty: &ReceiverPty) -> lxhub_hidpp::HidrawDeviceInfo {
+    lxhub_hidpp::HidrawDeviceInfo {
+        path: pty.path.clone(),
+        name: "hidraw-test-receiver".into(),
+        vendor_id: lxhub_hidpp::LOGITECH_VID,
+        product_id: 0xc547,
+        device_name: "Logitech Receiver".into(),
+        is_hidpp: true,
+        accessible: true,
+    }
+}
+
+#[test]
+fn receiver_discovery_lists_online_slots_and_does_not_hang_on_offline_slot() {
+    let mut device = ReceiverPty::new(vec![
+        ReceiverSlotEmu {
+            slot: 1,
+            online: true,
+            name: "G502 X PLUS".into(),
+            wpid: 0x4074,
+            dpi: 800,
+        },
+        ReceiverSlotEmu {
+            slot: 2,
+            online: false,
+            name: "G502 X LIGHTSPEED".into(),
+            wpid: 0x4099,
+            dpi: 800,
+        },
+    ]);
+    let path = device.path.clone();
+    let started = std::time::Instant::now();
+    let slots = lxhub_hidpp::receiver::probe_receiver_path(&path, 0xc547)
+        .expect("receiver probe over pty");
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_millis(700),
+        "offline slot must not stall discovery, took {elapsed:?}"
+    );
+    assert_eq!(slots.len(), 2);
+    assert_eq!(slots[0].slot, 1);
+    assert!(slots[0].online);
+    assert_eq!(slots[0].name.as_deref(), Some("G502 X PLUS"));
+    assert_eq!(slots[1].slot, 2);
+    assert!(!slots[1].online);
+    assert_eq!(slots[1].name.as_deref(), Some("G502 X LIGHTSP"));
+
+    let registry = lxhub_devices::DeviceRegistry::load_default().expect("descriptors");
+    let info = receiver_node(&device);
+    let entries = crate::worker::collect_entries_with_probe(
+        vec![info.clone()],
+        Some(&registry),
+        &mut |_| lxhub_hidpp::receiver::probe_receiver_path(&path, 0xc547).unwrap_or_default(),
+    );
+    assert_eq!(entries.len(), 1, "only the online slot is offered");
+    assert_eq!(entries[0].path, format!("receiver:{}:1", path.display()));
+    assert_eq!(entries[0].device_index, 1);
+    assert_eq!(entries[0].short, "g502x-plus");
+    assert_eq!(entries[0].category, "mouse");
+    assert!(entries[0].supported);
+    device.close_extra_slave();
+}
+
+#[test]
+fn receiver_slot_sessions_address_their_device_index_and_isolate_state() {
+    let mut device = ReceiverPty::new(vec![
+        ReceiverSlotEmu {
+            slot: 1,
+            online: true,
+            name: "G502 X PLUS".into(),
+            wpid: 0x4074,
+            dpi: 800,
+        },
+        ReceiverSlotEmu {
+            slot: 2,
+            online: false,
+            name: "G502 X LIGHTSPEED".into(),
+            wpid: 0x4099,
+            dpi: 1000,
+        },
+    ]);
+    let path = device.path.to_string_lossy().to_string();
+    let registry = lxhub_devices::DeviceRegistry::load_default().expect("descriptors");
+    let info = receiver_node(&device);
+
+    // Slot 1 opens through the receiver selector and resolves its descriptor
+    // from the HID++ device name addressed at device index 1.
+    let selector1 = lxhub_hidpp::receiver_selector(&path, 1);
+    let mut slot1 = Session::open_with_audio_index(
+        &selector1,
+        1,
+        Some(&registry),
+        &mut None,
+        None,
+        Some(info.clone()),
+    )
+    .expect("slot 1 session opens");
+    assert_eq!(slot1.snapshot.connection, "receiver");
+    assert_eq!(slot1.snapshot.path, selector1);
+    assert_eq!(slot1.snapshot.model_id, "g502x-plus");
+    assert_eq!(slot1.snapshot.device_name, "G502 X PLUS");
+    assert_eq!(slot1.snapshot.current_dpi, 800);
+    assert!(slot1.snapshot.has_dpi);
+
+    slot1.set_dpi(1600).expect("slot 1 DPI write");
+    assert_eq!(device.dpi(1), 1600);
+    assert_eq!(device.dpi(2), 1000, "slot 2 state must be untouched");
+    assert!(slot1.snapshot.has_dpi);
+
+    // Wake slot 2 and verify a second session uses device index 2 end to end.
+    device.set_online(2, true);
+    let selector2 = lxhub_hidpp::receiver_selector(&path, 2);
+    let mut slot2 = Session::open_with_audio_index(
+        &selector2,
+        2,
+        Some(&registry),
+        &mut None,
+        None,
+        Some(info.clone()),
+    )
+    .expect("slot 2 session opens");
+    assert_eq!(slot2.snapshot.connection, "receiver");
+    assert_eq!(slot2.snapshot.model_id, "g502x-lightspeed");
+    assert_eq!(slot2.snapshot.device_name, "G502 X LIGHTSPEED");
+    assert_eq!(slot2.snapshot.current_dpi, 1000);
+    slot2.set_dpi(3200).expect("slot 2 DPI write");
+    assert_eq!(device.dpi(1), 1600, "slot 1 state must be untouched");
+    assert_eq!(device.dpi(2), 3200);
+
+    // All slot writes carried their own HID++ device index.
+    {
+        let state = device.state();
+        let writes = &state.writes;
+        assert!(writes.iter().all(|(index, feature, function, _)| {
+            *feature == 0x2202 && *function == 6 && matches!(*index, 1 | 2)
+        }));
+        assert!(writes.iter().any(|(index, _, _, _)| *index == 1));
+        assert!(writes.iter().any(|(index, _, _, _)| *index == 2));
+    }
+
+    // Reopening slot 1 reads back its own 1600 DPI, not slot 2's 3200.
+    drop(slot2);
+    drop(slot1);
+    let slot1 = Session::open_with_audio_index(
+        &selector1,
+        1,
+        Some(&registry),
+        &mut None,
+        None,
+        Some(info.clone()),
+    )
+    .expect("slot 1 reopens");
+    assert_eq!(slot1.snapshot.current_dpi, 1600);
+
+    // Two online slots produce two distinct switcher entries.
+    let entries = crate::worker::collect_entries_with_probe(
+        vec![info.clone()],
+        Some(&registry),
+        &mut |_| lxhub_hidpp::receiver::probe_receiver_path(&device.path, 0xc547).unwrap_or_default(),
+    );
+    assert_eq!(entries.len(), 2);
+    assert_ne!(entries[0].path, entries[1].path);
+    assert_eq!(entries[0].device_index, 1);
+    assert_eq!(entries[1].device_index, 2);
+    assert_eq!(entries[1].short, "g502x-lightspeed");
+    device.close_extra_slave();
+}
