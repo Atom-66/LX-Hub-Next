@@ -6,6 +6,35 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.11.2] - 2027-01-02
+
+### Added
+
+- **Reliable macro deletion in the UI and backend.** Every row in **Saved
+  macros** now has a visible red **Delete** button (including legacy and
+  damaged entries). Deletion immediately stops playback, persists the removal
+  to `~/.config/lx-hub/macros.json`, removes every matching entry from
+  `macro-bindings.json`, and clears the trigger list so the macro cannot return
+  after restart.
+- Deleting a macro that is bound on **Primary** or **G-Shift** automatically
+  unbinds matching buttons and restores the previous hardware action (or
+  disables the slot when none was recorded), with a toast reporting how many
+  button assignments were unbound. Orphaned macro actions and reserved trigger
+  markers without a backing binding are also sanitized to **Disabled** when a
+  profile is loaded.
+- Both config loaders now tolerate individual malformed/incomplete entries:
+  damaged macro entries are recovered with their valid parts and listed with a
+  **Damaged** badge plus diagnostic tooltip, without locking the library or
+  blocking saving/deleting other macros; malformed binding entries are skipped
+  and cleaned on the next save.
+
+### Fixed
+
+- Macro deletion previously only worked from the selected editor card, could
+  be blocked by a single corrupted entry locking the whole library, left stale
+  entries in `macro-bindings.json` and stale trigger markers on the mouse, and
+  restored the macro after restart.
+
 ## [0.11.1] - 2027-01-02
 
 ### Fixed

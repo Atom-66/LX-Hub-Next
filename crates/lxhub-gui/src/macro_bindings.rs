@@ -64,6 +64,8 @@ pub const STORE_VERSION: u32 = 1;
 #[derive(Debug, Clone, Default)]
 pub struct MacroBindingStore {
     entries: Vec<MacroBindingEntry>,
+    /// Number of malformed/incomplete entries skipped during the last load.
+    invalid_entries: usize,
 }
 
 impl MacroBindingStore {
@@ -86,25 +88,52 @@ impl MacroBindingStore {
         Ok(Self::path(&base))
     }
 
-    /// Loads the store. A missing file is empty; a malformed or unknown-version
-    /// file is an error so it is never overwritten silently.
+    /// Loads the store. A missing file is empty; malformed individual entries
+    /// are skipped so a corrupted binding never locks the whole table. A
+    /// malformed top-level file or unknown version is an error so it is never
+    /// overwritten silently.
     pub fn load(path: &Path) -> Result<Self, String> {
         let bytes = match fs::read(path) {
             Ok(bytes) => bytes,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(err) => return Err(format!("Failed to read {}: {err}", path.display())),
         };
-        let file: MacroBindingFile = serde_json::from_slice(&bytes)
+        let value: serde_json::Value = serde_json::from_slice(&bytes)
             .map_err(|err| format!("Invalid macro bindings {}: {err}", path.display()))?;
-        if file.version != STORE_VERSION {
+        if let Some(version) = value.get("version").and_then(|v| v.as_u64())
+            && version != u64::from(STORE_VERSION)
+        {
             return Err(format!(
-                "Unsupported macro bindings version {} in {}",
-                file.version,
+                "Unsupported macro bindings version {version} in {}",
                 path.display()
             ));
         }
+        let raw_entries = match value.get("bindings") {
+            Some(serde_json::Value::Array(items)) => items.clone(),
+            None => Vec::new(),
+            Some(_) => {
+                return Err(format!(
+                    "Invalid macro bindings {}: `bindings` must be an array",
+                    path.display()
+                ));
+            }
+        };
+        let mut entries = Vec::new();
+        let mut invalid_entries = 0usize;
+        for item in raw_entries {
+            match serde_json::from_value::<MacroBindingEntry>(item) {
+                Ok(entry)
+                    if !entry.macro_id.trim().is_empty()
+                        && !entry.model_id.trim().is_empty() =>
+                {
+                    entries.push(entry);
+                }
+                _ => invalid_entries += 1,
+            }
+        }
         Ok(Self {
-            entries: file.bindings,
+            entries,
+            invalid_entries,
         })
     }
 
@@ -113,6 +142,34 @@ impl MacroBindingStore {
             Ok(path) => Self::load(&path).unwrap_or_default(),
             Err(_) => Self::default(),
         }
+    }
+
+    pub fn invalid_entries(&self) -> usize {
+        self.invalid_entries
+    }
+
+    /// Returns every persisted binding that references `macro_id`.
+    #[cfg(test)]
+    pub fn bindings_for_macro(&self, macro_id: &str) -> Vec<MacroBindingEntry> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.macro_id == macro_id)
+            .cloned()
+            .collect()
+    }
+
+    /// Removes and returns every binding that references `macro_id`.
+    pub fn remove_macro(&mut self, macro_id: &str) -> Vec<MacroBindingEntry> {
+        let mut removed = Vec::new();
+        self.entries.retain(|entry| {
+            if entry.macro_id == macro_id {
+                removed.push(entry.clone());
+                false
+            } else {
+                true
+            }
+        });
+        removed
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
@@ -204,24 +261,47 @@ impl MacroBindingStore {
 
 /// Overlays persisted software macro bindings onto a profile read from the
 /// device (whose onboard slot holds only a reserved trigger marker).
+///
+/// Leftover macro actions or reserved trigger markers without a backing store
+/// entry (for example after a macro was deleted or a binding entry was
+/// corrupted) are cleared to `Disabled` instead of remaining as dead buttons.
 pub fn apply_macro_bindings(
     profile: &mut Profile,
     store: &MacroBindingStore,
     model_id: &str,
     profile_slot: u8,
 ) {
-    for entry in store.for_profile(model_id, profile_slot) {
-        let list = if entry.layer == 1 {
+    let entries = store.for_profile(model_id, profile_slot);
+    for layer in [0u8, 1u8] {
+        let list = if layer == 1 {
             &mut profile.gshift_buttons
         } else {
             &mut profile.buttons
         };
-        list.retain(|assignment| assignment.button != entry.button);
-        list.push(ButtonAssignment::new(
-            entry.button,
-            ButtonAction::Macro(entry.macro_id),
-        ));
-        list.sort_by_key(|assignment| assignment.button);
+        for assignment in list.iter_mut() {
+            if store
+                .get(model_id, profile_slot, assignment.button, layer)
+                .is_some()
+            {
+                continue;
+            }
+            let orphan_macro = matches!(assignment.action, ButtonAction::Macro(_));
+            let orphan_marker = matches!(
+                &assignment.action,
+                ButtonAction::Keyboard(binding) if lxhub_core::is_macro_marker(binding)
+            );
+            if orphan_macro || orphan_marker {
+                assignment.action = ButtonAction::Disabled;
+            }
+        }
+        for entry in entries.iter().filter(|entry| entry.layer == layer) {
+            list.retain(|assignment| assignment.button != entry.button);
+            list.push(ButtonAssignment::new(
+                entry.button,
+                ButtonAction::Macro(entry.macro_id.clone()),
+            ));
+            list.sort_by_key(|assignment| assignment.button);
+        }
     }
 }
 
@@ -358,6 +438,94 @@ mod tests {
         assert_eq!(
             other_model.buttons[0].action,
             ButtonAction::Mouse(MouseAction::Forward)
+        );
+    }
+
+    #[test]
+    fn tolerant_load_skips_malformed_entries_and_removes_macro_bindings() {
+        let dir = temp_dir("tolerant");
+        let path = MacroBindingStore::path(&dir);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let body = serde_json::json!({
+            "version": 1,
+            "bindings": [
+                {
+                    "modelId": "g502x",
+                    "profileSlot": 0,
+                    "button": 5,
+                    "layer": 0,
+                    "macroId": "bound"
+                },
+                {"modelId": "g502x", "profileSlot": 0, "button": 6},
+                "garbage",
+                {
+                    "modelId": "g502x",
+                    "profileSlot": 0,
+                    "button": 4,
+                    "layer": 1,
+                    "macroId": "bound"
+                }
+            ]
+        });
+        fs::write(&path, serde_json::to_string_pretty(&body).unwrap()).unwrap();
+        let mut store = MacroBindingStore::load(&path).unwrap();
+        assert_eq!(store.invalid_entries(), 2);
+        assert_eq!(store.entries().len(), 2);
+        assert_eq!(store.bindings_for_macro("bound").len(), 2);
+
+        let removed = store.remove_macro("bound");
+        assert_eq!(removed.len(), 2);
+        assert!(store.entries().is_empty());
+        store.save(&path).unwrap();
+        let reloaded = MacroBindingStore::load(&path).unwrap();
+        assert!(reloaded.entries().is_empty());
+        assert_eq!(reloaded.invalid_entries(), 0);
+    }
+
+    #[test]
+    fn orphaned_macro_actions_and_markers_are_cleared_to_disabled() {
+        let store = MacroBindingStore::default();
+        let mut profile = Profile {
+            index: 0,
+            ..Default::default()
+        };
+        profile.buttons.push(ButtonAssignment::new(
+            4,
+            ButtonAction::Macro("deleted-macro".into()),
+        ));
+        profile.buttons.push(ButtonAssignment::new(
+            5,
+            ButtonAction::Keyboard(KeyboardBinding::new(KeyModifiers::NONE, Key::Raw(0x6C))),
+        ));
+        profile.buttons.push(ButtonAssignment::new(
+            6,
+            ButtonAction::Mouse(MouseAction::Back),
+        ));
+        profile.gshift_buttons.push(ButtonAssignment::new(
+            4,
+            ButtonAction::Keyboard(KeyboardBinding::new(KeyModifiers::NONE, Key::Raw(0x68))),
+        ));
+        apply_macro_bindings(&mut profile, &store, "g502x", 0);
+        assert_eq!(
+            profile.buttons.iter().find(|b| b.button == 4).unwrap().action,
+            ButtonAction::Disabled
+        );
+        assert_eq!(
+            profile.buttons.iter().find(|b| b.button == 5).unwrap().action,
+            ButtonAction::Disabled
+        );
+        assert_eq!(
+            profile.buttons.iter().find(|b| b.button == 6).unwrap().action,
+            ButtonAction::Mouse(MouseAction::Back)
+        );
+        assert_eq!(
+            profile
+                .gshift_buttons
+                .iter()
+                .find(|b| b.button == 4)
+                .unwrap()
+                .action,
+            ButtonAction::Disabled
         );
     }
 

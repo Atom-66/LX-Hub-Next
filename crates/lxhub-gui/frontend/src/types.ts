@@ -483,6 +483,7 @@ export interface MacroTriggerStatus {
 
 export interface MacroState {
   macros: MacroDefinition[];
+  issues?: Record<string, string>;
   recording: boolean;
   spyEnabled: boolean;
   input: MacroInputStatus;

@@ -819,6 +819,46 @@ impl DemoWorker {
                     .unwrap_or(ButtonAction::Disabled);
                 self.assign(button, layer, previous);
             }
+            Command::RestoreDeletedMacroBindings { entries } => {
+                let active = self.active;
+                let model_id = self.model_id.clone();
+                let mut changed = false;
+                for entry in entries {
+                    if entry.model_id != model_id || entry.profile_slot != active {
+                        continue;
+                    }
+                    let key = (active, entry.layer, entry.button);
+                    let previous = entry
+                        .previous
+                        .clone()
+                        .or_else(|| self.macro_previous.remove(&key))
+                        .unwrap_or(ButtonAction::Disabled);
+                    self.macro_previous.remove(&key);
+                    let Some(profile) = self
+                        .profiles
+                        .iter_mut()
+                        .find(|profile| profile.index == active)
+                    else {
+                        continue;
+                    };
+                    let list = if entry.layer == 1 {
+                        &mut profile.gshift_buttons
+                    } else {
+                        &mut profile.buttons
+                    };
+                    if let Some(existing) = list.iter_mut().find(|b| b.button == entry.button) {
+                        existing.action = previous;
+                    } else {
+                        list.push(ButtonAssignment::new(entry.button, previous));
+                        list.sort_by_key(|assignment| assignment.button);
+                    }
+                    changed = true;
+                }
+                if changed {
+                    self.persist_demo_profiles();
+                    self.publish_both();
+                }
+            }
             Command::ActivateProfile(slot) => {
                 if self.profiles.iter().any(|p| p.index == slot) {
                     self.active = slot;

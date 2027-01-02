@@ -90,3 +90,11 @@ oraz ścieżce sysfs, więc makro nigdy nie wyzwala samo siebie.
 Awaryjne zatrzymanie: przycisk **Zatrzymaj makra** na górnym pasku, stronie
 **Makra** i w tray'u oraz globalny skrót `Ctrl+Alt+Shift+F12` natychmiast
 przerywają wszystkie aktywne makra i zwalniają wciśnięte klawisze/przyciski.
+
+Każdy wiersz listy **Zapisane makra** ma czerwony przycisk **Usuń**. Usunięcie
+makra od razu zapisuje zmianę w `macros.json`, usuwa powiązania z
+`macro-bindings.json` i przywraca poprzednią akcję sprzętową (lub wyłącza slot)
+na aktywnym profilu, z komunikatem ile przypisań odpięto. Uszkodzone lub
+niekompletne wpisy w obu plikach są wczytywane w trybie tolerancyjnym, oznaczone
+plakietką **Uszkodzone** i nadal można je usunąć — nie blokują interfejsu ani
+zapisu innych makr.

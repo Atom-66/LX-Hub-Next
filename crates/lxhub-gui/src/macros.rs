@@ -191,24 +191,191 @@ pub fn default_library_path() -> Result<PathBuf, String> {
     Ok(library_path(&base))
 }
 
+/// Result of loading the macro library tolerantly.
+///
+/// `issues` contains one diagnostic per damaged/incomplete entry keyed by its
+/// effective id. Those entries stay visible and deletable even when they cannot
+/// be executed or edited.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LoadedLibrary {
+    pub macros: Vec<MacroDefinition>,
+    pub issues: std::collections::HashMap<String, String>,
+}
+
 /// Loads the macro library. Missing files are empty; malformed or unsupported
-/// files return an error and are never overwritten implicitly.
-pub fn load_library(path: &Path) -> Result<Vec<MacroDefinition>, String> {
+/// top-level files return an error and are never overwritten implicitly.
+///
+/// Individual malformed/incomplete macro entries are recovered as placeholders
+/// (or with their valid parts) and listed in [`LoadedLibrary::issues`] so one
+/// corrupt entry never locks the whole library or prevents deletion.
+pub fn load_library_detailed(path: &Path) -> Result<LoadedLibrary, String> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(LoadedLibrary::default());
+        }
         Err(err) => return Err(format!("Failed to read {}: {err}", path.display())),
     };
-    let file: MacroLibraryFile = serde_json::from_slice(&bytes)
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|err| format!("Invalid macro library {}: {err}", path.display()))?;
-    if file.version != LIBRARY_VERSION {
+    let Some(object) = value.as_object() else {
         return Err(format!(
-            "Unsupported macro library version {} in {}",
-            file.version,
+            "Invalid macro library {}: expected a JSON object",
+            path.display()
+        ));
+    };
+    if let Some(version) = object.get("version").and_then(|v| v.as_u64())
+        && version != u64::from(LIBRARY_VERSION)
+    {
+        return Err(format!(
+            "Unsupported macro library version {version} in {}",
             path.display()
         ));
     }
-    Ok(file.macros)
+    let raw_entries = match object.get("macros") {
+        Some(serde_json::Value::Array(items)) => items.clone(),
+        None | Some(serde_json::Value::Null) => Vec::new(),
+        Some(_) => {
+            return Err(format!(
+                "Invalid macro library {}: `macros` must be an array",
+                path.display()
+            ));
+        }
+    };
+    let mut used_ids = HashSet::new();
+    let mut loaded = LoadedLibrary::default();
+    for (index, item) in raw_entries.iter().enumerate() {
+        let (definition, issue) = recover_macro_entry(item, index, &mut used_ids);
+        if let Some(issue) = issue {
+            loaded.issues.insert(definition.id.clone(), issue);
+        }
+        loaded.macros.push(definition);
+    }
+    Ok(loaded)
+}
+
+/// Loads the macro library and returns only the recovered definitions.
+#[cfg(test)]
+pub fn load_library(path: &Path) -> Result<Vec<MacroDefinition>, String> {
+    load_library_detailed(path).map(|loaded| loaded.macros)
+}
+
+fn recover_macro_entry(
+    value: &serde_json::Value,
+    index: usize,
+    used_ids: &mut HashSet<String>,
+) -> (MacroDefinition, Option<String>) {
+    let mut problems: Vec<String> = Vec::new();
+    let object = value.as_object();
+    if object.is_none() {
+        problems.push("entry is not a JSON object".into());
+    }
+    let raw_id = object
+        .and_then(|o| o.get("id"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let mut id = match raw_id {
+        Some(id) => id.to_string(),
+        None => {
+            problems.push("missing id".into());
+            format!("damaged-macro-{}", index + 1)
+        }
+    };
+    if !used_ids.insert(id.clone()) {
+        problems.push(format!("duplicate id `{id}`"));
+        let base = id.clone();
+        let mut suffix = index + 1;
+        loop {
+            let candidate = format!("{base}-{suffix}");
+            if used_ids.insert(candidate.clone()) {
+                id = candidate;
+                break;
+            }
+            suffix += 1;
+        }
+    }
+    let name = object
+        .and_then(|o| o.get("name"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            problems.push("missing name".into());
+            format!("Damaged macro {}", index + 1)
+        });
+    let mode = match object.and_then(|o| o.get("mode")) {
+        None | Some(serde_json::Value::Null) => MacroMode::Once,
+        Some(value) => match serde_json::from_value::<MacroMode>(value.clone()) {
+            Ok(mode) => mode,
+            Err(_) => {
+                problems.push(format!("invalid mode {value}"));
+                MacroMode::Once
+            }
+        },
+    };
+    let steps = recover_steps(object.and_then(|o| o.get("steps")), "steps", &mut problems);
+    let sequence = if mode == MacroMode::Sequence {
+        let raw = object.and_then(|o| o.get("sequence"));
+        match raw {
+            Some(serde_json::Value::Object(seq)) => Some(MacroSequence {
+                on_press: recover_steps(seq.get("onPress"), "onPress", &mut problems),
+                on_hold: recover_steps(seq.get("onHold"), "onHold", &mut problems),
+                on_release: recover_steps(seq.get("onRelease"), "onRelease", &mut problems),
+            }),
+            Some(serde_json::Value::Null) | None => None,
+            Some(_) => {
+                problems.push("sequence is not an object".into());
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let definition = MacroDefinition {
+        id,
+        name,
+        mode,
+        steps,
+        sequence,
+    };
+    if problems.is_empty()
+        && let Err(err) = validate_definition(&definition)
+    {
+        problems.push(err);
+    }
+    let issue = if problems.is_empty() {
+        None
+    } else {
+        Some(problems.join("; "))
+    };
+    (definition, issue)
+}
+
+fn recover_steps(
+    value: Option<&serde_json::Value>,
+    phase: &str,
+    problems: &mut Vec<String>,
+) -> Vec<MacroStep> {
+    match value {
+        None | Some(serde_json::Value::Null) => Vec::new(),
+        Some(serde_json::Value::Array(items)) => items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| match serde_json::from_value::<MacroStep>(item.clone()) {
+                Ok(step) => Some(step),
+                Err(err) => {
+                    problems.push(format!("{phase} step {} is invalid: {err}", index + 1));
+                    None
+                }
+            })
+            .collect(),
+        Some(_) => {
+            problems.push(format!("{phase} is not an array"));
+            Vec::new()
+        }
+    }
 }
 
 /// Saves the library atomically (temporary file, then rename).
@@ -378,8 +545,14 @@ pub fn plan_macro(
     compile_steps(&steps)
 }
 
-/// Validates every entry in a candidate library and plans each macro.
-pub fn validate_library(library: &[MacroDefinition]) -> Result<(), String> {
+/// Validates every entry in a candidate library and plans each valid macro.
+///
+/// Entries listed in `damaged` are preserved untouched so one corrupt legacy
+/// entry cannot block saving or editing unrelated macros.
+pub fn validate_library_with_issues(
+    library: &[MacroDefinition],
+    damaged: &HashSet<String>,
+) -> Result<(), String> {
     let mut seen = HashSet::new();
     for def in library {
         if def.id.trim().is_empty() {
@@ -387,6 +560,9 @@ pub fn validate_library(library: &[MacroDefinition]) -> Result<(), String> {
         }
         if !seen.insert(def.id.as_str()) {
             return Err(format!("Duplicate macro id `{}`", def.id));
+        }
+        if damaged.contains(&def.id) {
+            continue;
         }
         plan_macro(def, library)?;
     }
@@ -734,6 +910,96 @@ mod tests {
         )
         .unwrap();
         assert_eq!(draft.mode, MacroMode::Once);
+    }
+
+    #[test]
+    fn tolerant_load_recovers_damaged_entries_without_locking_the_library() {
+        let dir = temp_dir("damaged");
+        let path = library_path(&dir);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let body = serde_json::json!({
+            "version": 1,
+            "macros": [
+                {
+                    "id": "good",
+                    "name": "Good",
+                    "mode": "once",
+                    "steps": [{
+                        "kind": "key",
+                        "binding": {
+                            "modifiers": {"ctrl": false, "shift": false, "alt": false, "gui": false},
+                            "key": "a"
+                        },
+                        "delayMs": 10
+                    }]
+                },
+                {
+                    "id": "broken-step",
+                    "name": "Broken step",
+                    "mode": "once",
+                    "steps": [
+                        {"kind": "button", "action": "left", "delayMs": 0},
+                        {"kind": "not-a-step"}
+                    ]
+                },
+                {
+                    "name": "Missing fields",
+                    "mode": "bogus",
+                    "steps": "not-an-array"
+                },
+                "garbage",
+                {
+                    "id": "good",
+                    "name": "Duplicate",
+                    "mode": "sequence",
+                    "sequence": {"onPress": "nope"}
+                }
+            ]
+        });
+        fs::write(&path, serde_json::to_string_pretty(&body).unwrap()).unwrap();
+
+        let loaded = load_library_detailed(&path).unwrap();
+        assert_eq!(loaded.macros.len(), 5);
+        assert!(!loaded.issues.contains_key("good"));
+        assert!(loaded.issues.contains_key("broken-step"));
+        assert!(loaded.issues.contains_key("good-5"));
+        assert!(loaded
+            .issues
+            .keys()
+            .any(|id| id.starts_with("damaged-macro-")));
+        let broken = loaded
+            .macros
+            .iter()
+            .find(|entry| entry.id == "broken-step")
+            .unwrap();
+        assert_eq!(broken.steps.len(), 1, "valid step is preserved");
+        assert_eq!(broken.mode, MacroMode::Once);
+
+        // Candidate validation ignores damaged entries but still validates new ones.
+        let damaged: HashSet<String> = loaded.issues.keys().cloned().collect();
+        assert!(validate_library_with_issues(&loaded.macros, &damaged).is_ok());
+        let fresh = MacroDefinition {
+            id: "fresh".into(),
+            name: "Fresh".into(),
+            mode: MacroMode::Once,
+            steps: vec![key_step(Key::A, false, 10)],
+            sequence: None,
+        };
+        let mut candidate = loaded.macros.clone();
+        candidate.push(fresh);
+        assert!(validate_library_with_issues(&candidate, &damaged).is_ok());
+        let bad = MacroDefinition {
+            id: "bad-new".into(),
+            name: "Bad new".into(),
+            mode: MacroMode::Once,
+            steps: vec![MacroStep::Button {
+                action: MouseAction::DpiUp,
+                delay_ms: 0,
+            }],
+            sequence: None,
+        };
+        candidate.push(bad);
+        assert!(validate_library_with_issues(&candidate, &damaged).is_err());
     }
 
     #[test]

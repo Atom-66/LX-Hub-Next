@@ -1387,6 +1387,7 @@ mod tests {
                 }],
                 sequence: None,
             }],
+            issues: Default::default(),
             recording: false,
             spy_enabled: true,
             input: MacroInputStatus {

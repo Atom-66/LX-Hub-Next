@@ -363,7 +363,9 @@ fn main() {
                 let payload = view::from_macro_event(event);
                 let _ = macro_handle.emit("lxhub://event", payload);
             });
-            let (macro_sender, macro_worker) = macro_service::spawn_macro_service(macro_emitter);
+            let macro_worker_tx = tx_cmd.clone();
+            let (macro_sender, macro_worker) =
+                macro_service::spawn_macro_service(macro_emitter, macro_worker_tx);
             if macro_worker.is_none() {
                 eprintln!("LX-Hub-Next: failed to start the macro service thread");
             }

@@ -221,6 +221,17 @@ impl Session {
         Ok(())
     }
 
+    /// Restores a binding after its macro was deleted; the store entry is
+    /// already gone, so `previous` comes from the removed entry.
+    pub fn restore_macro_binding(
+        &mut self,
+        button: u8,
+        layer: u8,
+        previous: Option<ButtonAction>,
+    ) -> Result<(), String> {
+        self.assign_binding(button, layer, previous.unwrap_or(ButtonAction::Disabled))
+    }
+
     /// Removes a macro binding and restores the hardware action it replaced
     /// (or disables the slot when no previous action was recorded).
     pub fn clear_macro_binding(&mut self, button: u8, layer: u8) -> Result<(), String> {

@@ -201,6 +201,7 @@ export function MacrosPage() {
   const editorCardRef = useRef<HTMLDivElement | null>(null);
 
   const macroState = macros;
+  const macroIssues = macroState?.issues ?? {};
   const inputAvailable = macroState?.input.available ?? false;
   const libraryLocked = macroState?.libraryLocked ?? false;
   const recording = macroState?.recording ?? false;
@@ -345,13 +346,17 @@ export function MacrosPage() {
     void call(api.saveMacro(payload));
   };
 
+  const deleteMacro = (id: string) => {
+    setSaveAttempted(false);
+    void call(api.deleteMacro(id));
+    setSelectedId((current) => (current === id ? null : current));
+    setDraft((current) => (current.id === id ? emptyDraft() : current));
+    setPhase("onPress");
+  };
+
   const deleteSelected = () => {
     if (!selectedId) return;
-    setSaveAttempted(false);
-    void call(api.deleteMacro(selectedId));
-    setSelectedId((current) => (current === selectedId ? null : current));
-    setDraft((current) => (current.id === selectedId ? emptyDraft() : current));
-    setPhase("onPress");
+    deleteMacro(selectedId);
   };
 
   const addStep = (kind: StepKind) => {
@@ -625,6 +630,7 @@ export function MacrosPage() {
                     <button
                       type="button"
                       onClick={() => selectMacro(definition)}
+                      title={macroIssues[definition.id]}
                       className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-1 py-0.5 text-left"
                     >
                       <span
@@ -635,8 +641,13 @@ export function MacrosPage() {
                       >
                         {definition.name}
                       </span>
-                      <span className="shrink-0 font-mono text-[10px] text-inkFaint">
-                        {modeLabel(definition.mode)}
+                      <span
+                        className={cn(
+                          "shrink-0 font-mono text-[10px]",
+                          macroIssues[definition.id] ? "text-warning" : "text-inkFaint",
+                        )}
+                      >
+                        {macroIssues[definition.id] ? t("Damaged") : modeLabel(definition.mode)}
                       </span>
                     </button>
                     <button
@@ -646,6 +657,17 @@ export function MacrosPage() {
                       className="shrink-0 rounded-lg border border-line bg-panel/70 p-1.5 text-inkFaint transition-colors hover:border-accent/60 hover:text-accent"
                     >
                       <Play size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteMacro(definition.id)}
+                      title={t("Delete macro")}
+                      aria-label={t("Delete macro")}
+                      disabled={libraryLocked}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-danger/40 bg-danger/10 px-1.5 py-1.5 text-[10px] font-semibold text-danger transition-colors hover:border-danger hover:bg-danger/20 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <Trash2 size={12} />
+                      {t("Delete")}
                     </button>
                   </div>
                 );

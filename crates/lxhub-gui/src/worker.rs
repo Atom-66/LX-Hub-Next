@@ -474,6 +474,9 @@ impl Worker {
                     session.clear_macro_binding(button, layer)
                 })
             }
+            Command::RestoreDeletedMacroBindings { entries } => {
+                self.restore_deleted_macro_bindings(entries)
+            }
             Command::ActivateProfile(slot) => self
                 .with_session(Some("Profile activated"), |session| {
                     session.activate_profile(slot)
@@ -728,6 +731,45 @@ impl Worker {
                     self.automation_lighting_driven = false;
                 }
             }
+        }
+    }
+
+    /// Restores button assignments that belonged to a deleted macro on the
+    /// active profile, using the previous hardware action captured in the
+    /// binding entry (or disables the slot when none was recorded).
+    fn restore_deleted_macro_bindings(
+        &mut self,
+        entries: Vec<crate::macro_bindings::MacroBindingEntry>,
+    ) {
+        let (snapshot, error) = {
+            let Some(session) = self.session.as_mut() else {
+                return;
+            };
+            let model_id = session.snapshot.model_id.clone();
+            let profile_slot = session.snapshot.active_profile_slot;
+            let mut restored = 0usize;
+            let mut error = None;
+            for entry in entries {
+                if entry.model_id != model_id || entry.profile_slot != profile_slot {
+                    continue;
+                }
+                match session.restore_macro_binding(entry.button, entry.layer, entry.previous) {
+                    Ok(()) => restored += 1,
+                    Err(err) => error = Some(err),
+                }
+            }
+            let snapshot = (restored > 0).then(|| session.snapshot.clone());
+            (snapshot, error)
+        };
+        if let Some(snapshot) = snapshot {
+            self.sync_automation_device();
+            self.emit(Event::Snapshot(snapshot));
+        }
+        if let Some(err) = error {
+            self.toast(
+                format!("Macro deleted, but restoring a button binding failed: {err}"),
+                true,
+            );
         }
     }
 

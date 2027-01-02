@@ -162,6 +162,11 @@ pub enum Command {
     AudioEvents,
     /// Internal: activate an onboard profile slot selected by a rule.
     AutomationActivateProfile { slot: u8 },
+    /// Internal: a macro was deleted; restore any button assignments that
+    /// referenced it on the active profile to their previous action/default.
+    RestoreDeletedMacroBindings {
+        entries: Vec<crate::macro_bindings::MacroBindingEntry>,
+    },
     /// Stop the worker loop.
     Shutdown,
 }

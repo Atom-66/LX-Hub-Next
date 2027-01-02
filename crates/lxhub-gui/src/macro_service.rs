@@ -4,7 +4,7 @@
 //! with the HID++ worker. Passive input capture only runs while recording or
 //! Button Spy is active and communicates over channels; it never grabs devices.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,6 +16,7 @@ use serde::Serialize;
 
 use lxhub_daemon::evdev::{InputCapture, InputDeviceError};
 
+use crate::macro_bindings::MacroBindingStore;
 use crate::macro_input::{
     ListenerEvent, ListenerStatus, TriggerKeys, run_listener as run_input_listener,
 };
@@ -24,8 +25,10 @@ use crate::macro_playback::{
 };
 use crate::macros::{
     MacroDefinition, MacroDraft, MacroStep, RecordOptions, Recorder, RecorderControl, button_slot,
-    default_library_path, is_injectable_button, load_library, save_library, validate_library,
+    default_library_path, is_injectable_button, load_library_detailed, save_library,
+    validate_library_with_issues,
 };
+use crate::messages::Command;
 
 /// Availability of passive `/dev/input` capture.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -63,6 +66,8 @@ pub struct MacroTriggerStatus {
 #[serde(rename_all = "camelCase")]
 pub struct MacroState {
     pub macros: Vec<MacroDefinition>,
+    /// Diagnostics for damaged/incomplete entries keyed by macro id.
+    pub issues: HashMap<String, String>,
     pub recording: bool,
     pub spy_enabled: bool,
     pub input: MacroInputStatus,
@@ -152,7 +157,10 @@ impl MacroSender {
 
 /// Spawns the macro service thread. It resolves the library path and probes
 /// capabilities inside the thread, never during application startup.
-pub fn spawn_macro_service(emitter: MacroEmitter) -> (MacroSender, Option<JoinHandle<()>>) {
+pub fn spawn_macro_service(
+    emitter: MacroEmitter,
+    worker_tx: Sender<Command>,
+) -> (MacroSender, Option<JoinHandle<()>>) {
     let (tx, rx) = mpsc::channel::<ServiceInput>();
     let sender = MacroSender { tx: tx.clone() };
     let handle = std::thread::Builder::new()
@@ -161,8 +169,16 @@ pub fn spawn_macro_service(emitter: MacroEmitter) -> (MacroSender, Option<JoinHa
             let input_probe: InputProbe = Box::new(probe_input_status);
             let uinput_probe: UinputProbe = Box::new(probe_uinput_capability);
             let mut runtime = match default_library_path() {
-                Ok(path) => MacroRuntime::new(path, emitter, input_probe, uinput_probe),
-                Err(err) => MacroRuntime::locked(emitter, input_probe, uinput_probe, err),
+                Ok(path) => {
+                    MacroRuntime::new(path, emitter, input_probe, uinput_probe, Some(worker_tx))
+                }
+                Err(err) => MacroRuntime::locked(
+                    emitter,
+                    input_probe,
+                    uinput_probe,
+                    err,
+                    Some(worker_tx),
+                ),
             };
             runtime.run(rx, tx);
         })
@@ -232,6 +248,7 @@ fn unavailable_uinput(message: impl Into<String>) -> MacroUinputStatus {
 struct MacroRuntime {
     path: Option<PathBuf>,
     macros: Vec<MacroDefinition>,
+    issues: HashMap<String, String>,
     locked: bool,
     error: Option<String>,
     recording: bool,
@@ -253,6 +270,7 @@ struct MacroRuntime {
     emitter: Arc<Mutex<MacroEmitter>>,
     input_probe: InputProbe,
     uinput_probe: UinputProbe,
+    worker_tx: Option<Sender<Command>>,
 }
 
 impl MacroRuntime {
@@ -261,16 +279,18 @@ impl MacroRuntime {
         emitter: MacroEmitter,
         input_probe: InputProbe,
         uinput_probe: UinputProbe,
+        worker_tx: Option<Sender<Command>>,
     ) -> Self {
-        let (macros, error, locked) = match load_library(&path) {
-            Ok(macros) => (macros, None, false),
-            Err(err) => (Vec::new(), Some(err), true),
+        let (macros, issues, error, locked) = match load_library_detailed(&path) {
+            Ok(loaded) => (loaded.macros, loaded.issues, None, false),
+            Err(err) => (Vec::new(), HashMap::new(), Some(err), true),
         };
         let emitter: Arc<Mutex<MacroEmitter>> = Arc::new(Mutex::new(emitter));
         let (player, player_handle) = spawn_runtime_player(emitter.clone());
         Self {
             path: Some(path),
             macros,
+            issues,
             locked,
             error,
             recording: false,
@@ -298,6 +318,7 @@ impl MacroRuntime {
             emitter,
             input_probe,
             uinput_probe,
+            worker_tx,
         }
     }
 
@@ -306,6 +327,7 @@ impl MacroRuntime {
         input_probe: InputProbe,
         uinput_probe: UinputProbe,
         error: String,
+        worker_tx: Option<Sender<Command>>,
     ) -> Self {
         let input = input_probe();
         let uinput = match uinput_probe() {
@@ -320,6 +342,7 @@ impl MacroRuntime {
         Self {
             path: None,
             macros: Vec::new(),
+            issues: HashMap::new(),
             locked: true,
             error: Some(error),
             recording: false,
@@ -341,6 +364,7 @@ impl MacroRuntime {
             emitter,
             input_probe,
             uinput_probe,
+            worker_tx,
         }
     }
 
@@ -360,6 +384,7 @@ impl MacroRuntime {
     fn state(&self) -> MacroState {
         MacroState {
             macros: self.macros.clone(),
+            issues: self.issues.clone(),
             recording: self.recording,
             spy_enabled: self.spy_enabled,
             input: self.input.clone(),
@@ -669,6 +694,7 @@ impl MacroRuntime {
             return;
         }
         let mut candidate = self.macros.clone();
+        let mut next_issues = self.issues.clone();
         let name = draft.name.trim().to_string();
         let sequence = if draft.mode == crate::macros::MacroMode::Sequence {
             Some(draft.sequence.unwrap_or_else(|| crate::macros::MacroSequence {
@@ -681,6 +707,7 @@ impl MacroRuntime {
         };
         if draft.id.trim().is_empty() {
             let id = self.next_id(&candidate);
+            next_issues.remove(&id);
             candidate.push(MacroDefinition {
                 id,
                 name,
@@ -697,8 +724,10 @@ impl MacroRuntime {
             existing.mode = draft.mode;
             existing.steps = draft.steps;
             existing.sequence = sequence;
+            next_issues.remove(&draft.id);
         }
-        if let Err(err) = validate_library(&candidate) {
+        let damaged: HashSet<String> = next_issues.keys().cloned().collect();
+        if let Err(err) = validate_library_with_issues(&candidate, &damaged) {
             self.toast(err, true);
             return;
         }
@@ -711,6 +740,7 @@ impl MacroRuntime {
             return;
         }
         self.macros = candidate;
+        self.issues = next_issues;
         self.publish();
         self.toast("Macro saved", false);
     }
@@ -742,9 +772,44 @@ impl MacroRuntime {
             self.toast(err, true);
             return;
         }
+        let mut removed_bindings = Vec::new();
+        let mut binding_error = None;
+        if let Some(dir) = path.parent() {
+            let bindings_path = dir.join("macro-bindings.json");
+            match MacroBindingStore::load(&bindings_path) {
+                Ok(mut store) => {
+                    removed_bindings = store.remove_macro(id);
+                    if (!removed_bindings.is_empty() || store.invalid_entries() > 0)
+                        && let Err(err) = store.save(&bindings_path)
+                    {
+                        binding_error = Some(err);
+                    }
+                }
+                Err(err) => binding_error = Some(err),
+            }
+        }
         self.macros = candidate;
+        self.issues.remove(id);
+        if !removed_bindings.is_empty()
+            && let Some(tx) = &self.worker_tx
+        {
+            let _ = tx.send(Command::RestoreDeletedMacroBindings {
+                entries: removed_bindings.clone(),
+            });
+        }
         self.publish();
-        self.toast("Macro deleted", false);
+        let message = if removed_bindings.is_empty() {
+            "Macro deleted".to_string()
+        } else {
+            format!(
+                "Macro deleted and unbound from {} button assignment(s)",
+                removed_bindings.len()
+            )
+        };
+        self.toast(message, false);
+        if let Some(err) = binding_error {
+            self.toast(format!("Macro bindings could not be fully cleaned: {err}"), true);
+        }
     }
 
     fn start_recording(&mut self, tx: &Sender<ServiceInput>, options: RecordOptions) {
@@ -936,7 +1001,8 @@ fn spawn_runtime_player(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::macros::{MacroMode, library_path};
+    use crate::macro_bindings::MacroBindingEntry;
+    use crate::macros::{MacroMode, library_path, load_library};
     use lxhub_core::{Key, KeyModifiers, KeyboardBinding, MouseAction};
     use std::path::Path;
     use std::sync::{Arc, Mutex};
@@ -965,6 +1031,21 @@ mod tests {
             capture_emitter(events),
             Box::new(|| unavailable_input("open /dev/input/event0: Permission denied")),
             Box::new(|| Err("open /dev/uinput: Permission denied".into())),
+            None,
+        )
+    }
+
+    fn runtime_with_worker(
+        path: &Path,
+        events: Arc<Mutex<Vec<MacroEvent>>>,
+        worker_tx: Sender<Command>,
+    ) -> MacroRuntime {
+        MacroRuntime::new(
+            path.to_path_buf(),
+            capture_emitter(events),
+            Box::new(|| unavailable_input("open /dev/input/event0: Permission denied")),
+            Box::new(|| Err("open /dev/uinput: Permission denied".into())),
+            Some(worker_tx),
         )
     }
 
@@ -1116,5 +1197,226 @@ mod tests {
         });
         assert!(rt.state().macros.is_empty());
         let _ = Key::Pause;
+    }
+
+    #[test]
+    fn delete_macro_unbinds_buttons_persists_and_survives_restart() {
+        let dir = temp_dir("delete-bound");
+        let path = library_path(&dir);
+        let macros = vec![
+            MacroDefinition {
+                id: "bound".into(),
+                name: "Bound".into(),
+                mode: MacroMode::Once,
+                steps: vec![MacroStep::Button {
+                    action: MouseAction::Left,
+                    delay_ms: 0,
+                }],
+                sequence: None,
+            },
+            MacroDefinition {
+                id: "free".into(),
+                name: "Free".into(),
+                mode: MacroMode::Once,
+                steps: vec![MacroStep::Key {
+                    binding: KeyboardBinding::new(KeyModifiers::NONE, Key::A),
+                    delay_ms: 10,
+                }],
+                sequence: None,
+            },
+        ];
+        save_library(&path, &macros).unwrap();
+        let bindings_path = dir.join("lx-hub").join("macro-bindings.json");
+        let mut store = MacroBindingStore::default();
+        store.set(MacroBindingEntry {
+            model_id: "g502x".into(),
+            profile_slot: 0,
+            button: 5,
+            layer: 0,
+            macro_id: "bound".into(),
+            previous: Some(lxhub_core::ButtonAction::Mouse(MouseAction::Back)),
+        });
+        store.set(MacroBindingEntry {
+            model_id: "g502x".into(),
+            profile_slot: 0,
+            button: 4,
+            layer: 1,
+            macro_id: "bound".into(),
+            previous: None,
+        });
+        store.set(MacroBindingEntry {
+            model_id: "g502x-plus".into(),
+            profile_slot: 1,
+            button: 6,
+            layer: 0,
+            macro_id: "bound".into(),
+            previous: Some(lxhub_core::ButtonAction::Mouse(MouseAction::Forward)),
+        });
+        store.set(MacroBindingEntry {
+            model_id: "g502x".into(),
+            profile_slot: 0,
+            button: 6,
+            layer: 0,
+            macro_id: "free".into(),
+            previous: Some(lxhub_core::ButtonAction::Mouse(MouseAction::Forward)),
+        });
+        store.save(&bindings_path).unwrap();
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let (worker_tx, worker_rx) = mpsc::channel::<Command>();
+        let mut rt = runtime_with_worker(&path, events.clone(), worker_tx);
+        assert_eq!(rt.state().macros.len(), 2);
+
+        rt.delete_macro("bound");
+        let state = rt.state();
+        assert_eq!(state.macros.len(), 1);
+        assert_eq!(state.macros[0].id, "free");
+        assert_eq!(load_library(&path).unwrap().len(), 1);
+        assert_eq!(load_library(&path).unwrap()[0].id, "free");
+        let stored = MacroBindingStore::load(&bindings_path).unwrap();
+        assert!(stored.bindings_for_macro("bound").is_empty());
+        assert_eq!(stored.bindings_for_macro("free").len(), 1);
+        match worker_rx.try_recv() {
+            Ok(Command::RestoreDeletedMacroBindings { entries }) => {
+                assert_eq!(entries.len(), 3);
+                assert!(entries.iter().any(|entry| entry.layer == 1 && entry.button == 4));
+            }
+            other => panic!("expected restore command, got {other:?}"),
+        }
+        let toasts: Vec<String> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|event| match event {
+                MacroEvent::Toast { message, error } if !error => Some(message.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            toasts
+                .iter()
+                .any(|message| message.contains("unbound from 3 button assignment(s)")),
+            "{toasts:?}"
+        );
+
+        // Simulate an application restart against the same config files.
+        let restart_events = Arc::new(Mutex::new(Vec::new()));
+        let mut restarted = runtime(&path, restart_events);
+        assert_eq!(restarted.state().macros.len(), 1);
+        assert_eq!(restarted.state().macros[0].id, "free");
+        let stored_after_restart = MacroBindingStore::load(&bindings_path).unwrap();
+        assert!(stored_after_restart.bindings_for_macro("bound").is_empty());
+        assert_eq!(stored_after_restart.bindings_for_macro("free").len(), 1);
+
+        restarted.delete_macro("free");
+        assert!(restarted.state().macros.is_empty());
+        assert!(MacroBindingStore::load(&bindings_path)
+            .unwrap()
+            .entries()
+            .is_empty());
+        assert!(load_library(&path).unwrap().is_empty());
+    }
+
+    #[test]
+    fn damaged_entries_do_not_block_ui_saving_or_deletion_and_persist() {
+        let dir = temp_dir("damaged");
+        let path = library_path(&dir);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let corrupted = serde_json::json!({
+            "version": 1,
+            "macros": [
+                {
+                    "id": "good",
+                    "name": "Good",
+                    "mode": "once",
+                    "steps": [{
+                        "kind": "key",
+                        "binding": {
+                            "modifiers": {"ctrl": false, "shift": false, "alt": false, "gui": false},
+                            "key": "a"
+                        },
+                        "delayMs": 10
+                    }]
+                },
+                {
+                    "id": "broken-step",
+                    "name": "Broken step",
+                    "mode": "once",
+                    "steps": [
+                        {"kind": "button", "action": "left", "delayMs": 0},
+                        {"kind": "not-a-step"}
+                    ]
+                },
+                {
+                    "name": "Missing id",
+                    "mode": "nonsense",
+                    "steps": "not-an-array"
+                },
+                "garbage entry",
+                {
+                    "id": "good",
+                    "name": "Duplicate id",
+                    "mode": "sequence",
+                    "sequence": {"onPress": "nope"}
+                }
+            ]
+        });
+        std::fs::write(&path, serde_json::to_string_pretty(&corrupted).unwrap()).unwrap();
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let mut rt = runtime(&path, events.clone());
+        let state = rt.state();
+        assert!(!state.library_locked, "damaged entries must not lock the UI");
+        assert_eq!(state.macros.len(), 5);
+        assert!(!state.issues.contains_key("good"));
+        assert!(state.issues.contains_key("broken-step"));
+        assert!(state.macros.iter().any(|entry| entry.name == "Damaged macro 4"));
+        assert!(state.macros.iter().any(|entry| entry.name == "Missing id"));
+
+        // Saving an unrelated macro must not be blocked by damaged entries.
+        rt.save_macro(MacroDraft {
+            id: String::new(),
+            name: "Fresh".into(),
+            mode: MacroMode::Once,
+            steps: vec![MacroStep::Key {
+                binding: KeyboardBinding::new(KeyModifiers::NONE, Key::B),
+                delay_ms: 5,
+            }],
+            sequence: None,
+        });
+        assert!(rt.state().macros.iter().any(|entry| entry.name == "Fresh"));
+
+        let damaged_ids: Vec<String> = rt.state().issues.keys().cloned().collect();
+        assert_eq!(damaged_ids.len(), 4);
+        for id in &damaged_ids {
+            rt.delete_macro(id);
+        }
+        let remaining: Vec<String> = rt
+            .state()
+            .macros
+            .iter()
+            .map(|entry| entry.id.clone())
+            .collect();
+        assert!(remaining.contains(&"good".to_string()));
+        assert!(rt.state().issues.is_empty());
+        let loaded = crate::macros::load_library_detailed(&path).unwrap();
+        assert!(loaded.issues.is_empty(), "{:?}", loaded.issues);
+        assert!(loaded.macros.iter().any(|entry| entry.id == "good"));
+        assert!(loaded.macros.iter().any(|entry| entry.name == "Fresh"));
+        assert!(!loaded
+            .macros
+            .iter()
+            .any(|entry| entry.id == "broken-step"));
+
+        // Restart: deleted damaged entries do not come back.
+        let restarted = runtime(&path, Arc::new(Mutex::new(Vec::new())));
+        let restarted_ids: Vec<String> = restarted
+            .state()
+            .macros
+            .iter()
+            .map(|entry| entry.id.clone())
+            .collect();
+        assert!(restarted_ids.contains(&"good".to_string()));
+        assert!(!restarted_ids.iter().any(|id| damaged_ids.contains(id)));
     }
 }

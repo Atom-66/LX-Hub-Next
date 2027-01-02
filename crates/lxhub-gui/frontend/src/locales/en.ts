@@ -638,4 +638,6 @@ export type Message =
   | "Choose a key for every key step."
   | "Stop macros"
   | "Emergency stop — stops all macros and releases keys (Ctrl+Alt+Shift+F12)"
+  | "Delete macro"
+  | "Damaged"
 ;
