@@ -36,6 +36,7 @@ mod session_open;
 mod session_ops;
 mod session_probe;
 mod session_profiles;
+mod shutdown;
 mod startup_diag;
 mod tray;
 mod update;
@@ -203,10 +204,47 @@ fn main() {
     let hidden = start_hidden();
     let update_manager = Arc::new(update::UpdateManager::new());
     let update_manager_setup = update_manager.clone();
+    let cleanup_handle = {
+        let cleanup_tx = shutdown_tx.clone();
+        let cleanup_macro = macro_shutdown_tx.clone();
+        let cleanup_worker = worker_handle.clone();
+        let cleanup_macro_worker = macro_worker_handle.clone();
+        Arc::new(move || {
+            let _ = cleanup_tx.send(Command::Shutdown);
+            if let Ok(mut slot) = cleanup_macro.lock()
+                && let Some(sender) = slot.take()
+            {
+                let _ = sender.send(MacroCommand::Shutdown);
+            }
+            let worker = cleanup_worker.lock().ok().and_then(|mut slot| slot.take());
+            if let Some(handle) = worker {
+                let _ = handle.join();
+            }
+            let macro_worker = cleanup_macro_worker
+                .lock()
+                .ok()
+                .and_then(|mut slot| slot.take());
+            if let Some(handle) = macro_worker {
+                let _ = handle.join();
+            }
+        }) as Arc<dyn Fn() + Send + Sync>
+    };
+    shutdown::register(cleanup_handle.clone());
 
     let asset_root = assets::cache_root();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed
+                        && let Some(channel) = app.try_state::<ipc::MacroChannel>()
+                    {
+                        let _ = channel.stop_all();
+                    }
+                })
+                .build(),
+        )
         .register_uri_scheme_protocol("lxasset", move |_ctx, request| {
             assets::protocol_response(&asset_root, request.uri().path())
         })
@@ -299,6 +337,7 @@ fn main() {
             ipc::delete_macro,
             ipc::start_macro_recording,
             ipc::stop_macro_recording,
+            ipc::stop_all_macros,
             ipc::play_macro,
             ipc::set_button_spy_enabled,
         ])
@@ -335,6 +374,23 @@ fn main() {
                 *slot = Some(macro_sender.clone());
             }
             app.manage(ipc::MacroChannel::new(macro_sender.clone()));
+            {
+                use tauri_plugin_global_shortcut::GlobalShortcutExt;
+                match crate::macro_input::KILL_SWITCH_SHORTCUT
+                    .parse::<tauri_plugin_global_shortcut::Shortcut>()
+                {
+                    Ok(shortcut) => {
+                        if let Err(err) = app.global_shortcut().register(shortcut) {
+                            eprintln!(
+                                "LX-Hub-Next: global kill-switch shortcut unavailable: {err}"
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        eprintln!("LX-Hub-Next: invalid kill-switch shortcut: {err}");
+                    }
+                }
+            }
 
             let handle = app.handle().clone();
             let emitter: worker::Emitter = Box::new(move |event: Event| {
@@ -383,15 +439,6 @@ fn main() {
     });
 
     // The event loop has stopped; wait for both service threads to finish their
-    // shutdown paths instead of letting process exit tear them down mid-flight.
-    if let Ok(mut slot) = worker_handle.lock()
-        && let Some(handle) = slot.take()
-    {
-        let _ = handle.join();
-    }
-    if let Ok(mut slot) = macro_worker_handle.lock()
-        && let Some(handle) = slot.take()
-    {
-        let _ = handle.join();
-    }
+    // cleanup (SIGINT/SIGTERM/atexit use the exact same idempotent routine).
+    cleanup_handle();
 }

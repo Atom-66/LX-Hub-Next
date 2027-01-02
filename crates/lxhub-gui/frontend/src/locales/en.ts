@@ -636,4 +636,6 @@ export type Message =
   | "Add at least one step before saving."
   | "A text step cannot be empty."
   | "Choose a key for every key step."
+  | "Stop macros"
+  | "Emergency stop — stops all macros and releases keys (Ctrl+Alt+Shift+F12)"
 ;

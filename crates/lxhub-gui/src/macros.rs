@@ -19,10 +19,11 @@ use lxhub_daemon::evdev::{
 /// The serialized names stay stable (`once`, `repeat`, `toggle`, `sequence`)
 /// so existing user libraries keep loading without migration. The editor shows
 /// the G HUB-style labels (No Repeat, Repeat While Holding, Toggle, Sequence).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum MacroMode {
-    /// Play once when the button is pressed (No Repeat).
+    /// Play once when the button is pressed (No Repeat). Default for new macros.
+    #[default]
     Once,
     /// Loop while the button is held down (Repeat While Holding).
     Repeat,
@@ -119,6 +120,7 @@ impl MacroStep {
 pub struct MacroDefinition {
     pub id: String,
     pub name: String,
+    #[serde(default)]
     pub mode: MacroMode,
     #[serde(default)]
     pub steps: Vec<MacroStep>,
@@ -150,6 +152,7 @@ pub struct MacroDraft {
     #[serde(default)]
     pub id: String,
     pub name: String,
+    #[serde(default)]
     pub mode: MacroMode,
     #[serde(default)]
     pub steps: Vec<MacroStep>,
@@ -717,6 +720,20 @@ mod tests {
         let json = fs::read_to_string(&path).unwrap();
         assert!(json.contains("\"kind\": \"text\""));
         assert!(json.contains("\"delayMs\": 25"));
+    }
+
+    #[test]
+    fn new_definitions_default_to_no_repeat_when_mode_is_missing() {
+        let def: MacroDefinition = serde_json::from_str(
+            r#"{"id":"m1","name":"LMB","steps":[{"kind":"button","action":"left","delayMs":0}]}"#,
+        )
+        .unwrap();
+        assert_eq!(def.mode, MacroMode::Once);
+        let draft: MacroDraft = serde_json::from_str(
+            r#"{"id":"","name":"LMB","steps":[{"kind":"button","action":"left","delayMs":0}]}"#,
+        )
+        .unwrap();
+        assert_eq!(draft.mode, MacroMode::Once);
     }
 
     #[test]

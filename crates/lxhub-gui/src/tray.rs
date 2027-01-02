@@ -13,6 +13,7 @@ use tauri::{
 const TRAY_ID: &str = "lx-hub";
 const TRAY_TITLE: &str = "LX Hub";
 const SHOW_ID: &str = "show";
+const STOP_MACROS_ID: &str = "stop-macros";
 const QUIT_ID: &str = "quit";
 
 /// Creates the tray icon and wires its menu / click handlers.
@@ -27,6 +28,13 @@ pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
+    let stop_macros = MenuItem::with_id(
+        app,
+        STOP_MACROS_ID,
+        "Stop all macros (Ctrl+Alt+Shift+F12)",
+        true,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(
         app,
         QUIT_ID,
@@ -35,7 +43,7 @@ pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let separator = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&show, &separator, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &stop_macros, &separator, &quit])?;
 
     let mut builder = TrayIconBuilder::<R>::with_id(TRAY_ID)
         .menu(&menu)
@@ -48,6 +56,11 @@ pub fn setup<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
         .on_menu_event(
             |app: &AppHandle<R>, event: MenuEvent| match event.id().as_ref() {
                 SHOW_ID => show_main_window(app),
+                STOP_MACROS_ID => {
+                    if let Some(channel) = app.try_state::<crate::ipc::MacroChannel>() {
+                        let _ = channel.stop_all();
+                    }
+                }
                 QUIT_ID => app.exit(0),
                 _ => {}
             },

@@ -6,6 +6,43 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.11.1] - 2027-01-02
+
+### Fixed
+
+- **Critical macro loop (`LMB` click spam).** Repeating macros could click the
+  left mouse button indefinitely and flood the desktop with windows. The
+  repeating modes (`Repeat While Holding`, `Toggle`, `Sequence`) had no hard
+  iteration/duration cap and only enforced a 10 ms cycle delay when every step
+  delay was zero; the trigger listener also rebuilt all grabbed input devices
+  and the uinput proxy every second, dropping release events so a
+  `Repeat While Holding` macro could stay "held" forever after a rebuild.
+  Repeating modes now enforce a 50 ms minimum start-to-start interval and stop
+  automatically after 600 iterations or 60 s, the listener only rebuilds when
+  the trigger set or physical device topology actually changes, and virtual
+  `uinput` devices are excluded from the trigger listener and recorder by
+  non-Logitech vendor id (`0x1209:0x4c58`), `LX-Hub-Next` name prefix and
+  `/sys/devices/virtual/input` path so a macro can never trigger itself.
+- **Pointer button safety.** `BTN_LEFT` (`0x110`), `BTN_RIGHT` (`0x111`) and
+  `BTN_MIDDLE` (`0x112`) clicks are emitted as an explicit
+  `DOWN → 15 ms hold → UP` sequence; every pressed key/button is tracked and
+  receives its `KEY_UP`/`BTN_UP` on stop, release, error, toggle stop, safety
+  limit or shutdown. New macros default to **No Repeat** (including when a
+  serialized definition omits the mode).
+
+### Added
+
+- **Emergency Kill-Switch.** A global `Ctrl+Alt+Shift+F12` shortcut (Tauri
+  global shortcut plus an evdev chord fallback) and visible **Stop macros**
+  buttons in the top bar, the Macros playback card and the tray menu
+  immediately stop every active macro and release all held virtual
+  keys/buttons.
+- **Clean shutdown and lifecycle stops.** SIGINT, SIGTERM, `atexit`, app
+  exit, profile/trigger changes, macro edit/delete, macro library changes and
+  device disconnect all stop playback and release virtual keys. A shutdown
+  cleanup registry runs the same idempotent cleanup for signal and atexit
+  paths.
+
 ## [0.11.0] - 2027-01-02
 
 ### Added

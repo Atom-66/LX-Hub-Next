@@ -76,3 +76,17 @@ naciśnięciu, podczas przytrzymania i po puszczeniu). Edytor wspiera kroki
 nagrywanie z rzeczywistymi lub stałymi opóźnieniami oraz ręczne porządkowanie i
 czyszczenie kroków. Podgląd makra (**Play**) i testy odtwarzania wymagają dostępu
 do `/dev/uinput`.
+
+Nowe makra domyślnie działają w trybie **Bez powtarzania**. Kliknięcia i
+naciśnięcia klawiszy są zawsze wysyłane jako sekwencja `DOWN → opóźnienie → UP`,
+a silnik śledzi wciśnięte klawisze/przyciski i zwalnia je przy zatrzymaniu,
+błędzie, zmianie profilu, edycji/usunięciu makra, odłączeniu urządzenia oraz
+zamknięciu aplikacji (`SIGINT`/`SIGTERM`/atexit). Tryby powtarzalne mają
+wymuszone minimalne opóźnienie między powtórzeniami (50 ms) oraz twarde limity
+bezpieczeństwa (600 iteracji i 60 s ciągłej pracy). Wirtualne urządzenia
+`uinput` mają nie-Logitechowy identyfikator i są wykluczane z nasłuchu po nazwie
+oraz ścieżce sysfs, więc makro nigdy nie wyzwala samo siebie.
+
+Awaryjne zatrzymanie: przycisk **Zatrzymaj makra** na górnym pasku, stronie
+**Makra** i w tray'u oraz globalny skrót `Ctrl+Alt+Shift+F12` natychmiast
+przerywają wszystkie aktywne makra i zwalniają wciśnięte klawisze/przyciski.

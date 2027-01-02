@@ -3,21 +3,56 @@
 //! Compiles macro steps into timed Linux input events and executes them on a
 //! dedicated thread with a cancellable per-trigger state machine. It implements
 //! the four G HUB-style playback modes and injects events through `/dev/uinput`.
+//!
+//! Safety guarantees enforced by this engine:
+//! - every tap/click step is executed as an explicit `DOWN -> hold -> UP`
+//!   sequence, never leaving a button or key pressed down on its own;
+//! - every pressed key/button is tracked per running macro and released with a
+//!   matching `KEY_UP`/`BTN_UP` on stop, release, error, shutdown or kill-switch;
+//! - repeating modes (`Repeat While Holding`, `Toggle`, `Sequence`) have a
+//!   minimum interval between iterations and a hard iteration/duration cap.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use lxhub_daemon::PlannedStep;
-use lxhub_daemon::evdev::InputEvent;
+use lxhub_daemon::evdev::{EV_KEY, EV_SYN, InputEvent};
 use lxhub_daemon::uinput::{MACRO_DEVICE_NAME, UinputDevice};
 
 use crate::macros::{MacroDefinition, MacroMode, compile_steps, validate_definition};
 
-/// Minimum delay between iterations of a zero-delay repeating macro.
-pub const MIN_LOOP_DELAY_MS: u16 = 10;
+/// How long a click/tap holds `DOWN` before emitting the matching `UP`.
+pub const TAP_HOLD_MS: u16 = 15;
+/// Minimum start-to-start interval between iterations of a repeating macro.
+pub const MIN_REPEAT_INTERVAL_MS: u16 = 50;
+/// Hard cap on loop iterations per activation of a repeating macro.
+pub const MAX_REPEAT_ITERATIONS: u32 = 600;
+/// Hard cap on continuous run time (seconds) of a repeating macro.
+pub const MAX_REPEAT_DURATION_SECS: u64 = 60;
+
+/// Safety limits applied to the playback thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlaybackLimits {
+    /// Minimum start-to-start interval between loop iterations.
+    pub min_repeat_interval_ms: u16,
+    /// Maximum loop iterations per activation.
+    pub max_repeat_iterations: u32,
+    /// Maximum continuous run time of a repeating macro.
+    pub max_repeat_duration: Duration,
+}
+
+impl Default for PlaybackLimits {
+    fn default() -> Self {
+        Self {
+            min_repeat_interval_ms: MIN_REPEAT_INTERVAL_MS,
+            max_repeat_iterations: MAX_REPEAT_ITERATIONS,
+            max_repeat_duration: Duration::from_secs(MAX_REPEAT_DURATION_SECS),
+        }
+    }
+}
 
 /// A macro compiled for every playback phase.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,12 +73,16 @@ impl CompiledMacro {
             MacroMode::Sequence => {
                 let phases = definition.sequence_phases();
                 (
-                    compile_steps(&phases.on_press)?,
-                    compile_steps(&phases.on_hold)?,
-                    compile_steps(&phases.on_release)?,
+                    split_tap_steps(compile_steps(&phases.on_press)?),
+                    split_tap_steps(compile_steps(&phases.on_hold)?),
+                    split_tap_steps(compile_steps(&phases.on_release)?),
                 )
             }
-            _ => (compile_steps(&definition.steps)?, Vec::new(), Vec::new()),
+            _ => (
+                split_tap_steps(compile_steps(&definition.steps)?),
+                Vec::new(),
+                Vec::new(),
+            ),
         };
         Ok(Self {
             id: definition.id.clone(),
@@ -64,6 +103,84 @@ impl CompiledMacro {
             .chain(self.release.iter())
             .map(|step| step.events.len())
             .sum()
+    }
+}
+
+/// Rewrites click/tap steps into an explicit `DOWN -> hold -> UP` pair so the
+/// button is never held down without its release event and there is a real
+/// delay between press and release.
+fn split_tap_steps(steps: Vec<PlannedStep>) -> Vec<PlannedStep> {
+    let mut out = Vec::with_capacity(steps.len());
+    for step in steps {
+        if let Some((press, release)) = split_click_step(&step) {
+            out.push(press);
+            out.push(release);
+        } else {
+            out.push(step);
+        }
+    }
+    out
+}
+
+fn split_click_step(step: &PlannedStep) -> Option<(PlannedStep, PlannedStep)> {
+    let events = &step.events;
+    if events.len() == 4
+        && events[0].ev_type == EV_KEY
+        && events[0].value == 1
+        && events[1].ev_type == EV_SYN
+        && events[2].ev_type == EV_KEY
+        && events[2].code == events[0].code
+        && events[2].value == 0
+        && events[3].ev_type == EV_SYN
+    {
+        Some((
+            PlannedStep {
+                events: events[..2].to_vec(),
+                delay_ms: TAP_HOLD_MS,
+            },
+            PlannedStep {
+                events: events[2..].to_vec(),
+                delay_ms: step.delay_ms,
+            },
+        ))
+    } else {
+        None
+    }
+}
+
+/// Tracks keys/buttons currently pressed down by one running macro so they can
+/// always be released cleanly.
+#[derive(Debug, Default, Clone)]
+struct HeldState {
+    keys: BTreeSet<u16>,
+}
+
+impl HeldState {
+    fn apply(&mut self, events: &[InputEvent]) {
+        for event in events {
+            if event.ev_type != EV_KEY {
+                continue;
+            }
+            match event.value {
+                1 => {
+                    self.keys.insert(event.code);
+                }
+                0 => {
+                    self.keys.remove(&event.code);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn release_events(&mut self) -> Vec<InputEvent> {
+        if self.keys.is_empty() {
+            return Vec::new();
+        }
+        let keys = std::mem::take(&mut self.keys);
+        let mut events: Vec<InputEvent> = keys.into_iter().map(|code| InputEvent::key(code, 0)).collect();
+        events.push(InputEvent::syn());
+        events
     }
 }
 
@@ -132,6 +249,10 @@ pub enum PlayerCommand {
 #[derive(Debug, Clone)]
 pub enum PlayerNotice {
     Error(String),
+    Stopped {
+        id: String,
+        reason: String,
+    },
     #[allow(dead_code)]
     Finished { id: String },
 }
@@ -164,6 +285,9 @@ struct Running {
     waiting_release: bool,
     test_request: Option<u64>,
     next_at: Instant,
+    started: Instant,
+    iterations: u32,
+    held: HeldState,
 }
 
 impl Running {
@@ -176,6 +300,9 @@ impl Running {
             waiting_release: false,
             test_request: None,
             next_at: now,
+            started: now,
+            iterations: 1,
+            held: HeldState::default(),
         }
     }
 
@@ -208,15 +335,36 @@ pub fn start_player(
     Some((PlayerHandle { tx }, handle))
 }
 
+/// Spawns a playback thread with explicit safety limits (used by tests).
+#[cfg(test)]
+pub fn start_player_with_limits(
+    sink: Box<dyn InputSink>,
+    notice: Box<dyn Fn(PlayerNotice) + Send + 'static>,
+    limits: PlaybackLimits,
+) -> Option<(PlayerHandle, JoinHandle<()>)> {
+    let (tx, rx) = mpsc::channel();
+    let handle = spawn_player_with_limits(rx, sink, notice, limits)?;
+    Some((PlayerHandle { tx }, handle))
+}
+
 /// Spawns the macro playback thread reading commands from `rx`.
 pub fn spawn_player(
     rx: Receiver<PlayerCommand>,
+    sink: Box<dyn InputSink>,
+    notice: NoticeFn,
+) -> Option<JoinHandle<()>> {
+    spawn_player_with_limits(rx, sink, notice, PlaybackLimits::default())
+}
+
+fn spawn_player_with_limits(
+    rx: Receiver<PlayerCommand>,
     mut sink: Box<dyn InputSink>,
     notice: NoticeFn,
+    limits: PlaybackLimits,
 ) -> Option<JoinHandle<()>> {
     std::thread::Builder::new()
         .name("lxhub-macro-play".into())
-        .spawn(move || run_player(rx, sink.as_mut(), notice))
+        .spawn(move || run_player(rx, sink.as_mut(), notice, limits))
         .ok()
 }
 
@@ -224,12 +372,13 @@ fn run_player(
     rx: Receiver<PlayerCommand>,
     sink: &mut dyn InputSink,
     notice: NoticeFn,
+    limits: PlaybackLimits,
 ) {
     let mut active: HashMap<String, Running> = HashMap::new();
     let mut test_seq: u64 = 0;
     loop {
         let now = Instant::now();
-        tick(&mut active, sink, now, &notice);
+        tick(&mut active, sink, now, &notice, &limits);
         let deadline = active
             .values()
             .filter(|running| !running.waiting_release)
@@ -239,24 +388,29 @@ fn run_player(
             .map(|at| at.saturating_duration_since(Instant::now()))
             .unwrap_or(Duration::from_millis(100));
         match rx.recv_timeout(timeout) {
-            Ok(PlayerCommand::Shutdown) => break,
+            Ok(PlayerCommand::Shutdown) => {
+                release_all(&mut active, sink);
+                break;
+            }
             Ok(PlayerCommand::StopAll) => {
-                active.clear();
+                release_all(&mut active, sink);
             }
             Ok(PlayerCommand::Release { id }) => {
                 let remove = active
                     .get_mut(&id)
                     .map(|running| handle_release(running, Instant::now()))
                     .unwrap_or(false);
-                if remove {
-                    active.remove(&id);
+                if remove && let Some(mut running) = active.remove(&id) {
+                    release_running_held(&mut running, sink);
                 }
             }
             Ok(PlayerCommand::Press { id, macro_ }) => {
                 if active.contains_key(&id) {
                     if macro_.mode == MacroMode::Toggle {
-                        // Toggle: second click stops the loop.
-                        active.remove(&id);
+                        // Toggle: second click stops the loop and releases keys.
+                        if let Some(mut running) = active.remove(&id) {
+                            release_running_held(&mut running, sink);
+                        }
                     }
                     // Other modes ignore a press while already playing to avoid
                     // re-entrant stacking from repeated button noise.
@@ -323,8 +477,38 @@ fn run_player(
                 active.insert(id, running);
             }
             Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Disconnected) => {
+                release_all(&mut active, sink);
+                break;
+            }
         }
+    }
+}
+
+fn release_running_held(running: &mut Running, sink: &mut dyn InputSink) {
+    let events = running.held.release_events();
+    if !events.is_empty() {
+        let _ = sink.emit(&events);
+    }
+}
+
+fn release_all(active: &mut HashMap<String, Running>, sink: &mut dyn InputSink) {
+    let mut events = Vec::new();
+    let mut any = false;
+    for (_, mut running) in active.drain() {
+        let release = running.held.release_events();
+        if !release.is_empty() {
+            any = true;
+            for event in release {
+                if event.ev_type == EV_KEY {
+                    events.push(event);
+                }
+            }
+        }
+    }
+    if any {
+        events.push(InputEvent::syn());
+        let _ = sink.emit(&events);
     }
 }
 
@@ -349,12 +533,10 @@ fn handle_release(running: &mut Running, now: Instant) -> bool {
             if !running.macro_.release.is_empty() {
                 running.enter_phase(Phase::Release, false, now);
                 false
+            } else if running.phase == Phase::Release {
+                false
             } else {
-                if running.phase == Phase::Release {
-                    false
-                } else {
-                    true
-                }
+                true
             }
         }
     }
@@ -365,6 +547,7 @@ fn tick(
     sink: &mut dyn InputSink,
     now: Instant,
     notice: &NoticeFn,
+    limits: &PlaybackLimits,
 ) {
     let mut finished: Vec<String> = Vec::new();
     let ids: Vec<String> = active.keys().cloned().collect();
@@ -384,13 +567,40 @@ fn tick(
                 // Yield to commands if a macro has a huge zero-delay plan.
                 break;
             }
+            if running.macro_.mode != MacroMode::Once
+                && running.test_request.is_none()
+                && running.started.elapsed() >= limits.max_repeat_duration
+            {
+                let reason = format!(
+                    "repeating macro ran longer than {} ms",
+                    limits.max_repeat_duration.as_millis()
+                );
+                let _ = notice(PlayerNotice::Stopped {
+                    id: id.clone(),
+                    reason,
+                });
+                finished.push(id.clone());
+                break;
+            }
             steps_processed += 1;
 
             let step_len = running.steps().len();
             if running.index >= step_len {
-                match advance_phase(running, now) {
+                match advance_phase(running, now, limits) {
                     PhaseResult::Continue => continue,
                     PhaseResult::Finished => {
+                        finished.push(id.clone());
+                        break;
+                    }
+                    PhaseResult::SafetyStop => {
+                        let reason = format!(
+                            "repeating macro exceeded {} iterations",
+                            limits.max_repeat_iterations
+                        );
+                        let _ = notice(PlayerNotice::Stopped {
+                            id: id.clone(),
+                            reason,
+                        });
                         finished.push(id.clone());
                         break;
                     }
@@ -406,53 +616,42 @@ fn tick(
                     finished.push(id.clone());
                     break;
                 }
+                running.held.apply(&step.events);
             }
             running.index += 1;
-            if running.index >= step_len {
-                let delay = step.delay_ms;
-                let mut next = now + Duration::from_millis(u64::from(delay));
-                if running.loop_phase {
-                    let cycle_total: u32 = running
-                        .steps()
-                        .iter()
-                        .map(|entry| u32::from(entry.delay_ms))
-                        .sum();
-                    if cycle_total == 0 {
-                        next = now + Duration::from_millis(u64::from(MIN_LOOP_DELAY_MS));
-                    }
-                }
-                running.next_at = next;
-            } else {
-                running.next_at = now + Duration::from_millis(u64::from(step.delay_ms));
-            }
+            let step_now = Instant::now();
+            running.next_at = step_now + Duration::from_millis(u64::from(step.delay_ms));
         }
     }
     for id in finished {
-        active.remove(&id);
-        let _ = notice(PlayerNotice::Finished { id });
+        if let Some(mut running) = active.remove(&id) {
+            release_running_held(&mut running, sink);
+            let _ = notice(PlayerNotice::Finished { id });
+        }
     }
 }
 
 enum PhaseResult {
     Continue,
     Finished,
+    SafetyStop,
 }
 
-fn advance_phase(running: &mut Running, now: Instant) -> PhaseResult {
+fn advance_phase(running: &mut Running, now: Instant, limits: &PlaybackLimits) -> PhaseResult {
     let is_test = running.test_request.is_some();
     if running.loop_phase {
-        let total: u32 = running
+        if running.iterations >= limits.max_repeat_iterations {
+            return PhaseResult::SafetyStop;
+        }
+        running.iterations = running.iterations.saturating_add(1);
+        let total: u64 = running
             .steps()
             .iter()
-            .map(|entry| u32::from(entry.delay_ms))
+            .map(|entry| u64::from(entry.delay_ms))
             .sum();
-        let wait = if total == 0 {
-            u64::from(MIN_LOOP_DELAY_MS)
-        } else {
-            0
-        };
+        let gap = u64::from(limits.min_repeat_interval_ms).saturating_sub(total);
         running.index = 0;
-        running.next_at = now + Duration::from_millis(wait);
+        running.next_at = now.max(Instant::now()) + Duration::from_millis(gap);
         return PhaseResult::Continue;
     }
     match running.phase {
@@ -476,8 +675,6 @@ fn advance_phase(running: &mut Running, now: Instant) -> PhaseResult {
                         running.waiting_release = true;
                         PhaseResult::Continue
                     } else {
-                        // Press finished; stay armed until release? No actions
-                        // remain, so completion is safe.
                         PhaseResult::Finished
                     }
                 }
@@ -559,14 +756,26 @@ pub(crate) mod tests {
         }
     }
 
-    fn spawn_test(sink: RecordingSink) -> (PlayerHandle, Arc<Mutex<Vec<PlayerNotice>>>, JoinHandle<()>, mpsc::Sender<PlayerCommand>) {
+    type TestRig = (
+        PlayerHandle,
+        Arc<Mutex<Vec<PlayerNotice>>>,
+        JoinHandle<()>,
+        mpsc::Sender<PlayerCommand>,
+    );
+
+    fn spawn_test(sink: RecordingSink) -> TestRig {
+        spawn_test_with_limits(sink, PlaybackLimits::default())
+    }
+
+    fn spawn_test_with_limits(sink: RecordingSink, limits: PlaybackLimits) -> TestRig {
         let (tx, rx) = mpsc::channel();
         let notices = Arc::new(Mutex::new(Vec::new()));
         let captured = notices.clone();
-        let handle = spawn_player(
+        let handle = spawn_player_with_limits(
             rx,
             Box::new(sink.clone()),
             Box::new(move |notice| captured.lock().unwrap().push(notice)),
+            limits,
         )
         .expect("player thread");
         (PlayerHandle { tx: tx.clone() }, notices, handle, tx)
@@ -576,6 +785,21 @@ pub(crate) mod tests {
         let deadline = Instant::now() + Duration::from_millis(timeout_ms);
         while Instant::now() < deadline {
             if sink.snapshot().len() >= count {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        false
+    }
+
+    fn wait_for_key_state(sink: &RecordingSink, code: u16, value: i32, timeout_ms: u64) -> bool {
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        while Instant::now() < deadline {
+            if sink
+                .snapshot()
+                .iter()
+                .any(|(_, ev)| ev.ev_type == EV_KEY && ev.code == code && ev.value == value)
+            {
                 return true;
             }
             std::thread::sleep(Duration::from_millis(2));
@@ -606,9 +830,54 @@ pub(crate) mod tests {
         });
         let compiled = CompiledMacro::compile(&def).unwrap();
         assert_eq!(compiled.press.len(), 1);
-        assert_eq!(compiled.hold.len(), 1);
+        assert_eq!(compiled.hold.len(), 2);
         assert_eq!(compiled.release.len(), 1);
         assert!(compiled.event_count() >= 6);
+    }
+
+    #[test]
+    fn lmb_once_click_is_single_btn_left_down_delay_up_without_loop() {
+        let sink = RecordingSink::new();
+        let (player, _notices, handle, tx) = spawn_test(sink.clone());
+        let compiled = Arc::new(
+            CompiledMacro::compile(&definition(
+                "lmb",
+                MacroMode::Once,
+                vec![MacroStep::Button {
+                    action: MouseAction::Left,
+                    delay_ms: 0,
+                }],
+            ))
+            .unwrap(),
+        );
+        player
+            .send(PlayerCommand::Press {
+                id: "trigger:1".into(),
+                macro_: compiled,
+            })
+            .unwrap();
+        assert!(
+            wait_for_event_count(&sink, 4, 300),
+            "LMB click emits down+syn and up+syn"
+        );
+        std::thread::sleep(Duration::from_millis(250));
+        let events = sink.snapshot();
+        let key_events: Vec<(Duration, InputEvent)> = events
+            .iter()
+            .copied()
+            .filter(|(_, ev)| ev.ev_type == EV_KEY)
+            .collect();
+        assert_eq!(key_events.len(), 2, "exactly one BTN_LEFT down and up: {key_events:?}");
+        assert_eq!(key_events[0].1, InputEvent::key(0x110, 1), "BTN_LEFT down");
+        assert_eq!(key_events[1].1, InputEvent::key(0x110, 0), "BTN_LEFT up");
+        let gap = key_events[1].0.saturating_sub(key_events[0].0);
+        assert!(
+            gap >= Duration::from_millis(8),
+            "DOWN -> delay -> UP enforced, gap={gap:?}"
+        );
+        assert_eq!(events.len(), 4, "no repeated clicks after No Repeat finishes");
+        let _ = tx.send(PlayerCommand::Shutdown);
+        let _ = handle.join();
     }
 
     #[test]
@@ -638,10 +907,8 @@ pub(crate) mod tests {
             })
             .unwrap();
         assert!(wait_for_event_count(&sink, 4, 500), "second key emitted");
-        std::thread::sleep(Duration::from_millis(60));
+        std::thread::sleep(Duration::from_millis(90));
         let events = sink.snapshot();
-        // Two key presses = 3 events each (key down, SYN, key up...) actually
-        // action_events emits key down, syn, key up, syn = 4 per key.
         let a_downs = events
             .iter()
             .filter(|(_, ev)| ev.code == 30 && ev.value == 1)
@@ -669,12 +936,12 @@ pub(crate) mod tests {
                 macro_: compiled,
             })
             .unwrap();
-        std::thread::sleep(Duration::from_millis(120));
+        std::thread::sleep(Duration::from_millis(140));
         let before = sink.snapshot().len();
         player.send(PlayerCommand::Release { id: "k2".into() }).unwrap();
         std::thread::sleep(Duration::from_millis(40));
         let after_release = sink.snapshot().len();
-        std::thread::sleep(Duration::from_millis(80));
+        std::thread::sleep(Duration::from_millis(100));
         let later = sink.snapshot().len();
         assert!(before >= 6, "repeat looped while held: {before}");
         assert_eq!(
@@ -742,7 +1009,7 @@ pub(crate) mod tests {
                 macro_: compiled,
             })
             .unwrap();
-        assert!(wait_for_event_count(&sink, 8, 200), "press+hold events");
+        assert!(wait_for_event_count(&sink, 8, 250), "press+hold events");
         std::thread::sleep(Duration::from_millis(40));
         player.send(PlayerCommand::Release { id: "k4".into() }).unwrap();
         std::thread::sleep(Duration::from_millis(40));
@@ -778,10 +1045,239 @@ pub(crate) mod tests {
                 macro_: compiled,
             })
             .unwrap();
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(80));
         player.send(PlayerCommand::Release { id: "k5".into() }).unwrap();
         std::thread::sleep(Duration::from_millis(20));
         assert!(sink.snapshot().is_empty());
+        let _ = tx.send(PlayerCommand::Shutdown);
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn zero_delay_repeat_enforces_minimum_interval() {
+        let sink = RecordingSink::new();
+        let (player, _notices, handle, tx) = spawn_test(sink.clone());
+        let compiled = Arc::new(
+            CompiledMacro::compile(&definition(
+                "spin",
+                MacroMode::Repeat,
+                vec![MacroStep::Button {
+                    action: MouseAction::Left,
+                    delay_ms: 0,
+                }],
+            ))
+            .unwrap(),
+        );
+        player
+            .send(PlayerCommand::Press {
+                id: "spin".into(),
+                macro_: compiled,
+            })
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(230));
+        player.send(PlayerCommand::Release { id: "spin".into() }).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        let downs = sink
+            .snapshot()
+            .iter()
+            .filter(|(_, ev)| ev.ev_type == EV_KEY && ev.code == 0x110 && ev.value == 1)
+            .count();
+        // ~230 ms with a 50 ms minimum interval gives at most ~5 iterations.
+        assert!(downs >= 2, "macro looped: {downs}");
+        assert!(downs <= 6, "minimum repeat interval enforced, got {downs} clicks");
+        let _ = tx.send(PlayerCommand::Shutdown);
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn repeating_modes_stop_at_hard_iteration_limit_and_release_keys() {
+        let sink = RecordingSink::new();
+        let limits = PlaybackLimits {
+            min_repeat_interval_ms: 20,
+            max_repeat_iterations: 3,
+            max_repeat_duration: Duration::from_secs(5),
+        };
+        let (player, notices, handle, tx) = spawn_test_with_limits(sink.clone(), limits);
+        let compiled = Arc::new(
+            CompiledMacro::compile(&definition(
+                "toggle-cap",
+                MacroMode::Toggle,
+                vec![MacroStep::Button {
+                    action: MouseAction::Left,
+                    delay_ms: 0,
+                }],
+            ))
+            .unwrap(),
+        );
+        player
+            .send(PlayerCommand::Press {
+                id: "cap".into(),
+                macro_: compiled,
+            })
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(400));
+        let events = sink.snapshot();
+        let downs = events
+            .iter()
+            .filter(|(_, ev)| ev.ev_type == EV_KEY && ev.code == 0x110 && ev.value == 1)
+            .count();
+        let ups = events
+            .iter()
+            .filter(|(_, ev)| ev.ev_type == EV_KEY && ev.code == 0x110 && ev.value == 0)
+            .count();
+        assert_eq!(downs, 3, "hard iteration cap stops toggle loop");
+        assert_eq!(ups, 3, "every down got its up after safety stop");
+        let stopped = notices
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|notice| matches!(notice, PlayerNotice::Stopped { .. }));
+        assert!(stopped, "safety stop notice emitted");
+        let count = sink.snapshot().len();
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(count, sink.snapshot().len(), "no events after safety stop");
+        let _ = tx.send(PlayerCommand::Shutdown);
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn repeating_modes_stop_at_hard_duration_limit() {
+        let sink = RecordingSink::new();
+        let limits = PlaybackLimits {
+            min_repeat_interval_ms: 20,
+            max_repeat_iterations: 10_000,
+            max_repeat_duration: Duration::from_millis(80),
+        };
+        let (player, notices, handle, tx) = spawn_test_with_limits(sink.clone(), limits);
+        let compiled = Arc::new(
+            CompiledMacro::compile(&definition(
+                "dur-cap",
+                MacroMode::Repeat,
+                vec![key_step(Key::A, 0)],
+            ))
+            .unwrap(),
+        );
+        player
+            .send(PlayerCommand::Press {
+                id: "dur".into(),
+                macro_: compiled,
+            })
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(260));
+        let stopped = notices
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|notice| matches!(notice, PlayerNotice::Stopped { reason, .. } if reason.contains("longer than")));
+        assert!(stopped, "duration safety limit emitted a stop notice");
+        let count = sink.snapshot().len();
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(count, sink.snapshot().len(), "loop stopped after duration cap");
+        let _ = tx.send(PlayerCommand::Shutdown);
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn stop_all_releases_held_key_down_steps() {
+        let sink = RecordingSink::new();
+        let (player, _notices, handle, tx) = spawn_test(sink.clone());
+        let compiled = Arc::new(
+            CompiledMacro::compile(&definition(
+                "hold",
+                MacroMode::Once,
+                vec![
+                    MacroStep::KeyDown {
+                        binding: KeyboardBinding::new(KeyModifiers::NONE, Key::LeftCtrl),
+                        delay_ms: 20,
+                    },
+                    MacroStep::Delay { delay_ms: 5000 },
+                ],
+            ))
+            .unwrap(),
+        );
+        player
+            .send(PlayerCommand::Press {
+                id: "hold".into(),
+                macro_: compiled,
+            })
+            .unwrap();
+        assert!(wait_for_key_state(&sink, 29, 1, 200), "ctrl down emitted");
+        player.send(PlayerCommand::StopAll).unwrap();
+        assert!(
+            wait_for_key_state(&sink, 29, 0, 200),
+            "StopAll releases held KEY_LEFTCTRL"
+        );
+        let _ = tx.send(PlayerCommand::Shutdown);
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn shutdown_releases_held_virtual_keys() {
+        let sink = RecordingSink::new();
+        let (player, _notices, handle, tx) = spawn_test(sink.clone());
+        let compiled = Arc::new(
+            CompiledMacro::compile(&definition(
+                "hold2",
+                MacroMode::Once,
+                vec![
+                    MacroStep::KeyDown {
+                        binding: KeyboardBinding::new(KeyModifiers::NONE, Key::LeftShift),
+                        delay_ms: 20,
+                    },
+                    MacroStep::Delay { delay_ms: 5000 },
+                ],
+            ))
+            .unwrap(),
+        );
+        player
+            .send(PlayerCommand::Press {
+                id: "hold2".into(),
+                macro_: compiled,
+            })
+            .unwrap();
+        assert!(wait_for_key_state(&sink, 42, 1, 200), "shift down emitted");
+        let _ = tx.send(PlayerCommand::Shutdown);
+        let _ = handle.join();
+        assert!(
+            sink.snapshot()
+                .iter()
+                .any(|(_, ev)| ev.ev_type == EV_KEY && ev.code == 42 && ev.value == 0),
+            "Shutdown released KEY_LEFTSHIFT before exiting"
+        );
+    }
+
+    #[test]
+    fn toggle_stop_releases_held_key_down() {
+        let sink = RecordingSink::new();
+        let (player, _notices, handle, tx) = spawn_test(sink.clone());
+        let compiled = Arc::new(
+            CompiledMacro::compile(&definition(
+                "toggle-hold",
+                MacroMode::Toggle,
+                vec![MacroStep::KeyDown {
+                    binding: KeyboardBinding::new(KeyModifiers::NONE, Key::LeftAlt),
+                    delay_ms: 30,
+                }],
+            ))
+            .unwrap(),
+        );
+        player
+            .send(PlayerCommand::Press {
+                id: "th".into(),
+                macro_: compiled.clone(),
+            })
+            .unwrap();
+        assert!(wait_for_key_state(&sink, 56, 1, 200), "alt down emitted");
+        player
+            .send(PlayerCommand::Press {
+                id: "th".into(),
+                macro_: compiled,
+            })
+            .unwrap();
+        assert!(
+            wait_for_key_state(&sink, 56, 0, 200),
+            "second toggle press released held KEY_LEFTALT"
+        );
         let _ = tx.send(PlayerCommand::Shutdown);
         let _ = handle.join();
     }

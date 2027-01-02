@@ -5,6 +5,7 @@ import {
   Gauge,
   Layers,
   RefreshCw,
+  Square,
   Timer,
   Usb,
 } from "lucide-react";
@@ -80,6 +81,15 @@ export function TopBar() {
             ) : null}
           </>
         ) : null}
+        <button
+          type="button"
+          onClick={() => void call(api.stopAllMacros())}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-danger/50 bg-danger/10 px-2.5 py-1.5 text-[11px] font-semibold text-danger transition-colors hover:border-danger hover:bg-danger/20"
+          title={t("Emergency stop — stops all macros and releases keys (Ctrl+Alt+Shift+F12)")}
+        >
+          <Square size={12} fill="currentColor" />
+          {t("Stop macros")}
+        </button>
         <button
           type="button"
           onClick={() => void call(api.refreshDevices())}

@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.11.1" date="2027-01-02">
+      <description>
+        <p>Fixes the critical macro playback loop that could keep clicking or typing indefinitely: repeating modes now enforce a minimum interval and hard iteration/duration safety caps, click steps always emit DOWN → delay → UP, pressed virtual keys/buttons are released on every stop path, the trigger listener no longer recreates its grabbed devices every second, and LX-Hub-Next virtual uinput devices use a non-Logitech vendor id plus name/sysfs exclusion so a macro can never trigger itself. New macros default to No Repeat. Added a global Ctrl+Alt+Shift+F12 kill switch and visible Stop macros buttons in the top bar, Macros page and tray, with automatic cleanup on SIGINT, SIGTERM, atexit, profile switch, macro edit/delete and device disconnect.</p>
+      </description>
+    </release>
     <release version="0.11.0" date="2027-01-02">
       <description>
         <p>The Buttons section now offers a direct key picker with search, categories covering the complete keyboard including the full numpad and punctuation, modifier toggles for building shortcuts such as Ctrl + Numpad Enter, a clear binding action and an explicit current-binding readout, while recording remains an optional alternative. Numpad keys are stored and emitted as distinct HID usages and Linux keypad key codes instead of collapsing onto top-row digits or plain Enter, and demo profiles persist button bindings across restarts.</p>

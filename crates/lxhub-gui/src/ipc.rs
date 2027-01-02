@@ -60,6 +60,11 @@ impl MacroChannel {
     fn send(&self, command: MacroCommand) -> Result<(), String> {
         self.sender.send(command)
     }
+
+    /// Emergency stop for every active macro and all pressed virtual keys.
+    pub fn stop_all(&self) -> Result<(), String> {
+        self.sender.send(MacroCommand::StopAll)
+    }
 }
 
 /// Runtime flags gathered during setup and shared with command handlers.
@@ -706,6 +711,12 @@ pub async fn start_macro_recording(
     state: State<'_, MacroChannel>,
 ) -> Result<(), String> {
     state.send(MacroCommand::StartRecording(options.unwrap_or_default()))
+}
+
+/// Emergency kill-switch: stop every active macro and release all keys.
+#[tauri::command]
+pub async fn stop_all_macros(state: State<'_, MacroChannel>) -> Result<(), String> {
+    state.stop_all()
 }
 
 /// Preview a saved macro once through the playback engine.

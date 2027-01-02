@@ -563,6 +563,15 @@ export function MacrosPage() {
             <p className="mt-1 text-[10px] leading-relaxed text-inkFaint">
               {t("Bound buttons: {count}", { count: boundButtonCount })}
             </p>
+            <button
+              type="button"
+              onClick={() => void call(api.stopAllMacros())}
+              className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-danger/50 bg-danger/10 px-2.5 py-1.5 text-[11px] font-semibold text-danger transition-colors hover:border-danger hover:bg-danger/20"
+              title={t("Emergency stop — stops all macros and releases keys (Ctrl+Alt+Shift+F12)")}
+            >
+              <Square size={12} fill="currentColor" />
+              {t("Stop macros")}
+            </button>
           </Card>
         ) : null}
 

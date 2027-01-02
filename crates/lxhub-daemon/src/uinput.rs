@@ -13,7 +13,13 @@ use crate::evdev::{EV_KEY, EV_REL, InputEvent, REL_HWHEEL, REL_WHEEL};
 
 const UINPUT_MAX_NAME_SIZE: usize = 80;
 const BUS_USB: u16 = 0x03;
-const VENDOR_LOGITECH: u16 = 0x046d;
+/// Vendor/product used by every virtual LX-Hub-Next input device.
+///
+/// Deliberately *not* Logitech's `0x046d` so the macro trigger listener's
+/// Logitech-node scan can never grab our own injected events. Virtual devices
+/// are additionally excluded by name prefix and sysfs path.
+pub const VIRTUAL_VENDOR: u16 = 0x1209;
+pub const VIRTUAL_PRODUCT: u16 = 0x4c58;
 const INPUT_PROP_POINTER: libc::c_int = 0x00;
 
 const REL_X: u16 = 0x00;
@@ -135,8 +141,8 @@ impl UinputDevice {
         let setup = UinputSetup {
             id: InputId {
                 bustype: BUS_USB,
-                vendor: VENDOR_LOGITECH,
-                product: 0xc548,
+                vendor: VIRTUAL_VENDOR,
+                product: VIRTUAL_PRODUCT,
                 version: 1,
             },
             name: c_name(name),
@@ -247,6 +253,15 @@ mod tests {
         assert_eq!(UI_SET_KEYBIT, 0x4004_5565);
         assert_eq!(UI_SET_RELBIT, 0x4004_5566);
         assert_eq!(UI_SET_PROPBIT, 0x4004_556e);
+    }
+
+    #[test]
+    fn virtual_devices_never_impersonate_logitech_hardware() {
+        assert_ne!(VIRTUAL_VENDOR, 0x046d);
+        assert!(!VIRTUAL_PRODUCT.eq(&0xc548));
+        assert_eq!(VIRTUAL_PREFIX, "LX-Hub-Next");
+        assert!(MACRO_DEVICE_NAME.starts_with(VIRTUAL_PREFIX));
+        assert!(PROXY_DEVICE_NAME.starts_with(VIRTUAL_PREFIX));
     }
 
     #[test]

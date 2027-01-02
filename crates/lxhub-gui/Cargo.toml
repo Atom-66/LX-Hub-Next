@@ -30,6 +30,7 @@ libc = "0.2"
 zbus = "5"
 tauri = { version = "2", features = ["tray-icon", "linux-ksni", "image-png"] }
 tauri-plugin-updater = "2"
+tauri-plugin-global-shortcut = "2"
 minisign-verify = "0.3"
 tokio = { version = "1", features = ["macros", "time", "sync", "rt"] }
 

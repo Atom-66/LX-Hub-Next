@@ -110,6 +110,8 @@ pub enum MacroCommand {
     SetButtonSpyEnabled(bool),
     SetTriggers(Vec<MacroTrigger>),
     PlayTest(String),
+    /// Emergency kill-switch: stop every active macro and release all keys.
+    StopAll,
     Shutdown,
 }
 
@@ -130,6 +132,7 @@ enum ServiceInput {
 enum CaptureMessage {
     Input(lxhub_daemon::evdev::CapturedInput),
     Trigger { key_code: u16, pressed: bool },
+    KillSwitch,
     Status(ListenerStatus),
 }
 
@@ -446,6 +449,7 @@ impl MacroRuntime {
                 ListenerEvent::Trigger { key_code, pressed } => {
                     CaptureMessage::Trigger { key_code, pressed }
                 }
+                ListenerEvent::KillSwitch => CaptureMessage::KillSwitch,
                 ListenerEvent::Status(status) => CaptureMessage::Status(status),
             };
             let _ = sender.send(ServiceInput::Capture {
@@ -493,6 +497,14 @@ impl MacroRuntime {
         }
     }
 
+    /// Stops every active macro immediately; the playback thread releases all
+    /// pressed virtual keys/buttons while handling `StopAll`.
+    fn stop_playback(&mut self) {
+        if let Some(player) = &self.player {
+            let _ = player.send(PlayerCommand::StopAll);
+        }
+    }
+
     fn run(&mut self, rx: Receiver<ServiceInput>, tx: Sender<ServiceInput>) {
         self.refresh_probes();
         self.publish();
@@ -535,10 +547,20 @@ impl MacroRuntime {
             MacroCommand::SetButtonSpyEnabled(enabled) => self.set_spy_enabled(enabled, tx),
             MacroCommand::SetTriggers(triggers) => self.set_triggers(triggers, tx),
             MacroCommand::PlayTest(id) => self.play_test(&id),
+            MacroCommand::StopAll => {
+                self.stop_playback();
+                self.toast("Emergency stop: all macros halted and keys released", false);
+            }
         }
     }
 
     fn set_triggers(&mut self, triggers: Vec<MacroTrigger>, tx: &Sender<ServiceInput>) {
+        let triggers_changed = triggers != self.triggers;
+        if triggers_changed || triggers.is_empty() {
+            // Profile switch, macro edit/unbind or device disconnect: never let
+            // a stale playback keep running against old bindings.
+            self.stop_playback();
+        }
         self.triggers = triggers;
         self.sync_trigger_keys();
         if !self.triggers.is_empty() {
@@ -634,6 +656,9 @@ impl MacroRuntime {
     }
 
     fn save_macro(&mut self, draft: MacroDraft) {
+        // Editing a macro must never leave an older version looping in the
+        // background with its keys still held.
+        self.stop_playback();
         if self.locked {
             self.toast(
                 self.error
@@ -691,6 +716,8 @@ impl MacroRuntime {
     }
 
     fn delete_macro(&mut self, id: &str) {
+        // Deleting a macro also stops any active playback and releases keys.
+        self.stop_playback();
         if self.locked {
             self.toast(
                 self.error
@@ -789,7 +816,25 @@ impl MacroRuntime {
             CaptureMessage::Trigger { key_code, pressed } => {
                 self.trigger_press(key_code, pressed);
             }
+            CaptureMessage::KillSwitch => {
+                self.stop_playback();
+                self.toast(
+                    format!(
+                        "Emergency stop ({}): all macros halted and keys released",
+                        crate::macro_input::KILL_SWITCH_SHORTCUT
+                    ),
+                    false,
+                );
+            }
             CaptureMessage::Status(status) => {
+                let lost_input = !status.available
+                    && (self.recording || self.spy_enabled || !self.triggers.is_empty());
+                let lost_grab = self.grab_active && !status.grab_active;
+                if lost_grab || lost_input {
+                    // Device disconnect, permission loss or grab failure must
+                    // never leave a macro running with virtual keys pressed.
+                    self.stop_playback();
+                }
                 let changed = macro_input_status(&status) != self.input
                     || self.grab_active != status.grab_active
                     || self.trigger_error != status.trigger_error;
@@ -866,7 +911,14 @@ fn spawn_runtime_player(
     emitter: Arc<Mutex<MacroEmitter>>,
 ) -> (Option<PlayerHandle>, Option<JoinHandle<()>>) {
     let notice = Box::new(move |notice: PlayerNotice| {
-        if let PlayerNotice::Error(message) = notice
+        let message = match notice {
+            PlayerNotice::Error(message) => Some(message),
+            PlayerNotice::Stopped { id, reason } => {
+                Some(format!("Macro `{id}` stopped: {reason}"))
+            }
+            PlayerNotice::Finished { .. } => None,
+        };
+        if let Some(message) = message
             && let Ok(emitter) = emitter.lock()
         {
             emitter(MacroEvent::Toast {

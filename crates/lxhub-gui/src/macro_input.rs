@@ -43,7 +43,65 @@ pub struct ListenerStatus {
 pub enum ListenerEvent {
     Input(CapturedInput),
     Trigger { key_code: u16, pressed: bool },
+    /// Global emergency-stop chord (Ctrl+Alt+Shift+F12) was pressed.
+    KillSwitch,
     Status(ListenerStatus),
+}
+
+/// Global kill-switch shortcut advertised in the UI and tray.
+pub const KILL_SWITCH_SHORTCUT: &str = "Ctrl+Alt+Shift+F12";
+/// Linux evdev codes for the kill-switch chord.
+pub const KILL_SWITCH_KEYS: [u16; 4] = [29, 56, 42, 88]; // Ctrl, Alt, Shift, F12
+
+/// Edge detector for the kill-switch chord across raw evdev key events.
+///
+/// Fires once when all four chord keys are held and re-arms only after the
+/// chord is released, so holding the shortcut never repeats the stop.
+#[derive(Debug, Default)]
+pub struct KillSwitchState {
+    pressed: HashSet<u16>,
+    fired: bool,
+}
+
+impl KillSwitchState {
+    pub fn feed(&mut self, code: u16, value: i32) -> bool {
+        if !KILL_SWITCH_KEYS.contains(&code) {
+            return false;
+        }
+        match value {
+            1 => {
+                self.pressed.insert(code);
+            }
+            0 => {
+                self.pressed.remove(&code);
+            }
+            _ => return false,
+        }
+        let chord = KILL_SWITCH_KEYS.iter().all(|key| self.pressed.contains(key));
+        if chord {
+            if !self.fired {
+                self.fired = true;
+                return true;
+            }
+        } else {
+            self.fired = false;
+        }
+        false
+    }
+}
+
+/// Returns true for any device identity belonging to LX-Hub-Next's own
+/// virtual uinput devices (name prefix or `/sys/devices/virtual/input` path).
+pub fn is_virtual_device_identity(name: Option<&str>, sysfs_target: Option<&str>) -> bool {
+    let by_name = name.is_some_and(|value| {
+        value
+            .trim_start()
+            .starts_with(lxhub_daemon::uinput::VIRTUAL_PREFIX)
+    });
+    let by_sysfs = sysfs_target.is_some_and(|target| {
+        target.contains("/devices/virtual/input/") || target.contains("/virtual/input/")
+    });
+    by_name || by_sysfs
 }
 
 impl ListenerStatus {
@@ -98,19 +156,32 @@ pub fn run_listener(
     let mut devices: Vec<WatchedDevice> = Vec::new();
     let mut uinput: Option<lxhub_daemon::uinput::UinputDevice> = None;
     let mut last_keys: HashSet<u16> = HashSet::new();
+    let mut last_signature: Option<Vec<String>> = None;
     let mut last_status: Option<ListenerStatus> = None;
-    let mut next_rebuild = Instant::now();
+    let mut next_scan = Instant::now();
+    let mut force_rebuild = false;
     let mut grab_active = false;
     let mut trigger_error: Option<String> = None;
     let mut permissions = CapturePermissions::default();
+    let mut kill_state = KillSwitchState::default();
 
     while !stop.load(Ordering::Relaxed) {
         let keys = trigger_keys
             .read()
             .map(|guard| guard.clone())
             .unwrap_or_default();
-        if keys != last_keys || Instant::now() >= next_rebuild {
+        let keys_changed = keys != last_keys;
+        let mut rebuild = keys_changed || force_rebuild;
+        if !rebuild && Instant::now() >= next_scan {
+            let signature = physical_event_signature();
+            if last_signature.as_deref() != Some(signature.as_slice()) {
+                rebuild = true;
+            }
+            next_scan = Instant::now() + Duration::from_millis(1500);
+        }
+        if rebuild {
             last_keys = keys.clone();
+            force_rebuild = false;
             rebuild_devices(
                 &keys,
                 &mut devices,
@@ -119,6 +190,7 @@ pub fn run_listener(
                 &mut trigger_error,
                 &mut permissions,
             );
+            last_signature = Some(physical_event_signature());
             let status = current_status(
                 &devices,
                 &keys,
@@ -130,7 +202,7 @@ pub fn run_listener(
                 send(ListenerEvent::Status(status.clone()));
                 last_status = Some(status);
             }
-            next_rebuild = Instant::now() + Duration::from_millis(1000);
+            next_scan = Instant::now() + Duration::from_millis(1500);
         }
 
         if devices.is_empty() {
@@ -183,6 +255,11 @@ pub fn run_listener(
                                         record.as_ptr().cast::<libc::input_event>(),
                                     )
                                 };
+                                if ev.type_ as u16 == lxhub_daemon::evdev::EV_KEY
+                                    && kill_state.feed(ev.code, ev.value)
+                                {
+                                    send(ListenerEvent::KillSwitch);
+                                }
                                 let is_marker_key = device.grabbed
                                     && ev.type_ as u16 == lxhub_daemon::evdev::EV_KEY
                                     && keys.contains(&ev.code);
@@ -234,7 +311,7 @@ pub fn run_listener(
                 drop(devices.drain(..));
                 uinput = None;
                 grab_active = false;
-                next_rebuild = Instant::now();
+                force_rebuild = true;
             }
         }
         #[cfg(not(target_os = "linux"))]
@@ -372,7 +449,7 @@ fn rebuild_devices(
         for path in passive_event_paths(&skip_paths) {
             if let Ok(file) = open_qemu_passive(&path) {
                 if let Some(name) = device_name(&file)
-                    && name.starts_with(lxhub_daemon::uinput::VIRTUAL_PREFIX)
+                    && is_virtual_device_identity(Some(&name), None)
                 {
                     continue;
                 }
@@ -383,6 +460,47 @@ fn rebuild_devices(
             }
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn event_path_is_virtual(path: &str) -> bool {
+    let Some(event_name) = std::path::Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+    else {
+        return false;
+    };
+    let device_link = format!("/sys/class/input/{event_name}/device");
+    let target = std::fs::canonicalize(&device_link)
+        .ok()
+        .map(|path| path.to_string_lossy().into_owned());
+    let name = std::fs::read_to_string(format!("/sys/class/input/{event_name}/device/name")).ok();
+    is_virtual_device_identity(name.as_deref(), target.as_deref())
+}
+
+#[cfg(target_os = "linux")]
+fn physical_event_signature() -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(entries) = std::fs::read_dir("/dev/input") {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("event") {
+                continue;
+            }
+            let path = format!("/dev/input/{name}");
+            if event_path_is_virtual(&path) {
+                continue;
+            }
+            out.push(path);
+        }
+    }
+    out.sort();
+    out
+}
+
+#[cfg(not(target_os = "linux"))]
+fn physical_event_signature() -> Vec<String> {
+    Vec::new()
 }
 
 fn release_grab(file: &File) {
@@ -434,7 +552,10 @@ mod linux {
                 continue;
             }
             let device_name = std::fs::read_to_string(dir.join("name")).unwrap_or_default();
-            if device_name.trim_start().starts_with(lxhub_daemon::uinput::VIRTUAL_PREFIX) {
+            let canonical_dir = std::fs::canonicalize(&dir)
+                .ok()
+                .map(|path| path.to_string_lossy().into_owned());
+            if is_virtual_device_identity(Some(&device_name), canonical_dir.as_deref()) {
                 continue;
             }
             let Ok(children) = std::fs::read_dir(&dir) else {
@@ -465,6 +586,9 @@ mod linux {
             }
             let path = format!("/dev/input/{name}");
             if skip.iter().any(|skip| skip == &path) {
+                continue;
+            }
+            if event_path_is_virtual(&path) {
                 continue;
             }
             out.push(path);
@@ -508,5 +632,39 @@ mod tests {
         });
         run_listener(send, stop, keys);
         assert!(events.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn virtual_uinput_devices_are_ignored_by_name_and_sysfs_path() {
+        assert!(is_virtual_device_identity(
+            Some("LX-Hub-Next Macro Input"),
+            None
+        ));
+        assert!(is_virtual_device_identity(
+            Some("LX-Hub-Next Virtual Input"),
+            Some("/sys/devices/virtual/input/input42")
+        ));
+        assert!(is_virtual_device_identity(
+            Some("Some Renamed Device"),
+            Some("/sys/devices/virtual/input/input43")
+        ));
+        assert!(!is_virtual_device_identity(
+            Some("Logitech G502 X PLUS"),
+            Some("/sys/devices/pci0000:00/0000:00:14.0/usb1/1-8/input/input25")
+        ));
+        assert!(!is_virtual_device_identity(None, None));
+    }
+
+    #[test]
+    fn kill_switch_chord_fires_once_and_rearms_after_release() {
+        let mut state = KillSwitchState::default();
+        assert!(!state.feed(29, 1)); // Ctrl
+        assert!(!state.feed(56, 1)); // Alt
+        assert!(!state.feed(42, 1)); // Shift
+        assert!(state.feed(88, 1)); // F12 -> fires
+        assert!(!state.feed(88, 2)); // repeat does not fire again
+        assert!(!state.feed(88, 1)); // still held
+        assert!(!state.feed(88, 0)); // release re-arms
+        assert!(state.feed(88, 1)); // pressing again fires a new stop
     }
 }

@@ -198,6 +198,7 @@ export const api = {
   startMacroRecording: (options: RecordOptions) =>
     invoke<void>("start_macro_recording", { options }),
   stopMacroRecording: () => invoke<void>("stop_macro_recording"),
+  stopAllMacros: () => invoke<void>("stop_all_macros"),
   playMacro: (id: string) => invoke<void>("play_macro", { id }),
   unbindMacro: (button: number, layer: number) =>
     invoke<void>("unbind_macro", { button, layer }),

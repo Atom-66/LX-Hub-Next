@@ -636,5 +636,7 @@ export const polish = {
   "Macro name is required.": "Nazwa makra jest wymagana.",
   "Add at least one step before saving.": "Dodaj co najmniej jeden krok przed zapisaniem.",
   "A text step cannot be empty.": "Krok tekstowy nie może być pusty.",
-  "Choose a key for every key step.": "Wybierz klawisz dla każdego kroku klawisza."
+  "Choose a key for every key step.": "Wybierz klawisz dla każdego kroku klawisza.",
+  "Stop macros": "Zatrzymaj makra",
+  "Emergency stop — stops all macros and releases keys (Ctrl+Alt+Shift+F12)": "Awaryjne zatrzymanie — zatrzymuje wszystkie makra i zwalnia klawisze (Ctrl+Alt+Shift+F12)"
 } satisfies Record<Message, string>;

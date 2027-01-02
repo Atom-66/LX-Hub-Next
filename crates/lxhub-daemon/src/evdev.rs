@@ -724,6 +724,22 @@ mod capture_tests {
     }
 
     #[test]
+    fn mouse_button_clicks_use_linux_btn_codes_with_down_and_up() {
+        for (action, expected) in [
+            (MouseAction::Left, 0x110u16),
+            (MouseAction::Right, 0x111),
+            (MouseAction::Middle, 0x112),
+        ] {
+            let events = mouse_action_events(action);
+            assert_eq!(events.len(), 4);
+            assert_eq!(events[0], InputEvent::key(expected, 1));
+            assert_eq!(events[1], InputEvent::syn());
+            assert_eq!(events[2], InputEvent::key(expected, 0));
+            assert_eq!(events[3], InputEvent::syn());
+        }
+    }
+
+    #[test]
     fn decodes_key_and_relative_records_with_timestamps() {
         let mut bytes = raw_event(EV_KEY, 30, 1, 12, 345_000);
         bytes.extend(raw_event(EV_REL, REL_WHEEL, -1, 13, 0));
