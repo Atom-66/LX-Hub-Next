@@ -6,6 +6,48 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.12.3] - 2027-01-02
+
+### Fixed
+
+- **Mouse button assignments now apply to the physical device (Primary and
+  G-Shift).** Onboard profile writes were accepted by the host but ignored by
+  the mouse for three separate reasons: the profile directory in sector
+  `0x0000` was written without its trailing CRC-16/CCITT-FALSE checksum or
+  `FFFF 0000` terminator (firmware rejects the directory and falls back to the
+  read-only ROM profiles); a fresh mouse whose user directory was blank could
+  never leave the read-only factory profile, so every edit was refused; and the
+  write path never selected onboard mode or performed the host→onboard profile
+  reload that makes the firmware apply a changed sector. The directory encoder
+  now seals the sector, the active profile is copied into a writable user
+  profile automatically on the first edit, every button write is read back and
+  verified, and a host→onboard mode round trip plus `setCurrentProfile`
+  reloads the table immediately.
+- Format 5 (G502 X PLUS) can now be auto-initialized like formats 2–4, new
+  profiles inherit the current profile's bindings instead of leaving clicks
+  dead, `Restore default profiles` copies the device's own factory profile
+  bindings, and a generic default profile always maps left/right/middle click
+  so no profile can leave the pointer buttons unusable. The final flash write
+  chunk is padded with erased-flash `0xFF` bytes instead of zeros.
+- Added HID++ ReprogControlsV4 (`0x1b04`) support adapted from OpenLogi's
+  protocol model: control-table enumeration with CIDs, task IDs, capability
+  flags (mouse, function key, hotkey, reprogrammable, divertable, persistently
+  divertable, virtual, raw XY, force raw XY, analytics, raw wheel), reporting
+  state (`getCidReporting` / `setCidReporting`, divert/persist/remap/raw-XY
+  bits), capability/reset functions, and decoding of diverted-button, raw-XY,
+  analytics and raw-wheel notifications. Mice without writable onboard memory
+  can remap supported mouse/media actions through `setCidReporting`. New
+  `lxhub controls` command prints the control table and reporting state, and
+  diagnostics report the feature and control rows.
+
+### Added
+
+- Linux PTY-backed HID++ wire tests exercise the real `HidrawTransport`
+  framing path: onboard directory CRC/terminator validation, migration from a
+  blank user directory, Primary and G-Shift key writes, readback verification,
+  mode reload sequence, factory default restore, and 0x1b04 enumeration and
+  remapping.
+
 ## [0.12.2] - 2027-01-02
 
 ### Fixed

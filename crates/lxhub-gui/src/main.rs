@@ -41,6 +41,8 @@ mod startup_diag;
 mod tray;
 mod update;
 mod view;
+#[cfg(test)]
+mod wire_tests;
 mod worker;
 
 use std::sync::atomic::Ordering;

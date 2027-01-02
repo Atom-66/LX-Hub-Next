@@ -469,11 +469,10 @@ impl Worker {
             } => self.with_session(Some("Button shortcut saved"), |session| {
                 session.assign_keybind(button, layer, binding)
             }),
-            Command::UnassignMacro { button, layer } => {
-                self.with_session(Some("Macro binding removed"), |session| {
+            Command::UnassignMacro { button, layer } => self
+                .with_session(Some("Macro binding removed"), |session| {
                     session.clear_macro_binding(button, layer)
-                })
-            }
+                }),
             Command::RestoreDeletedMacroBindings { entries } => {
                 self.restore_deleted_macro_bindings(entries)
             }
@@ -1464,7 +1463,10 @@ mod tests {
         assert_eq!(mouse_entry.name, "Logitech G502 X");
         assert_eq!(mouse_entry.short, "mouse-a");
         assert_eq!(mouse_entry.category, "mouse");
-        assert_eq!(mouse_entry.photo_url, None, "no bundled photo, no cache entry");
+        assert_eq!(
+            mouse_entry.photo_url, None,
+            "no bundled photo, no cache entry"
+        );
 
         let headset_entry = entries
             .iter()
@@ -1579,6 +1581,8 @@ mod tests {
             active_read_only: false,
             profiles: Vec::new(),
             audio,
+            reprog_controls: Vec::new(),
+            reprog_button_sources: std::collections::HashMap::new(),
         }
     }
 

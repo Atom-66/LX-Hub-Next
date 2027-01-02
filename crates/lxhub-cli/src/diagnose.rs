@@ -12,10 +12,11 @@ use lxhub_hidpp::{LOGITECH_VID, discover_devices};
 
 use crate::device::open_device;
 
-const KNOWN_FEATURES: [(u16, &str); 7] = [
+const KNOWN_FEATURES: [(u16, &str); 8] = [
     (0x0003, "DeviceFwVersion"),
     (0x0005, "DeviceName"),
     (0x1004, "UnifiedBattery"),
+    (0x1b04, "ReprogrammableControls"),
     (0x2201, "AdjustableDpi"),
     (0x8060, "AdjustableReportRate"),
     (0x8070, "ColorLedEffects"),

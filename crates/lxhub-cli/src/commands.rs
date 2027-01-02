@@ -6,6 +6,7 @@ use lxhub_core::PollingRate;
 use lxhub_devices::DeviceRegistry;
 use lxhub_hidpp::discover_devices;
 use lxhub_hidpp::features::onboard::OnboardProfiles;
+use lxhub_hidpp::features::reprog_controls::ReprogControls;
 use lxhub_hidpp::profiles;
 
 use crate::device::{OpenDevice, open_device, profile_params, profile_sectors};
@@ -142,6 +143,97 @@ pub fn info(device_path: Option<&Path>) -> Result<(), String> {
         Err(err) => println!("RGB zones       : not supported ({err})"),
     }
     Ok(())
+}
+
+/// Lists HID++ 0x1b04 controls with CIDs, flags and reporting state.
+pub fn controls(device_path: Option<&Path>) -> Result<(), String> {
+    let mut opened = open_device(device_path)?;
+    print_header(&opened);
+    let device = &mut opened.device;
+    if !device.has_feature(ReprogControls::FEATURE_ID) {
+        println!("HID++ 0x1b04 Reprogrammable Controls: not advertised by this device");
+        if device.has_feature(OnboardProfiles::FEATURE_ID) {
+            println!(
+                "Button bindings use the 0x8100 onboard profile button table instead (see `lxhub profiles`)."
+            );
+        }
+        return Ok(());
+    }
+    let controls = device
+        .reprog_controls()
+        .map_err(|err| format!("failed to read 0x1b04 control table: {err}"))?;
+    println!("HID++ 0x1b04 controls   : {}", controls.len());
+    for (index, info) in controls.iter().enumerate() {
+        let reporting = device.reprog_control_reporting(info.cid).ok();
+        let name =
+            lxhub_hidpp::features::reprog_controls::control_name(info.cid).unwrap_or("unnamed");
+        let flag_list = flag_names(info.flags.raw());
+        println!(
+            "  [{index:02}] CID 0x{:04x}  task 0x{:04x}  flags 0x{:04x} [{}]  pos {} group {}/0x{:02x}  {name}",
+            info.cid.0,
+            info.task_id.0,
+            info.flags.raw(),
+            flag_list,
+            info.position,
+            info.group,
+            info.group_mask
+        );
+        if let Some(reporting) = reporting {
+            let mut states = Vec::new();
+            if reporting.diverted {
+                states.push("diverted");
+            }
+            if reporting.persistently_diverted {
+                states.push("persist-diverted");
+            }
+            if reporting.raw_xy {
+                states.push("raw-xy");
+            }
+            if reporting.force_raw_xy {
+                states.push("force-raw-xy");
+            }
+            if reporting.analytics_key_events {
+                states.push("analytics");
+            }
+            if reporting.raw_wheel {
+                states.push("raw-wheel");
+            }
+            let remap = reporting
+                .remap
+                .map(|cid| format!("0x{:04x}", cid.0))
+                .unwrap_or_else(|| "none".into());
+            let states = if states.is_empty() {
+                "idle".to_string()
+            } else {
+                states.join(", ")
+            };
+            println!("       reporting={states} remap={remap}");
+        }
+    }
+    Ok(())
+}
+
+fn flag_names(raw: u16) -> String {
+    let flags = [
+        (1 << 0, "MOUSE"),
+        (1 << 1, "FKEY"),
+        (1 << 2, "HOTKEY"),
+        (1 << 3, "FN_TOGGLE"),
+        (1 << 4, "REPROG"),
+        (1 << 5, "DIVERT"),
+        (1 << 6, "PERSIST_DIVERT"),
+        (1 << 7, "VIRTUAL"),
+        (1 << 8, "RAW_XY"),
+        (1 << 9, "FORCE_RAW_XY"),
+        (1 << 10, "ANALYTICS"),
+        (1 << 11, "RAW_WHEEL"),
+    ];
+    flags
+        .iter()
+        .filter(|(bit, _)| raw & bit != 0)
+        .map(|(_, name)| *name)
+        .collect::<Vec<_>>()
+        .join("|")
 }
 
 /// Lists onboard profiles, or dumps a single sector as JSON/hex.

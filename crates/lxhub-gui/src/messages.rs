@@ -315,6 +315,26 @@ pub struct DeviceSnapshot {
     pub m_key_states: Vec<bool>,
     /// Current keyboard backlight brightness, 0..=100.
     pub keyboard_brightness: u8,
+    /// Reprogrammable controls (0x1b04) advertised by the device.
+    pub reprog_controls: Vec<ReprogControlSummary>,
+}
+
+/// One 0x1b04 control row and its reporting state, for diagnostics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReprogControlSummary {
+    pub cid: u16,
+    pub task_id: u16,
+    pub flags: u16,
+    pub position: u8,
+    pub group: u8,
+    pub group_mask: u8,
+    pub diverted: bool,
+    pub persistently_diverted: bool,
+    pub raw_xy: bool,
+    pub force_raw_xy: bool,
+    pub remap: Option<u16>,
+    pub analytics_key_events: bool,
+    pub raw_wheel: bool,
 }
 
 impl Default for DeviceSnapshot {
@@ -375,6 +395,7 @@ impl Default for DeviceSnapshot {
             m_key_count: 0,
             m_key_states: Vec::new(),
             keyboard_brightness: 0,
+            reprog_controls: Vec::new(),
         }
     }
 }

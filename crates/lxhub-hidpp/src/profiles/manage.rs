@@ -7,9 +7,10 @@
 //! shift when a profile is deleted; creating a profile re-enables the first
 //! disabled entry, or appends one while the directory is below `profile_count`.
 
-use lxhub_core::{DpiRange, Profile};
+use lxhub_core::{ButtonAction, ButtonAssignment, DpiRange, MouseAction, Profile};
 
 use crate::client::HidppClient;
+use crate::crc16::{crc16_ccitt_false, verify_crc16};
 use crate::error::HidppError;
 use crate::features::onboard::{
     OnboardProfiles, PROFILE_DIRECTORY_END, PROFILE_DIRECTORY_SECTOR, ProfileDirectoryEntry,
@@ -36,26 +37,33 @@ pub fn read_directory<T: Transport>(
     profile_count: u8,
 ) -> Result<Vec<ProfileDirectoryEntry>, HidppError> {
     let raw = OnboardProfiles::read_sector(client, PROFILE_DIRECTORY_SECTOR, sector_size)?;
-    let entries: Vec<ProfileDirectoryEntry> = parse_profile_directory(&raw)
-        .into_iter()
-        .filter(|entry| {
-            entry.sector_id != PROFILE_DIRECTORY_SECTOR && entry.sector_id != PROFILE_DIRECTORY_END
-        })
-        .collect();
+    let entries: Vec<ProfileDirectoryEntry> = if verify_crc16(&raw).is_ok() {
+        parse_profile_directory(&raw)
+            .into_iter()
+            .filter(|entry| {
+                entry.sector_id != PROFILE_DIRECTORY_SECTOR
+                    && entry.sector_id != PROFILE_DIRECTORY_END
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     if entries.is_empty() {
         return Ok(fallback_directory(profile_count));
     }
     Ok(entries)
 }
 
-/// Serialises directory `entries` into a full sector image: 4-byte big-endian
-/// entries followed by the `0xFFFF` terminator and erased `0xFF` padding.
+/// Serialises directory `entries` into a full sealed sector image: 4-byte
+/// big-endian entries, the `ffff 0000` terminator, `0xFF` padding and the
+/// trailing CRC-16/CCITT-FALSE (big-endian). Firmware rejects a user directory
+/// without a valid CRC and falls back to the read-only factory profiles.
 pub fn encode_directory(
     entries: &[ProfileDirectoryEntry],
     sector_size: u16,
 ) -> Result<Vec<u8>, HidppError> {
     let size = usize::from(sector_size);
-    let needed = entries.len() * 4 + 4;
+    let needed = entries.len() * 4 + 4 + 2;
     if needed > size {
         return Err(HidppError::InvalidData(format!(
             "{needed} directory bytes do not fit a {size}-byte sector"
@@ -68,6 +76,13 @@ pub fn encode_directory(
         data[offset + 2] = u8::from(entry.enabled);
         data[offset + 3] = 0x00;
     }
+    let terminator = entries.len() * 4;
+    data[terminator] = 0xFF;
+    data[terminator + 1] = 0xFF;
+    data[terminator + 2] = 0x00;
+    data[terminator + 3] = 0x00;
+    let crc = crc16_ccitt_false(&data[..size - 2]);
+    data[size - 2..].copy_from_slice(&crc.to_be_bytes());
     Ok(data)
 }
 
@@ -129,10 +144,20 @@ pub fn next_free_sector(entries: &[ProfileDirectoryEntry], profile_count: u8) ->
 }
 
 /// A clean factory-style profile for `slot`.
+///
+/// The first three buttons always receive the standard left/right/middle
+/// mouse bindings so a freshly created or reset profile can never leave the
+/// pointer buttons dead; model-specific defaults come from the device's
+/// factory profile where it exists.
 pub fn default_profile(slot: u8, range: DpiRange) -> Profile {
     Profile {
         index: slot,
         dpi_levels: levels::default_levels(range),
+        buttons: vec![
+            ButtonAssignment::new(1, ButtonAction::Mouse(MouseAction::Left)),
+            ButtonAssignment::new(2, ButtonAction::Mouse(MouseAction::Right)),
+            ButtonAssignment::new(3, ButtonAction::Mouse(MouseAction::Middle)),
+        ],
         ..Profile::default()
     }
 }
@@ -176,11 +201,44 @@ pub fn create_profile<T: Transport>(
     range: DpiRange,
     name: &str,
 ) -> Result<(Vec<ProfileDirectoryEntry>, u8), HidppError> {
+    let template = default_profile(0, range);
+    create_profile_from(
+        client,
+        format,
+        sector_size,
+        profile_count,
+        entries,
+        range,
+        name,
+        &template,
+    )
+}
+
+/// Creates a profile in the first available slot using `template` for its
+/// bindings, DPI ladder and lighting (index/name are replaced).
+#[allow(clippy::too_many_arguments)]
+pub fn create_profile_from<T: Transport>(
+    client: &mut HidppClient<T>,
+    format: u8,
+    sector_size: u16,
+    profile_count: u8,
+    entries: &[ProfileDirectoryEntry],
+    range: DpiRange,
+    name: &str,
+    template: &Profile,
+) -> Result<(Vec<ProfileDirectoryEntry>, u8), HidppError> {
     let (next, slot) = allocatable_directory(entries, profile_count)?;
-    let mut profile = default_profile(slot as u8, range);
+    let mut profile = if template.dpi_levels.is_empty() {
+        default_profile(slot as u8, range)
+    } else {
+        template.clone()
+    };
+    profile.index = slot as u8;
     let trimmed = name.trim();
     if !trimmed.is_empty() {
         profile.name = trimmed.to_string();
+    } else {
+        profile.name = String::new();
     }
     let payload = encode_profile(format, &profile, sector_size)?;
     OnboardProfiles::write_sector(client, next[slot].sector_id, &payload)?;
@@ -244,7 +302,30 @@ pub fn initialize_slot<T: Transport>(
     range: DpiRange,
     slot: usize,
 ) -> Result<(Vec<ProfileDirectoryEntry>, Profile), HidppError> {
-    if !matches!(format, 2..=4) {
+    let profile = default_profile(slot as u8, range);
+    initialize_slot_with_profile(
+        client,
+        format,
+        sector_size,
+        profile_count,
+        entries,
+        slot,
+        profile,
+    )
+}
+
+/// Like [`initialize_slot`] but seeds the slot from `template` (for example the
+/// matching factory profile) instead of generic defaults.
+pub fn initialize_slot_with_profile<T: Transport>(
+    client: &mut HidppClient<T>,
+    format: u8,
+    sector_size: u16,
+    profile_count: u8,
+    entries: &[ProfileDirectoryEntry],
+    slot: usize,
+    mut profile: Profile,
+) -> Result<(Vec<ProfileDirectoryEntry>, Profile), HidppError> {
+    if !matches!(format, 2..=5) {
         return Err(HidppError::InvalidData(format!(
             "automatic profile initialization is not supported for profile format {format}"
         )));
@@ -272,7 +353,7 @@ pub fn initialize_slot<T: Transport>(
     } else {
         next[slot].enabled = true;
     }
-    let profile = default_profile(slot as u8, range);
+    profile.index = slot as u8;
     let payload = encode_profile(format, &profile, sector_size)?;
     OnboardProfiles::write_sector(client, next[slot].sector_id, &payload)?;
     write_directory(client, &next, sector_size)?;
@@ -311,11 +392,118 @@ pub fn restore_defaults<T: Transport>(
     entries: &[ProfileDirectoryEntry],
     range: DpiRange,
 ) -> Result<Vec<ProfileDirectoryEntry>, HidppError> {
+    let templates: Vec<Profile> = (0..usize::from(profile_count.max(1)))
+        .map(|slot| default_profile(slot as u8, range))
+        .collect();
+    restore_profile_set(
+        client,
+        format,
+        sector_size,
+        profile_count,
+        entries,
+        &templates,
+    )
+}
+
+/// Writes `profiles` (one per slot, in slot order) into a fully enabled
+/// directory, filling missing entries with factory-style defaults.
+pub fn restore_profile_set<T: Transport>(
+    client: &mut HidppClient<T>,
+    format: u8,
+    sector_size: u16,
+    profile_count: u8,
+    entries: &[ProfileDirectoryEntry],
+    profiles: &[Profile],
+) -> Result<Vec<ProfileDirectoryEntry>, HidppError> {
     let next = restored_directory(entries, profile_count)?;
     for (slot, entry) in next.iter().enumerate() {
-        let payload = encode_profile(format, &default_profile(slot as u8, range), sector_size)?;
+        let profile = profiles
+            .get(slot)
+            .cloned()
+            .unwrap_or_else(|| default_profile(slot as u8, DpiRange::default()));
+        let payload = encode_profile(format, &profile, sector_size)?;
         OnboardProfiles::write_sector(client, entry.sector_id, &payload)?;
     }
     write_directory(client, &next, sector_size)?;
     Ok(next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crc16::verify_crc16;
+    use crate::framing::Report;
+    use crate::transport::MockTransport;
+
+    #[test]
+    fn directory_sector_is_sealed_with_crc_and_terminator() {
+        let entries = vec![
+            ProfileDirectoryEntry {
+                sector_id: 1,
+                enabled: true,
+            },
+            ProfileDirectoryEntry {
+                sector_id: 2,
+                enabled: false,
+            },
+        ];
+        let sector = encode_directory(&entries, 255).unwrap();
+        assert_eq!(sector.len(), 255);
+        assert_eq!(&sector[0..4], &[0x00, 0x01, 0x01, 0x00]);
+        assert_eq!(&sector[4..8], &[0x00, 0x02, 0x00, 0x00]);
+        assert_eq!(&sector[8..12], &[0xFF, 0xFF, 0x00, 0x00]);
+        assert!(verify_crc16(&sector).is_ok());
+        assert_eq!(parse_profile_directory(&sector), entries);
+    }
+
+    #[test]
+    fn read_directory_falls_back_when_crc_is_missing() {
+        let mut client = HidppClient::new(
+            MockTransport::new(|req: &Report| {
+                // Erased/unsealed directory: all 0xFF (no valid CRC).
+                assert_eq!(req.function_id(), 0x05);
+                req.reply(&[0xFF; 16])
+            }),
+            0xFF,
+        );
+        client.features_mut().insert(0x8100, 7);
+        let entries = read_directory(&mut client, 255, 3).unwrap();
+        assert_eq!(entries.len(), 3);
+        assert!(entries.iter().all(|entry| entry.enabled));
+        assert_eq!(entries[0].sector_id, 1);
+        assert_eq!(entries[2].sector_id, 3);
+    }
+
+    #[test]
+    fn initialize_slot_supports_format_five() {
+        let requested = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<u8>>::new()));
+        let sink = requested.clone();
+        let mut client = HidppClient::new(
+            MockTransport::new(move |req: &Report| {
+                sink.lock().unwrap().push(req.params().to_vec());
+                req.reply(&[0; 16])
+            }),
+            0xFF,
+        );
+        client.features_mut().insert(0x8100, 7);
+        let entries = fallback_directory(2);
+        let (next, profile) = initialize_slot(
+            &mut client,
+            5,
+            255,
+            5,
+            &entries,
+            DpiRange::new(100, 25600, 50),
+            0,
+        )
+        .expect("format 5 initializes");
+        assert_eq!(next[0].sector_id, 1);
+        assert!(next[0].enabled);
+        assert_eq!(profile.buttons.len(), 3);
+        let written = requested.lock().unwrap();
+        // Profile payload first, then the sealed directory sector.
+        assert!(written.len() >= 2);
+        let directory = written.last().unwrap();
+        assert_eq!(directory.len(), 16);
+    }
 }

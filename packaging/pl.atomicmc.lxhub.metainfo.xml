@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.12.3" date="2027-01-02">
+      <description>
+        <p>Fixes mouse button assignment on physical devices: onboard profile directory sectors are now sealed with CRC-16 and a proper terminator, fresh mice are migrated from the read-only factory profile to a writable user profile on the first edit, profile writes verify readback and force a host→onboard mode reload so the mouse applies button tables immediately, format 5 initializes and factory defaults copy real factory bindings (left/right/middle clicks never go dead), and HID++ ReprogControlsV4 (0x1b04) controls, flags, reporting and remapping are supported as a runtime fallback with a new `lxhub controls` diagnostic command.</p>
+      </description>
+    </release>
     <release version="0.12.2" date="2027-01-02">
       <description>
         <p>Hardens macro engine safety: evdev capture now rejects LX-Hub-Next virtual uinput devices by name prefix, vendor/product id (0x1209:0x4c58) and sysfs virtual path so macros can never trigger themselves; adds regression coverage alongside the verified LMB single-click, No Repeat default, repeat interval/iteration/duration caps, kill-switch and release-on-stop behaviour.</p>

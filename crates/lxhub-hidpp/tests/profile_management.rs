@@ -489,6 +489,7 @@ fn directory_round_trips_the_known_layout() {
     let raw = manage::encode_directory(&entries, SECTOR_SIZE).unwrap();
     assert_eq!(&raw[0..4], &[0x00, 0x01, 0x01, 0x00]);
     assert_eq!(&raw[4..8], &[0x00, 0x05, 0x00, 0x00]);
-    assert_eq!(&raw[8..12], &[0xFF, 0xFF, 0xFF, 0xFF]);
+    assert_eq!(&raw[8..12], &[0xFF, 0xFF, 0x00, 0x00]);
+    assert!(lxhub_hidpp::crc16::verify_crc16(&raw).is_ok());
     assert_eq!(parse_profile_directory(&raw), entries);
 }

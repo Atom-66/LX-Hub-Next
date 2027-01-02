@@ -150,6 +150,8 @@ pub(crate) fn open_audio(
         active_read_only: false,
         profiles: Vec::new(),
         audio: Some(audio),
+        reprog_controls: Vec::new(),
+        reprog_button_sources: std::collections::HashMap::new(),
     }
 }
 

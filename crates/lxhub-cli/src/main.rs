@@ -42,6 +42,8 @@ pub enum Command {
         #[arg(long, requires = "sector")]
         raw: bool,
     },
+    /// List HID++ 0x1b04 reprogrammable controls, their CIDs and reporting state.
+    Controls,
     /// Read or change sensor DPI.
     Dpi {
         /// New DPI value; omit to print the current value.
@@ -78,6 +80,7 @@ fn main() -> std::process::ExitCode {
         Command::Diagnose => diagnose::run(device),
         Command::Info => commands::info(device),
         Command::Profiles { sector, raw } => commands::profiles(device, sector, raw),
+        Command::Controls => commands::controls(device),
         Command::Dpi {
             value,
             sensor,

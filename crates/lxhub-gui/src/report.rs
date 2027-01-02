@@ -8,10 +8,11 @@ use std::fmt::Write as _;
 use crate::messages::DeviceSnapshot;
 
 /// HID++ features reported in diagnostics, in display order.
-pub const KNOWN_FEATURES: [(u16, &str); 15] = [
+pub const KNOWN_FEATURES: [(u16, &str); 16] = [
     (0x0003, "DeviceFwVersion"),
     (0x0005, "DeviceName"),
     (0x1004, "UnifiedBattery"),
+    (0x1b04, "ReprogControlsV4"),
     (0x2110, "SmartShift"),
     (0x2111, "SmartShiftEnhanced"),
     (0x2121, "HiResWheel"),
@@ -164,6 +165,50 @@ fn write_device(out: &mut String, dev: &DeviceSnapshot, input: &ReportInput) {
             "Profile directory       : {} sector(s): {list}",
             input.profile_sectors.len()
         );
+    }
+    if !dev.reprog_controls.is_empty() {
+        let _ = writeln!(
+            out,
+            "Reprogrammable controls : {} (HID++ 0x1b04)",
+            dev.reprog_controls.len()
+        );
+        for control in &dev.reprog_controls {
+            let mut state = Vec::new();
+            if control.diverted {
+                state.push("diverted");
+            }
+            if control.persistently_diverted {
+                state.push("persist-diverted");
+            }
+            if control.raw_xy {
+                state.push("raw-xy");
+            }
+            if control.force_raw_xy {
+                state.push("force-raw-xy");
+            }
+            if control.raw_wheel {
+                state.push("raw-wheel");
+            }
+            let state = if state.is_empty() {
+                "idle".to_string()
+            } else {
+                state.join(",")
+            };
+            let remap = control
+                .remap
+                .map(|cid| format!("0x{cid:04x}"))
+                .unwrap_or_else(|| "-".into());
+            let _ = writeln!(
+                out,
+                "  CID 0x{:04x} task 0x{:04x} flags 0x{:04x} pos {} group {}/0x{:02x} state={state} remap={remap}",
+                control.cid,
+                control.task_id,
+                control.flags,
+                control.position,
+                control.group,
+                control.group_mask
+            );
+        }
     }
 }
 

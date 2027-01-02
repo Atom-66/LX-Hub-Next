@@ -2,12 +2,22 @@
 //! each module focused. All methods block and run on the worker thread only.
 
 use lxhub_core::{
-    ButtonAction, ButtonAssignment, KeyboardBinding, LightingEffect, PollingRate, Profile, RgbColor,
+    ButtonAction, ButtonAssignment, KeyboardBinding, LightingEffect, MouseAction, PollingRate,
+    Profile, RgbColor,
 };
 use lxhub_hidpp::features::hi_res_wheel::HiResWheelMode;
-use lxhub_hidpp::features::onboard::{CurrentProfile, OnboardProfiles};
+use lxhub_hidpp::features::onboard::{
+    CurrentProfile, OnboardMode, OnboardProfiles, ProfileDirectoryEntry,
+};
+use lxhub_hidpp::features::reprog_controls::{
+    CID_BACK, CID_BACK_GENERIC, CID_BACK_MULTIPLATFORM, CID_BACK_MULTIPLATFORM_ALT, CID_FORWARD,
+    CID_FORWARD_MULTIPLATFORM, CID_LEFT, CID_MIDDLE, CID_MUTE, CID_NEXT_TRACK, CID_PLAY_PAUSE,
+    CID_PREVIOUS_TRACK, CID_RIGHT, CID_TILT_LEFT, CID_TILT_RIGHT, CID_VOLUME_DOWN, CID_VOLUME_UP,
+    CidReportingChange, ControlId,
+};
 use lxhub_hidpp::features::rgb_effects::RgbEffects;
 use lxhub_hidpp::features::smart_shift::{SmartShiftMode, SmartShiftState};
+use lxhub_hidpp::profiles::manage;
 use lxhub_hidpp::{HidppDevice, HidrawTransport};
 
 use crate::actions::token_to_action;
@@ -37,6 +47,132 @@ impl Session {
                 "the mouse is using its read-only factory profile; {action} was not written"
             ));
         }
+        Ok(())
+    }
+
+    /// Switches the mouse to onboard mode, forcing a host→onboard round trip so
+    /// the firmware reloads the active profile sector, then selects `slot`.
+    ///
+    /// Writing flash alone does not apply button tables on a mouse that was
+    /// left in host mode (for example by G HUB); the mode bounce mirrors what
+    /// Logitech's own software and OpenGHub do after a profile write.
+    pub(crate) fn reload_onboard_profile_at(&mut self, slot: u8) -> Result<(), String> {
+        if !self.snapshot.has_onboard_profiles {
+            return Ok(());
+        }
+        let number = slot.saturating_add(1);
+        let device = self.hidpp()?;
+        let client = device.client_mut();
+        let mode = OnboardProfiles::get_mode(client).ok();
+        if matches!(mode, Some(OnboardMode::Onboard)) {
+            let _ = OnboardProfiles::set_mode(client, OnboardMode::Host);
+        }
+        OnboardProfiles::set_mode(client, OnboardMode::Onboard)
+            .map_err(|err| format!("failed to select onboard mode: {err}"))?;
+        OnboardProfiles::set_current_profile(client, CurrentProfile { bank: 0, number })
+            .map_err(|err| format!("failed to activate onboard profile {number}: {err}"))?;
+        Ok(())
+    }
+
+    /// Seeds a writable user profile from the loaded factory profile and writes
+    /// a sealed directory, so the first button edit on a fresh mouse (or one
+    /// whose directory was never written) succeeds instead of refusing writes.
+    fn migrate_profile_to_writable(&mut self) -> Result<(), String> {
+        if !self.snapshot.has_onboard_profiles {
+            return Err("this device exposes no onboard profile memory".into());
+        }
+        let format = self.profile_format;
+        let size = self.sector_size;
+        if !lxhub_hidpp::profiles::supports_write(format) {
+            return Err(format!(
+                "this mouse uses read-only onboard profile format {format}; profile edits were not written"
+            ));
+        }
+        let mut profile = match self.active_profile.clone() {
+            Some(profile) => profile,
+            None => {
+                let range = self.snapshot.capabilities.dpi;
+                manage::default_profile(0, range)
+            }
+        };
+        profile.index = 0;
+        if profile.name.trim().is_empty() {
+            profile.name = "Profile 1".into();
+        }
+        let sector = 1u16;
+        let entries = vec![ProfileDirectoryEntry {
+            sector_id: sector,
+            enabled: true,
+        }];
+        {
+            let device = self.hidpp()?;
+            device
+                .write_profile(format, sector, size, &profile)
+                .map_err(|err| format!("failed to write user profile: {err}"))?;
+            manage::write_directory(device.client_mut(), &entries, size)
+                .map_err(|err| format!("failed to write profile directory: {err}"))?;
+        }
+        self.directory = entries;
+        self.sectors = vec![sector];
+        self.active_sector = Some(sector);
+        self.active_profile = Some(profile.clone());
+        self.active_read_only = false;
+        self.snapshot.active_profile_slot = 0;
+        self.snapshot.active_profile_name = profile_name(&profile, 0);
+        self.snapshot.buttons = profile.buttons.clone();
+        self.snapshot.gshift_buttons = profile.gshift_buttons.clone();
+        self.snapshot.dpi_stages = profile.dpi_levels.clone();
+        self.reload_onboard_profile_at(0)?;
+        Ok(())
+    }
+
+    /// Ensures the session has a writable onboard profile, migrating from a
+    /// read-only factory profile when needed.
+    pub(crate) fn prepare_writable_profile(&mut self, action: &str) -> Result<(), String> {
+        if !self.snapshot.has_onboard_profiles {
+            return Err(format!(
+                "this device exposes no onboard profile memory; {action} was not written"
+            ));
+        }
+        if !lxhub_hidpp::profiles::supports_write(self.profile_format) {
+            return Err(format!(
+                "this mouse uses read-only onboard profile format {}; {action} was not written",
+                self.profile_format
+            ));
+        }
+        if self.active_read_only || self.active_sector.is_none() || self.active_profile.is_none() {
+            self.migrate_profile_to_writable()?;
+        }
+        self.ensure_writable(action)
+    }
+
+    /// Writes the active profile, verifies the device stored the button tables,
+    /// and reloads the onboard profile so the hardware applies them immediately.
+    pub(crate) fn write_active_profile_and_reload(
+        &mut self,
+        profile: &Profile,
+    ) -> Result<(), String> {
+        let sector = self
+            .active_sector
+            .ok_or("active profile has no onboard sector")?;
+        let format = self.profile_format;
+        let size = self.sector_size;
+        let slot = self.snapshot.active_profile_slot;
+        {
+            let device = self.hidpp()?;
+            device
+                .write_profile(format, sector, size, profile)
+                .map_err(|err| err.to_string())?;
+            let readback = device
+                .read_profile(format, sector, size)
+                .map_err(|err| format!("onboard profile readback failed: {err}"))?;
+            if readback.buttons != profile.buttons
+                || readback.gshift_buttons != profile.gshift_buttons
+            {
+                return Err("the mouse did not store the requested button bindings".into());
+            }
+        }
+        self.reload_onboard_profile_at(slot)?;
         Ok(())
     }
 
@@ -70,7 +206,7 @@ impl Session {
     }
 
     pub fn edit_stage_dpi(&mut self, stage: u8, dpi: u16) -> Result<(), String> {
-        self.ensure_writable("DPI stage")?;
+        self.prepare_writable_profile("DPI stage")?;
         if !self.snapshot.capabilities.dpi_in_range(dpi) {
             return Err(format!("{dpi} DPI is outside the supported range"));
         }
@@ -85,14 +221,7 @@ impl Session {
         level.x = dpi;
         level.y = dpi;
         let to_write = profile.clone();
-        let sector = self
-            .active_sector
-            .ok_or("active profile has no onboard sector")?;
-        let format = self.profile_format;
-        let size = self.sector_size;
-        self.hidpp()?
-            .write_profile(format, sector, size, &to_write)
-            .map_err(|err| err.to_string())?;
+        self.write_active_profile_and_reload(&to_write)?;
         self.snapshot.dpi_stages = to_write.dpi_levels.clone();
         Ok(())
     }
@@ -144,7 +273,6 @@ impl Session {
         if layer > 1 {
             return Err(format!("binding layer {layer} is not supported"));
         }
-        self.ensure_writable("button binding")?;
         if layer == 1 && !self.snapshot.capabilities.has_gshift {
             return Err("this device has no G-Shift layer".into());
         }
@@ -152,22 +280,43 @@ impl Session {
             return Err(format!("button {button} is out of range"));
         }
         let model_id = self.snapshot.model_id.clone();
+        let existing_binding = match self.active_profile.as_ref() {
+            Some(profile) => {
+                let list = if layer == 0 {
+                    &profile.buttons
+                } else {
+                    &profile.gshift_buttons
+                };
+                list.iter()
+                    .find(|assignment| assignment.button == button)
+                    .map(|assignment| assignment.action.clone())
+            }
+            None => {
+                let list = if layer == 0 {
+                    &self.snapshot.buttons
+                } else {
+                    &self.snapshot.gshift_buttons
+                };
+                list.iter()
+                    .find(|assignment| assignment.button == button)
+                    .map(|assignment| assignment.action.clone())
+            }
+        };
+        let profile_writable = self.snapshot.has_onboard_profiles
+            && lxhub_hidpp::profiles::supports_write(self.profile_format);
+        if !profile_writable {
+            return self.assign_binding_via_reprog(
+                button,
+                layer,
+                &action,
+                existing_binding.as_ref(),
+                &model_id,
+                self.snapshot.active_profile_slot,
+            );
+        }
+        self.prepare_writable_profile("button binding")?;
         let profile_slot = self.snapshot.active_profile_slot;
         let mut store = MacroBindingStore::load_default();
-        let profile = self
-            .active_profile
-            .as_mut()
-            .ok_or("no active profile is loaded")?;
-        let existing_binding = {
-            let list = if layer == 0 {
-                &profile.buttons
-            } else {
-                &profile.gshift_buttons
-            };
-            list.iter()
-                .find(|assignment| assignment.button == button)
-                .map(|assignment| assignment.action.clone())
-        };
         let macro_id = match &action {
             ButtonAction::Macro(id) => Some(id.clone()),
             _ => None,
@@ -184,6 +333,10 @@ impl Session {
         } else {
             None
         };
+        let profile = self
+            .active_profile
+            .as_mut()
+            .ok_or("no active profile is loaded")?;
         let assignments = if layer == 0 {
             &mut profile.buttons
         } else {
@@ -195,14 +348,7 @@ impl Session {
         }
         assignments.sort_by_key(|assignment| assignment.button);
         let to_write = profile.clone();
-        let sector = self
-            .active_sector
-            .ok_or("active profile has no onboard sector")?;
-        let format = self.profile_format;
-        let size = self.sector_size;
-        self.hidpp()?
-            .write_profile(format, sector, size, &to_write)
-            .map_err(|err| err.to_string())?;
+        self.write_active_profile_and_reload(&to_write)?;
         if let Some(macro_id) = macro_id {
             store.set(MacroBindingEntry {
                 model_id,
@@ -219,6 +365,95 @@ impl Session {
         self.snapshot.buttons = to_write.buttons.clone();
         self.snapshot.gshift_buttons = to_write.gshift_buttons.clone();
         Ok(())
+    }
+
+    /// Runtime remapping through `0x1b04 setCidReporting` for mice without a
+    /// writable onboard profile. Only actions that map to a control ID the
+    /// device knows can be delivered this way; keyboard keys and macros stay
+    /// onboard-profile-only, matching the protocol's own limitation.
+    fn assign_binding_via_reprog(
+        &mut self,
+        button: u8,
+        layer: u8,
+        action: &ButtonAction,
+        existing: Option<&ButtonAction>,
+        model_id: &str,
+        profile_slot: u8,
+    ) -> Result<(), String> {
+        if self.reprog_controls.is_empty() {
+            return Err(format!(
+                "this mouse has no writable onboard profile memory and exposes no HID++ 0x1b04 \
+                 controls; button {button} was not changed"
+            ));
+        }
+        let source = self
+            .reprog_button_sources
+            .get(&(layer, button))
+            .copied()
+            .or_else(|| {
+                existing.and_then(|action| self.find_reprog_cid(&action_to_reprog_cids(action)))
+            })
+            .ok_or_else(|| {
+                format!(
+                    "cannot determine the HID++ control ID for button {button}; button was not changed"
+                )
+            })?;
+        self.reprog_button_sources.insert((layer, button), source);
+        let target_candidates = action_to_reprog_cids(action);
+        let target = self
+            .find_reprog_cid(&target_candidates)
+            .or_else(|| target_candidates.first().copied())
+            .ok_or_else(|| {
+                "this action cannot be remapped through HID++ 0x1b04; it needs a writable onboard profile"
+                    .to_string()
+            })?;
+        self.hidpp()?
+            .set_reprog_control_reporting(
+                source,
+                CidReportingChange {
+                    remap: Some(target),
+                    ..Default::default()
+                },
+            )
+            .map_err(|err| format!("0x1b04 remap failed: {err}"))?;
+        if let Some(state) = self
+            .reprog_controls
+            .iter_mut()
+            .find(|state| state.info.cid == source)
+            && let Some(reporting) = state.reporting.as_mut()
+        {
+            reporting.remap = Some(target);
+        }
+        if let Some(profile) = self.active_profile.as_mut() {
+            let assignments = if layer == 0 {
+                &mut profile.buttons
+            } else {
+                &mut profile.gshift_buttons
+            };
+            assignments.retain(|assignment| assignment.button != button);
+            if *action != ButtonAction::Disabled {
+                assignments.push(ButtonAssignment::new(button, action.clone()));
+            }
+            assignments.sort_by_key(|assignment| assignment.button);
+            let buttons = profile.buttons.clone();
+            let gshift = profile.gshift_buttons.clone();
+            self.snapshot.buttons = buttons;
+            self.snapshot.gshift_buttons = gshift;
+            if matches!(action, ButtonAction::Macro(_)) {
+                let mut store = MacroBindingStore::load_default();
+                store.remove(model_id, profile_slot, button, layer);
+                store.save_default()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn find_reprog_cid(&self, candidates: &[ControlId]) -> Option<ControlId> {
+        candidates.iter().copied().find(|cid| {
+            self.reprog_controls
+                .iter()
+                .any(|state| state.info.cid == *cid)
+        })
     }
 
     /// Restores a binding after its macro was deleted; the store entry is
@@ -317,14 +552,6 @@ impl Session {
             .get(usize::from(slot))
             .copied()
             .ok_or("unknown profile slot")?;
-        OnboardProfiles::set_current_profile(
-            self.hidpp()?.client_mut(),
-            CurrentProfile {
-                bank: 0,
-                number: slot + 1,
-            },
-        )
-        .map_err(|err| err.to_string())?;
         let format = self.profile_format;
         let size = self.sector_size;
         let mut profile = self
@@ -339,6 +566,7 @@ impl Session {
             &self.snapshot.model_id,
             slot,
         );
+        self.reload_onboard_profile_at(slot)?;
         self.active_sector = Some(sector);
         self.active_profile = Some(profile.clone());
         self.snapshot.active_profile_slot = slot;
@@ -349,6 +577,15 @@ impl Session {
         self.snapshot.active_profile_name = profile_name(&profile, slot);
         if let Some(level) = profile.dpi_levels.get(usize::from(profile.active_dpi)) {
             self.snapshot.current_dpi = level.x;
+        }
+        // The device switches profiles on its own too; resync the live sensor
+        // stage so the DPI readout does not drift from the active profile.
+        let _ =
+            OnboardProfiles::set_current_dpi_index(self.hidpp()?.client_mut(), profile.active_dpi);
+        if let Some(level) = profile.dpi_levels.get(usize::from(profile.active_dpi))
+            && self.snapshot.has_dpi
+        {
+            let _ = self.hidpp()?.set_dpi(0, level.x);
         }
         Ok(())
     }
@@ -542,6 +779,39 @@ impl Session {
     }
 }
 
+/// Control-ID candidates for the actions `0x1b04 setCidReporting` can remap
+/// natively. Keyboard shortcuts and macros have no control ID and require an
+/// onboard profile table instead.
+fn action_to_reprog_cids(action: &ButtonAction) -> Vec<ControlId> {
+    match action {
+        ButtonAction::Mouse(mouse) => match mouse {
+            MouseAction::Left => vec![CID_LEFT],
+            MouseAction::Right => vec![CID_RIGHT],
+            MouseAction::Middle => vec![CID_MIDDLE],
+            MouseAction::Back => vec![
+                CID_BACK,
+                CID_BACK_MULTIPLATFORM,
+                CID_BACK_MULTIPLATFORM_ALT,
+                CID_BACK_GENERIC,
+            ],
+            MouseAction::Forward => vec![CID_FORWARD, CID_FORWARD_MULTIPLATFORM],
+            MouseAction::ScrollLeft => vec![CID_TILT_LEFT],
+            MouseAction::ScrollRight => vec![CID_TILT_RIGHT],
+            _ => Vec::new(),
+        },
+        ButtonAction::Media(media) => vec![match media {
+            lxhub_core::MediaKey::PlayPause => CID_PLAY_PAUSE,
+            lxhub_core::MediaKey::Stop => return Vec::new(),
+            lxhub_core::MediaKey::Next => CID_NEXT_TRACK,
+            lxhub_core::MediaKey::Previous => CID_PREVIOUS_TRACK,
+            lxhub_core::MediaKey::VolumeUp => CID_VOLUME_UP,
+            lxhub_core::MediaKey::VolumeDown => CID_VOLUME_DOWN,
+            lxhub_core::MediaKey::Mute => CID_MUTE,
+        }],
+        _ => Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -563,6 +833,8 @@ mod tests {
             active_read_only: false,
             profiles: Vec::new(),
             audio: None,
+            reprog_controls: Vec::new(),
+            reprog_button_sources: std::collections::HashMap::new(),
         }
     }
 

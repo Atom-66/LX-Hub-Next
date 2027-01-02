@@ -56,14 +56,7 @@ impl Session {
     /// DPI stage index and live sensor in sync with its (possibly shifted)
     /// active stage.
     fn commit_active_profile(&mut self, profile: &Profile) -> Result<(), String> {
-        let sector = self
-            .active_sector
-            .ok_or("active profile has no onboard sector")?;
-        let format = self.profile_format;
-        let size = self.sector_size;
-        self.hidpp()?
-            .write_profile(format, sector, size, profile)
-            .map_err(|err| err.to_string())?;
+        self.write_active_profile_and_reload(profile)?;
         let active =
             usize::from(self.snapshot.active_stage).min(profile.dpi_levels.len().saturating_sub(1));
         let active = active.min(u8::MAX as usize) as u8;
@@ -80,12 +73,14 @@ impl Session {
         self.active_profile = Some(profile.clone());
         self.snapshot.active_stage = active;
         self.snapshot.dpi_stages = profile.dpi_levels.clone();
+        self.snapshot.buttons = profile.buttons.clone();
+        self.snapshot.gshift_buttons = profile.gshift_buttons.clone();
         Ok(())
     }
 
     /// Appends one DPI level based on the current ladder.
     pub fn add_dpi_level(&mut self) -> Result<(), String> {
-        self.ensure_writable("DPI level")?;
+        self.prepare_writable_profile("DPI level")?;
         let range = self.snapshot.capabilities.dpi;
         let updated = {
             let profile = self
@@ -102,7 +97,7 @@ impl Session {
 
     /// Removes the DPI level at `index`, shifting the active stage safely.
     pub fn remove_dpi_level(&mut self, index: u8) -> Result<(), String> {
-        self.ensure_writable("DPI level")?;
+        self.prepare_writable_profile("DPI level")?;
         let updated = {
             let profile = self
                 .active_profile
@@ -126,7 +121,7 @@ impl Session {
 
     /// Restores the factory-style DPI ladder for the active profile.
     pub fn reset_dpi_levels(&mut self) -> Result<(), String> {
-        self.ensure_writable("DPI levels")?;
+        self.prepare_writable_profile("DPI levels")?;
         let range = self.snapshot.capabilities.dpi;
         let updated = {
             let profile = self
@@ -142,7 +137,7 @@ impl Session {
 
     /// Writes a newly created profile into the first free slot and activates it.
     pub fn create_profile(&mut self, name: &str) -> Result<(), String> {
-        self.ensure_writable("new profile")?;
+        self.prepare_writable_profile("new profile")?;
         if !self.snapshot.has_onboard_profiles {
             return Err("this device exposes no onboard profile memory".into());
         }
@@ -151,9 +146,14 @@ impl Session {
         let count = self.profile_count;
         let range = self.snapshot.capabilities.dpi;
         let directory = self.directory.clone();
+        let template = self
+            .active_profile
+            .clone()
+            .filter(|profile| !profile.dpi_levels.is_empty())
+            .unwrap_or_else(|| manage::default_profile(0, range));
         let (next, slot) = {
             let device = self.hidpp()?;
-            manage::create_profile(
+            manage::create_profile_from(
                 device.client_mut(),
                 format,
                 size,
@@ -161,6 +161,7 @@ impl Session {
                 &directory,
                 range,
                 name,
+                &template,
             )
             .map_err(|err| err.to_string())?
         };
@@ -314,7 +315,7 @@ impl Session {
 
     /// Initializes a missing, disabled, or unreadable onboard slot with defaults.
     pub fn init_profile(&mut self, slot: u8) -> Result<(), String> {
-        self.ensure_writable("profile initialization")?;
+        self.prepare_writable_profile("profile initialization")?;
         if !self.snapshot.has_onboard_profiles {
             return Err("this device exposes no onboard profile memory".into());
         }
@@ -347,16 +348,30 @@ impl Session {
                 ));
             }
         }
+        let factory_sector = self
+            .factory_directory
+            .get(index)
+            .filter(|entry| entry.enabled)
+            .map(|entry| entry.sector_id);
+        let template = factory_sector
+            .and_then(|sector| {
+                self.hidpp().ok().and_then(|device| {
+                    device
+                        .read_profile_checked(format, sector, size, false)
+                        .ok()
+                })
+            })
+            .unwrap_or_else(|| manage::default_profile(slot, range));
         let (next, _) = {
             let device = self.hidpp()?;
-            manage::initialize_slot(
+            manage::initialize_slot_with_profile(
                 device.client_mut(),
                 format,
                 size,
                 count,
                 &directory,
-                range,
                 index,
+                template,
             )
             .map_err(|err| err.to_string())?
         };
@@ -367,9 +382,11 @@ impl Session {
         Ok(())
     }
 
-    /// Writes clean factory defaults back to every onboard slot.
+    /// Writes clean factory defaults back to every onboard slot. Factory RAM
+    /// profiles are copied when readable so model-specific button bindings and
+    /// side buttons are preserved instead of left blank.
     pub fn restore_default_profiles(&mut self) -> Result<(), String> {
-        self.ensure_writable("profile restore")?;
+        self.prepare_writable_profile("profile restore")?;
         if !self.snapshot.has_onboard_profiles {
             return Err("this device exposes no onboard profile memory".into());
         }
@@ -378,10 +395,34 @@ impl Session {
         let count = self.profile_count;
         let range = self.snapshot.capabilities.dpi;
         let directory = self.directory.clone();
+        let factory_directory = self.factory_directory.clone();
+        let mut templates = Vec::with_capacity(usize::from(count));
+        for slot in 0..usize::from(count.max(1)) {
+            let mut template = factory_directory
+                .get(slot)
+                .filter(|entry| entry.enabled)
+                .and_then(|entry| {
+                    self.hidpp().ok().and_then(|device| {
+                        device
+                            .read_profile_checked(format, entry.sector_id, size, false)
+                            .ok()
+                    })
+                })
+                .unwrap_or_else(|| manage::default_profile(slot as u8, range));
+            template.index = slot as u8;
+            templates.push(template);
+        }
         let next = {
             let device = self.hidpp()?;
-            manage::restore_defaults(device.client_mut(), format, size, count, &directory, range)
-                .map_err(|err| err.to_string())?
+            manage::restore_profile_set(
+                device.client_mut(),
+                format,
+                size,
+                count,
+                &directory,
+                &templates,
+            )
+            .map_err(|err| err.to_string())?
         };
         self.apply_directory(next);
         self.profiles.clear();
@@ -428,6 +469,8 @@ mod tests {
             active_read_only: false,
             profiles: Vec::new(),
             audio: None,
+            reprog_controls: Vec::new(),
+            reprog_button_sources: std::collections::HashMap::new(),
         }
     }
 

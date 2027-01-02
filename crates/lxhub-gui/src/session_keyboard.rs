@@ -154,5 +154,7 @@ pub(crate) fn open_keyboard(
         active_read_only: false,
         profiles: Vec::new(),
         audio: None,
+        reprog_controls: Vec::new(),
+        reprog_button_sources: std::collections::HashMap::new(),
     }
 }

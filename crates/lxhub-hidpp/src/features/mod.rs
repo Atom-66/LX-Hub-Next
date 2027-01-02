@@ -13,6 +13,7 @@ pub mod m_keys;
 pub mod onboard;
 pub mod per_key_illumination;
 pub mod report_rate;
+pub mod reprog_controls;
 pub mod rgb_effects;
 pub mod smart_shift;
 
@@ -28,6 +29,9 @@ pub use m_keys::{MKey, MKeyCapabilities};
 pub use onboard::{CurrentProfile, OnboardMode, OnboardProfiles, ProfilesDesc};
 pub use per_key_illumination::PerKeyIllumination;
 pub use report_rate::{ConnectionType, ExtendedReportRate, ReportRate};
+pub use reprog_controls::{
+    CidFlags, CidInfo, CidReporting, CidReportingChange, ControlId, ReprogControls,
+};
 pub use rgb_effects::{RgbClusterInfo, RgbEffectInfo, RgbEffects, RgbEffectsInfo};
 pub use smart_shift::{SmartShift, SmartShiftEnhanced, SmartShiftMode, SmartShiftState};
 

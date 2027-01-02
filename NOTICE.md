@@ -12,7 +12,9 @@ LX-Hub-Next is an independent, community-oriented project maintained by **ATOM (
 
 Every line of Rust, TypeScript and CSS in this repository was written from scratch. LX-Hub-Next does **not** contain, copy or derive from Logitech's proprietary G HUB software or firmware.
 
-For wire-format interoperability, we consult public HID++ 2.0 / 4.2 protocol documentation, USB VID/PID tables, button-slot mappings and onboard-memory byte-layout notes (for example Logitech's public `cpg-docs`, `libratbag`, `Solaar`, `cvuchener/hidpp`, `OpenRGB`, and direct hardware probes). These are used solely to speak the public protocol correctly.
+For wire-format interoperability, we consult public HID++ 2.0 / 4.2 protocol documentation, USB VID/PID tables, button-slot mappings and onboard-memory byte-layout notes (for example Logitech's public `cpg-docs`, `libratbag`, `Solaar`, `cvuchener/hidpp`, `OpenLogi`, `OpenGHub`, `OpenRGB`, and direct hardware probes). These are used solely to speak the public protocol correctly.
+
+The ReprogControlsV4 (`0x1b04`) protocol model in `crates/lxhub-hidpp/src/features/reprog_controls.rs` adapts the typed wire layout and control-ID conventions documented by **OpenLogi** (<https://github.com/AprilNEA/OpenLogi>, MIT / Apache-2.0, Copyright 2026 AprilNEA); its license notices and copyright remain with the OpenLogi authors.
 
 ## Device visuals
 

@@ -16,6 +16,9 @@ use crate::features::m_keys::{MKey, MKeyCapabilities};
 use crate::features::onboard::{OnboardProfiles, PROFILE_DIRECTORY_SECTOR, ProfilesDesc};
 use crate::features::per_key_illumination::PerKeyIllumination;
 use crate::features::report_rate::{ConnectionType, ExtendedReportRate, ReportRate};
+use crate::features::reprog_controls::{
+    CidInfo, CidReporting, CidReportingChange, CidReportingChangeEcho, ControlId, ReprogControls,
+};
 use crate::features::rgb_effects::{RgbClusterInfo, RgbEffectInfo, RgbEffects, RgbEffectsInfo};
 use crate::features::smart_shift::{SmartShift, SmartShiftEnhanced, SmartShiftState};
 use crate::profiles;
@@ -258,6 +261,32 @@ impl<T: Transport> HidppDevice<T> {
 
     pub fn profiles_desc(&mut self) -> Result<ProfilesDesc, HidppError> {
         OnboardProfiles::get_desc(&mut self.client)
+    }
+
+    /// Enumerates the ReprogControlsV4 (0x1b04) control table, or returns an
+    /// empty list when the device does not advertise the feature.
+    ///
+    /// G-series mice such as the G502 X family keep their button map in
+    /// onboard profile flash and do not expose 0x1b04 at all.
+    pub fn reprog_controls(&mut self) -> Result<Vec<CidInfo>, HidppError> {
+        if !self.has_feature(ReprogControls::FEATURE_ID) {
+            return Ok(Vec::new());
+        }
+        ReprogControls::list_controls(&mut self.client)
+    }
+
+    /// Reads the reporting/remapping state of one 0x1b04 control.
+    pub fn reprog_control_reporting(&mut self, cid: ControlId) -> Result<CidReporting, HidppError> {
+        ReprogControls::get_cid_reporting(&mut self.client, cid)
+    }
+
+    /// Applies a `setCidReporting` change to one 0x1b04 control.
+    pub fn set_reprog_control_reporting(
+        &mut self,
+        cid: ControlId,
+        change: CidReportingChange,
+    ) -> Result<CidReportingChangeEcho, HidppError> {
+        ReprogControls::set_cid_reporting(&mut self.client, cid, change)
     }
 
     /// Reads and decodes one onboard profile sector using `format` (1 to 7).

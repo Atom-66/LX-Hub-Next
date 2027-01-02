@@ -5,11 +5,16 @@
 //! and microphones can also operate through the system audio mixer when the
 //! node exposes no HID++ interface (for example the Blue Yeti).
 
+use std::collections::HashMap;
+
 use lxhub_core::{DeviceCapabilities, DpiRange, PollingRate, Profile};
 use lxhub_devices::{DeviceRegistry, MouseDescriptor};
 use lxhub_hidpp::features::dpi::AdjustableDpi;
-use lxhub_hidpp::features::onboard::{CurrentProfile, OnboardProfiles, ProfileDirectoryEntry};
+use lxhub_hidpp::features::onboard::{
+    CurrentProfile, OnboardMode, OnboardProfiles, ProfileDirectoryEntry,
+};
 use lxhub_hidpp::features::report_rate::{ExtendedReportRate, ReportRate};
+use lxhub_hidpp::features::reprog_controls::{CidInfo, CidReporting, ControlId, ReprogControls};
 use lxhub_hidpp::features::rgb_effects::RgbEffects;
 use lxhub_hidpp::{CancelToken, HidppDevice, HidrawTransport, discover_devices};
 
@@ -21,6 +26,13 @@ use crate::session_probe::{
     hires_wheel_supported, profile_name, profile_params, read_firmware, read_smartshift,
     read_wheel_mode, resolve_profiles, smartshift_supported,
 };
+
+/// One 0x1b04 control row plus its current reporting/remapping state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReprogControlState {
+    pub info: CidInfo,
+    pub reporting: Option<CidReporting>,
+}
 
 /// An open device plus cached capability/profile/audio metadata.
 pub struct Session {
@@ -45,6 +57,10 @@ pub struct Session {
     pub profiles: Vec<Profile>,
     /// Audio control state for headsets and microphones.
     pub audio: Option<AudioControl>,
+    /// Reprogrammable controls (0x1b04) reported by this device, if any.
+    pub reprog_controls: Vec<ReprogControlState>,
+    /// Physical source CID selected for a `(layer, button)` remap through 0x1b04.
+    pub(crate) reprog_button_sources: HashMap<(u8, u8), ControlId>,
 }
 
 impl Session {
@@ -205,6 +221,12 @@ impl Session {
         let has_report_rate = dev.has_feature(ReportRate::FEATURE_ID)
             || dev.has_feature(ExtendedReportRate::FEATURE_ID);
         let has_onboard_profiles = dev.has_feature(OnboardProfiles::FEATURE_ID);
+        if has_onboard_profiles {
+            // A mouse left in host mode (for example by a previous G HUB
+            // session) ignores onboard-profile button tables. Claim onboard
+            // ownership on open; mode switches are volatile.
+            let _ = OnboardProfiles::set_mode(dev.client_mut(), OnboardMode::Onboard);
+        }
         let wheel_mode = read_wheel_mode(dev, has_hi_res_wheel);
         let device_name = dev
             .name()
@@ -246,12 +268,37 @@ impl Session {
         let directory = resolved.directory;
         let sectors = resolved.sectors;
         let factory_directory = resolved.factory_directory;
-        // Only writable user profiles are cached for edit/commit paths.
-        let active_profile = if read_only {
-            None
-        } else {
-            active_profile_data.clone()
-        };
+        // Keep the factory profile loaded so a writable user profile can be
+        // seeded from it on the first mutation (read-only writes stay gated by
+        // `active_read_only` / `ensure_writable`).
+        let active_profile = active_profile_data.clone();
+        let mut reprog_controls = Vec::new();
+        if dev.has_feature(ReprogControls::FEATURE_ID)
+            && let Ok(infos) = dev.reprog_controls()
+        {
+            for info in infos {
+                let reporting = dev.reprog_control_reporting(info.cid).ok();
+                reprog_controls.push(ReprogControlState { info, reporting });
+            }
+        }
+        let control_summaries = reprog_controls
+            .iter()
+            .map(|state| crate::messages::ReprogControlSummary {
+                cid: state.info.cid.0,
+                task_id: state.info.task_id.0,
+                flags: state.info.flags.raw(),
+                position: state.info.position,
+                group: state.info.group,
+                group_mask: state.info.group_mask,
+                diverted: state.reporting.is_some_and(|r| r.diverted),
+                persistently_diverted: state.reporting.is_some_and(|r| r.persistently_diverted),
+                raw_xy: state.reporting.is_some_and(|r| r.raw_xy),
+                force_raw_xy: state.reporting.is_some_and(|r| r.force_raw_xy),
+                remap: state.reporting.and_then(|r| r.remap).map(|cid| cid.0),
+                analytics_key_events: state.reporting.is_some_and(|r| r.analytics_key_events),
+                raw_wheel: state.reporting.is_some_and(|r| r.raw_wheel),
+            })
+            .collect::<Vec<_>>();
 
         let mut snapshot = DeviceSnapshot {
             path: path.to_string(),
@@ -279,9 +326,10 @@ impl Session {
             has_dpi,
             has_report_rate,
             has_onboard_profiles,
-            supports_profile_auto_init: matches!(profile_format, 2..=5) && !read_only,
+            supports_profile_auto_init: matches!(profile_format, 2..=5),
             wheel_hi_res: wheel_mode.map(|mode| mode.hi_res).unwrap_or(false),
             wheel_inverted: wheel_mode.map(|mode| mode.inverted).unwrap_or(false),
+            reprog_controls: control_summaries,
             ..DeviceSnapshot::default()
         };
         if let Some(descriptor) = descriptor.as_ref() {
@@ -315,6 +363,8 @@ impl Session {
             active_read_only: read_only,
             profiles: Vec::new(),
             audio: None,
+            reprog_controls,
+            reprog_button_sources: HashMap::new(),
         })
     }
 }

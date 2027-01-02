@@ -307,8 +307,13 @@ impl OnboardProfiles {
             len as u8,
         ];
         client.request_feature(FEATURE_ID, FN_MEMORY_ADDR_WRITE, &start)?;
+        // The declared length must be the exact sector size; a 16-byte chunk
+        // that starts inside the final partial block is padded with erased
+        // flash (`0xFF`), never zeros, so bytes past the payload stay unset.
         for chunk in data.chunks(MEMORY_CHUNK_LEN) {
-            client.request_feature(FEATURE_ID, FN_MEMORY_WRITE, chunk)?;
+            let mut block = [0xFFu8; MEMORY_CHUNK_LEN];
+            block[..chunk.len()].copy_from_slice(chunk);
+            client.request_feature(FEATURE_ID, FN_MEMORY_WRITE, &block)?;
         }
         client.request_feature(FEATURE_ID, FN_MEMORY_WRITE_END, &[])?;
         Ok(())
