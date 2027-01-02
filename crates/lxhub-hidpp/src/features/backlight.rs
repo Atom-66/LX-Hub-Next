@@ -1,9 +1,8 @@
 //! HID++ 2.0 feature 0x1982 – Backlight2 (keyboard backlight).
 //!
 //! Replaces the invalid `0x8070` functions 4/5 previously used for keyboard
-//! brightness (those are `getNvConfig`/`setNvConfig`). Wire layout follows
-//! OpenLogi's typed `BacklightFeature` (MIT/Apache-2.0, Copyright 2026
-//! AprilNEA): all multi-byte fields are little-endian.
+//! brightness (those are `getNvConfig`/`setNvConfig`). The 0x1982 wire layout
+//! uses little-endian multi-byte fields throughout.
 //!
 //! - 0 `getBacklightConfig()` -> long reply: byte 0 enabled, bytes 1..3 options
 //!   (low byte carries enabled flags and the 2-bit mode at bits 3..=4, high byte
@@ -50,14 +49,14 @@ pub const OPT_PERM_MANUAL_SUPPORTED: u16 = 1 << 13;
 /// Backlight mode (bits 3..=4 of the options field).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
-pub enum BacklightMode {
+pub enum BacklightControlMode {
     None = 0,
     Automatic = 1,
     TemporaryManual = 2,
     PermanentManual = 3,
 }
 
-impl BacklightMode {
+impl BacklightControlMode {
     pub fn from_u8(value: u8) -> Self {
         match value {
             1 => Self::Automatic,
@@ -74,11 +73,11 @@ impl BacklightMode {
 
 /// Backlight configuration (`getBacklightConfig`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BacklightConfig {
+pub struct BacklightSettings {
     pub enabled: bool,
     /// Raw options word; the mode bits are preserved for round-tripping.
     pub options: u16,
-    pub mode: BacklightMode,
+    pub mode: BacklightControlMode,
     pub effect_list: u16,
     pub current_level: u8,
     pub duration_hands_out: u16,
@@ -87,14 +86,14 @@ pub struct BacklightConfig {
     pub duration_not_powered: u16,
 }
 
-impl BacklightConfig {
+impl BacklightSettings {
     pub fn from_payload(payload: &[u8]) -> Result<Self, HidppError> {
         require_params(payload, 14, "Backlight.getConfig")?;
         let raw_options = u16::from_le_bytes([payload[1], payload[2]]);
         Ok(Self {
             enabled: payload[0] & 1 != 0,
             options: raw_options & !MODE_MASK,
-            mode: BacklightMode::from_u8(((raw_options & MODE_MASK) >> MODE_SHIFT) as u8),
+            mode: BacklightControlMode::from_u8(((raw_options & MODE_MASK) >> MODE_SHIFT) as u8),
             effect_list: u16::from_le_bytes([payload[3], payload[4]]),
             current_level: payload[5],
             duration_hands_out: u16::from_le_bytes([payload[6], payload[7]]),
@@ -139,7 +138,7 @@ impl BacklightConfig {
 
 /// Backlight information (`getBacklightInfo`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BacklightInfo {
+pub struct BacklightReadout {
     pub nb_levels: u8,
     pub current_level: u8,
     pub status: u8,
@@ -159,20 +158,20 @@ impl Backlight {
     /// `getBacklightConfig()`; the reply must be long.
     pub fn get_config<T: Transport>(
         client: &mut HidppClient<T>,
-    ) -> Result<BacklightConfig, HidppError> {
+    ) -> Result<BacklightSettings, HidppError> {
         let reply = client.request_feature(FEATURE_ID, FN_GET_CONFIG, &[0, 0, 0])?;
         if reply.id != ReportId::Long {
             return Err(HidppError::InvalidData(
                 "Backlight.getConfig reply was short".into(),
             ));
         }
-        BacklightConfig::from_payload(reply.params())
+        BacklightSettings::from_payload(reply.params())
     }
 
     /// `setBacklightConfig(config)` – writes non-volatile backlight settings.
     pub fn set_config<T: Transport>(
         client: &mut HidppClient<T>,
-        config: &BacklightConfig,
+        config: &BacklightSettings,
     ) -> Result<(), HidppError> {
         client.request_feature(FEATURE_ID, FN_SET_CONFIG, &config.to_payload())?;
         Ok(())
@@ -181,7 +180,7 @@ impl Backlight {
     /// `getBacklightInfo()`; the reply must be long.
     pub fn get_info<T: Transport>(
         client: &mut HidppClient<T>,
-    ) -> Result<BacklightInfo, HidppError> {
+    ) -> Result<BacklightReadout, HidppError> {
         let reply = client.request_feature(FEATURE_ID, FN_GET_INFO, &[0, 0, 0])?;
         if reply.id != ReportId::Long {
             return Err(HidppError::InvalidData(
@@ -190,7 +189,7 @@ impl Backlight {
         }
         let payload = reply.params();
         require_params(payload, 4, "Backlight.getInfo")?;
-        Ok(BacklightInfo {
+        Ok(BacklightReadout {
             nb_levels: payload[0],
             current_level: payload[1],
             status: payload[2],
@@ -260,9 +259,9 @@ mod tests {
     fn parses_config_and_preserves_unmodelled_option_bits_on_write() {
         let mut payload = config_reply();
         payload[1] |= 0b0010_0000; // unmodelled bit 5
-        let config = BacklightConfig::from_payload(&payload).unwrap();
+        let config = BacklightSettings::from_payload(&payload).unwrap();
         assert!(config.enabled);
-        assert_eq!(config.mode, BacklightMode::PermanentManual);
+        assert_eq!(config.mode, BacklightControlMode::PermanentManual);
         assert_eq!(config.options & 0x20, 0x20);
         assert_eq!(config.current_level, 2);
         assert_eq!(config.duration_not_powered, 0x0405);

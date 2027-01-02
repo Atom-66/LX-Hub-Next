@@ -67,7 +67,7 @@ At least one of `usb_pids`, `wireless_pids` or `receiver_pids` must be non-empty
 
 ## 4. Visual asset packs (real device renders, masks + hotspots)
 
-LX-Hub-Next never invents device artwork or guesses where lights sit. Static bundled packs live in `[visual]`; at runtime the universal asset manager (`crates/lxhub-gui/src/assets.rs`) can additionally load real G HUB device renders and button metadata for the exact model (matched by USB/wireless PID or verified variant alias) from the user's local cache — fetched from the OpenLogi asset mirror or imported from a local G HUB installation — and merges them with the original zone masks declared in `crates/lxhub-gui/assets/lighting-layouts.json`. Cached G HUB assets are never committed or redistributed; see [`device-assets.md`](device-assets.md) for sync/import, cache layout, mask coverage, audit and blockers. Both paths feed one generic renderer (no per-model UI code).
+LX-Hub-Next never invents device artwork or guesses where lights sit. Static bundled packs live in `[visual]`; at runtime the universal asset manager (`crates/lxhub-gui/src/assets.rs`) can additionally load real G HUB device renders and button metadata for the exact model (matched by USB/wireless PID or verified variant alias) from the user's local cache — fetched from the public asset mirror or imported from a local G HUB installation — and merges them with the original zone masks declared in `crates/lxhub-gui/assets/lighting-layouts.json`. Cached G HUB assets are never committed or redistributed; see [`device-assets.md`](device-assets.md) for sync/import, cache layout, mask coverage, audit and blockers. Both paths feed one generic renderer (no per-model UI code).
 
 **Status values**
 

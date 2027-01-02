@@ -1,6 +1,6 @@
 //! Universal device asset manager: licensed photo packs fetched from the
-//! OpenLogi asset mirror or imported from a local G HUB installation into a
-//! per-user cache, plus runtime enrichment of device visuals.
+//! configured public asset mirror or imported from a local G HUB installation
+//! into a per-user cache, plus runtime enrichment of device visuals.
 //!
 //! Logitech G HUB device render packs are NOT redistributed with LX-Hub-Next:
 //! syncing downloads only the files needed for the matched models into
@@ -838,7 +838,7 @@ pub fn sync(models: Option<Vec<String>>, force: bool) -> SyncSummary {
             }
             Ok(bytes)
         };
-        let source_label = format!("OpenLogi asset mirror ({})", base);
+        let source_label = format!("Public asset mirror ({})", base);
         match build_pack(
             &desc,
             depot,

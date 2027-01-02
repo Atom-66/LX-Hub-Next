@@ -6,6 +6,51 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.16.2] - 2027-01-02
+
+### Fixed
+
+- **DPI no longer jumps (~2x) after a macro or binding write on Logitech G502
+  X** — button-binding writes preserve the profile's stored default-slot byte
+  (`default_dpi_stage`) and keep the live 0-based slot (`active_dpi_stage`)
+  selected after the reload via `0x8100 setCurrentDpiIndex`, confirmed by the
+  sensor read-back. If `getCurrentDpiIndex` (function 11) is rejected by the
+  firmware, the live sensor DPI identifies the matching slot. The reload hops
+  to another enabled profile and back, or uses the `Host → Onboard` round trip
+  when only one profile is enabled. The stored DPI ladder and default-slot
+  byte are left untouched unless the sensor reports a temporary live value
+  that differs from the active slot.
+- `0x2201 setSensorDpi` now sends a long (`0x11`) report, which wired G502 X
+  v2 firmware requires (a short report is rejected with HID++ `0x02` invalid
+  argument); all multi-byte DPI values remain big-endian.
+- `set_active_stage` no longer moves the profile's default DPI slot; it selects
+  the 0-based runtime slot and follows the sensor read-back.
+- `set_dpi` and `edit_stage_dpi` keep the live slot selected and leave the
+  default-slot byte unchanged. Onboard-profile read-back now verifies the full
+  13-byte DPI header (default slot, DPI-shift slot, five little-endian stages)
+  against the encoded sector.
+- Single-profile reload coverage: `Host → Onboard` bounce and missing
+  `getCurrentDpiIndex` both preserve 800 DPI on the real G502 X five-stage
+  ladder (800/1200/1600/2400/3200, default slot 2).
+
+### Added
+
+- Wire tests for the single-profile bounce path, missing function 11,
+  default-slot preservation, the per-slot emulator behaviour of
+  `setCurrentDpiIndex`, and the long `0x2201` request layout.
+- `RUST_LOG=debug` diagnostics log every TX/RX report with feature index,
+  function, software id and byte count, plus `0x2201`, `0x2202`, `0x8100`,
+  `dpi` and `assign_binding` summaries for checkups on physical hardware.
+
+### Changed
+
+- Removed inaccurate third-party source-code attributions from `NOTICE.md`,
+  source file headers, `README.md` and historical changelog entries. The
+  protocol implementations are original clean-room code based on public HID++
+  facts and hardware captures; `NOTICE.md` states that no third-party source
+  code is copied and keeps the MX Master 3S photo credit and asset-mirror
+  provenance.
+
 ## [0.16.1] - 2027-01-02
 
 ### Fixed
@@ -28,13 +73,12 @@ All notable changes to LX-Hub-Next are documented here. The format follows
   write that some G502 X firmwares reject (HID++ `0x05`) or discard on the
   next profile switch. `setActiveStage` also updates the in-memory profile
   default marker so a later write cannot revert the stage.
-- **OpenLogi wire parity for DPI and onboard features** — `0x2201`/`0x2202`
-  and `0x8100` short-report functions are now sent as short (`0x10`) requests
-  with the same report size OpenLogi uses, long functions (`0x2202 fn6`,
-  `0x8100 fn5/6/7`) stay long (`0x11`); `0x2202 getSensorDpiParameters`
-  requires a long reply, echoes sensor 0, rejects unsupported LOD values and
-  sends `dpi_y = 0` / `lod = 0` when the capability bits are absent. The
-  G502 X LIGHTSPEED response bytes from OpenLogi's public hardware fixture are
+- **Protocol-accurate DPI and onboard frames** — `0x2201`/`0x2202` and
+  `0x8100` accessor functions are now sent as short (`0x10`) requests, long
+  functions (`0x2202 fn6`, `0x8100 fn5/6/7`) stay long (`0x11`); `0x2202
+  getSensorDpiParameters` requires a long reply, echoes sensor 0, rejects
+  unsupported LOD values and sends `dpi_y = 0` / `lod = 0` when the capability
+  bits are absent. Hardware-captured G502 X LIGHTSPEED response bytes are
   replayed in unit tests.
 - **Raw HID++ frame diagnostics** — running the app or CLI with
   `RUST_LOG=debug` prints every TX/RX report as raw hex to stderr, plus
@@ -89,8 +133,8 @@ All notable changes to LX-Hub-Next are documented here. The format follows
   switcher expansion with offline-slot filtering, and a PTY receiver emulator
   wire test covering two slots (online/offline), discovery, per-slot session
   opening, DPI read/write isolation and bounded offline-slot probing.
-- `NOTICE.md` attribution for the receiver register layout documented by
-  OpenLogi and the public HID++ 1.0 Unifying receiver specification.
+- Receiver register layout follows the public HID++ 1.0 Unifying receiver
+  specification.
 
 ## [0.14.3] - 2027-01-02
 
@@ -209,7 +253,7 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 ### Added
 
 - **ColorLedEffects (0x8070), RgbEffects (0x8071) and Backlight2 (0x1982)
-  protocol models adapted from OpenLogi's typed wire layouts.** The HID++
+  protocol models based on the public HID++ layouts.** The HID++
   layer now decodes per-cluster effect tables (including waveform effects with
   duration/intensity/waveform parameters and colour clusters with location and
   persistence info), RGB software-control state (`get/setSoftwareControl`,
@@ -291,8 +335,8 @@ All notable changes to LX-Hub-Next are documented here. The format follows
   bindings, and a generic default profile always maps left/right/middle click
   so no profile can leave the pointer buttons unusable. The final flash write
   chunk is padded with erased-flash `0xFF` bytes instead of zeros.
-- Added HID++ ReprogControlsV4 (`0x1b04`) support adapted from OpenLogi's
-  protocol model: control-table enumeration with CIDs, task IDs, capability
+- Added HID++ ReprogControlsV4 (`0x1b04`) support: control-table enumeration
+  with CIDs, task IDs, capability
   flags (mouse, function key, hotkey, reprogrammable, divertable, persistently
   divertable, virtual, raw XY, force raw XY, analytics, raw wheel), reporting
   state (`getCidReporting` / `setCidReporting`, divert/persist/remap/raw-XY

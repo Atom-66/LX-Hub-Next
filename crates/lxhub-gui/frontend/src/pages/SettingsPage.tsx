@@ -239,7 +239,7 @@ export function SettingsPage() {
             <SectionTitle
               icon={<Globe size={16} />}
               title={t("Device visuals")}
-              subtitle={t("Real device renders and button metadata cached locally from the OpenLogi asset mirror or imported from a local G HUB installation. Packs stay in the user cache and are never redistributed with LX-Hub-Next.")}
+              subtitle={t("Real device renders and button metadata cached locally from the public asset mirror or imported from a local G HUB installation. Packs stay in the user cache and are never redistributed with LX-Hub-Next.")}
             />
             <div className="flex flex-wrap items-center gap-2">
               <Button

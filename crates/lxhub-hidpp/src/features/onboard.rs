@@ -30,26 +30,26 @@ const MEMORY_CHUNK_LEN: usize = 16;
 
 /// Onboard storage mode (`getMode`/`setMode`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OnboardMode {
+pub enum OnboardOperatingMode {
     Onboard,
     Host,
     Unknown(u8),
 }
 
-impl OnboardMode {
+impl OnboardOperatingMode {
     pub fn from_byte(value: u8) -> Self {
         match value {
-            0x01 => OnboardMode::Onboard,
-            0x02 => OnboardMode::Host,
-            other => OnboardMode::Unknown(other),
+            0x01 => OnboardOperatingMode::Onboard,
+            0x02 => OnboardOperatingMode::Host,
+            other => OnboardOperatingMode::Unknown(other),
         }
     }
 
     pub fn as_byte(self) -> u8 {
         match self {
-            OnboardMode::Onboard => 0x01,
-            OnboardMode::Host => 0x02,
-            OnboardMode::Unknown(other) => other,
+            OnboardOperatingMode::Onboard => 0x01,
+            OnboardOperatingMode::Host => 0x02,
+            OnboardOperatingMode::Unknown(other) => other,
         }
     }
 }
@@ -143,6 +143,10 @@ impl OnboardProfiles {
     pub fn get_desc<T: Transport>(client: &mut HidppClient<T>) -> Result<ProfilesDesc, HidppError> {
         let reply = client.request_feature_short(FEATURE_ID, FN_GET_DESC, &[0, 0, 0])?;
         let params = reply.params();
+        crate::diag::debug_line(
+            "0x8100",
+            &format!("getDesc reply raw={}", crate::diag::hex(params)),
+        );
         require_params(params, 10, "OnboardProfiles.getDesc")?;
         Ok(ProfilesDesc {
             memory_model: params[0],
@@ -158,30 +162,56 @@ impl OnboardProfiles {
         })
     }
 
-    /// `getMode()`.
-    pub fn get_mode<T: Transport>(client: &mut HidppClient<T>) -> Result<OnboardMode, HidppError> {
+    /// `getMode()` (short request).
+    pub fn get_mode<T: Transport>(client: &mut HidppClient<T>) -> Result<OnboardOperatingMode, HidppError> {
         let reply = client.request_feature_short(FEATURE_ID, FN_GET_MODE, &[0, 0, 0])?;
+        crate::diag::debug_line(
+            "0x8100",
+            &format!("getMode reply raw={}", crate::diag::hex(reply.params())),
+        );
         let value = *reply.params().first().ok_or_else(|| {
             HidppError::InvalidData("OnboardProfiles.getMode reply is empty".into())
         })?;
-        Ok(OnboardMode::from_byte(value))
+        Ok(OnboardOperatingMode::from_byte(value))
     }
 
-    /// `setMode(mode)`.
+    /// `setMode(mode)` (short request).
     pub fn set_mode<T: Transport>(
         client: &mut HidppClient<T>,
-        mode: OnboardMode,
+        mode: OnboardOperatingMode,
     ) -> Result<(), HidppError> {
-        client.request_feature_short(FEATURE_ID, FN_SET_MODE, &[mode.as_byte(), 0, 0])?;
+        let params = [mode.as_byte(), 0, 0];
+        crate::diag::debug_line(
+            "0x8100",
+            &format!(
+                "setMode({mode:?}) request payload={}",
+                crate::diag::hex(&params)
+            ),
+        );
+        let reply = client.request_feature_short(FEATURE_ID, FN_SET_MODE, &params)?;
+        crate::diag::debug_line(
+            "0x8100",
+            &format!("setMode reply raw={}", crate::diag::hex(reply.params())),
+        );
         Ok(())
     }
 
-    /// `getCurrentProfile()`.
+    /// `getCurrentProfile()` (short request).
+    ///
+    /// The reply is two bytes: high byte = profile bank (0 for user profiles)
+    /// and low byte = 1-based profile number (0 in host mode).
     pub fn get_current_profile<T: Transport>(
         client: &mut HidppClient<T>,
     ) -> Result<CurrentProfile, HidppError> {
         let reply = client.request_feature_short(FEATURE_ID, FN_GET_CURRENT_PROFILE, &[0, 0, 0])?;
         let params = reply.params();
+        crate::diag::debug_line(
+            "0x8100",
+            &format!(
+                "getCurrentProfile reply raw={}",
+                crate::diag::hex(params)
+            ),
+        );
         require_params(params, 2, "OnboardProfiles.getCurrentProfile")?;
         Ok(CurrentProfile {
             bank: params[0],
@@ -189,31 +219,61 @@ impl OnboardProfiles {
         })
     }
 
-    /// `setCurrentProfile(bank, number)` – echoes the two bytes from `getCurrentProfile()`.
+    /// `setCurrentProfile(bank, number)` (short request).
+    ///
+    /// Sends the same two bytes `getCurrentProfile` returned: bank 0 and a
+    /// 1-based profile number. For user profiles the low byte equals the
+    /// profile's sector address on standard layouts (sectors `0x0001..`).
+    /// Selecting another enabled profile reloads its settings from flash;
+    /// selecting the already-active profile can be a no-op on some firmware.
     pub fn set_current_profile<T: Transport>(
         client: &mut HidppClient<T>,
         profile: CurrentProfile,
     ) -> Result<(), HidppError> {
-        client.request_feature_short(
-            FEATURE_ID,
-            FN_SET_CURRENT_PROFILE,
-            &[profile.bank, profile.number],
-        )?;
+        let params = [profile.bank, profile.number];
+        crate::diag::debug_line(
+            "0x8100",
+            &format!(
+                "setCurrentProfile(bank={}, number={}) request payload={}",
+                profile.bank,
+                profile.number,
+                crate::diag::hex(&params)
+            ),
+        );
+        let reply = client.request_feature_short(FEATURE_ID, FN_SET_CURRENT_PROFILE, &params)?;
+        crate::diag::debug_line(
+            "0x8100",
+            &format!(
+                "setCurrentProfile reply raw={}",
+                crate::diag::hex(reply.params())
+            ),
+        );
         Ok(())
     }
 
-    /// `getCurrentDpiIndex()`.
+    /// `getCurrentDpiIndex()` (short request).
+    ///
+    /// Returns the active DPI slot index of the active profile. The index is
+    /// 0-based (`0..=4`); selecting it with `setCurrentDpiIndex` applies the
+    /// DPI value stored in that slot.
     pub fn get_current_dpi_index<T: Transport>(
         client: &mut HidppClient<T>,
     ) -> Result<u8, HidppError> {
         let reply =
             client.request_feature_short(FEATURE_ID, FN_GET_CURRENT_DPI_INDEX, &[0, 0, 0])?;
+        crate::diag::debug_line(
+            "0x8100",
+            &format!(
+                "getCurrentDpiIndex reply raw={}",
+                crate::diag::hex(reply.params())
+            ),
+        );
         reply.params().first().copied().ok_or_else(|| {
             HidppError::InvalidData("OnboardProfiles.getCurrentDpiIndex reply is empty".into())
         })
     }
 
-    /// `setCurrentDpiIndex(index)`; valid stages are 0..=4 (five onboard DPI stages, 0-based).
+    /// `setCurrentDpiIndex(index)` (short request); 0-based index `0..=4`.
     pub fn set_current_dpi_index<T: Transport>(
         client: &mut HidppClient<T>,
         index: u8,
@@ -223,7 +283,22 @@ impl OnboardProfiles {
                 "DPI stage index {index} is out of range"
             )));
         }
-        client.request_feature_short(FEATURE_ID, FN_SET_CURRENT_DPI_INDEX, &[index, 0, 0])?;
+        let params = [index, 0, 0];
+        crate::diag::debug_line(
+            "0x8100",
+            &format!(
+                "setCurrentDpiIndex(index={index}) request payload={}",
+                crate::diag::hex(&params)
+            ),
+        );
+        let reply = client.request_feature_short(FEATURE_ID, FN_SET_CURRENT_DPI_INDEX, &params)?;
+        crate::diag::debug_line(
+            "0x8100",
+            &format!(
+                "setCurrentDpiIndex reply raw={}",
+                crate::diag::hex(reply.params())
+            ),
+        );
         Ok(())
     }
 
@@ -278,11 +353,25 @@ impl OnboardProfiles {
             ];
             let reply = client.request_feature_long(FEATURE_ID, FN_MEMORY_READ, &params)?;
             let block = reply.params();
+            crate::diag::debug_line(
+                "0x8100",
+                &format!(
+                    "memoryRead sector=0x{sector:04x} offset={read_offset} reply raw={}",
+                    crate::diag::hex(block)
+                ),
+            );
             require_params(block, MEMORY_CHUNK_LEN, "OnboardProfiles.memoryRead")?;
             let start = usize::from(read_offset);
             data[start..start + MEMORY_CHUNK_LEN].copy_from_slice(&block[..MEMORY_CHUNK_LEN]);
             offset += MEMORY_CHUNK_LEN as u16;
         }
+        crate::diag::debug_line(
+            "0x8100",
+            &format!(
+                "readSector sector=0x{sector:04x} size={size} first32={}",
+                crate::diag::hex(&data[..data.len().min(32)])
+            ),
+        );
         Ok(data)
     }
 
@@ -315,16 +404,33 @@ impl OnboardProfiles {
             (len >> 8) as u8,
             len as u8,
         ];
-        client.request_feature_long(FEATURE_ID, FN_MEMORY_ADDR_WRITE, &start)?;
-        // The declared length must be the exact sector size; a 16-byte chunk
-        // that starts inside the final partial block is padded with erased
-        // flash (`0xFF`), never zeros, so bytes past the payload stay unset.
+        let start_reply =
+            client.request_feature_long(FEATURE_ID, FN_MEMORY_ADDR_WRITE, &start)?;
+        crate::diag::debug_line(
+            "0x8100",
+            &format!(
+                "memoryAddrWrite sector=0x{sector:04x} len={len} payload={} reply={}",
+                crate::diag::hex(&start),
+                crate::diag::hex(start_reply.params())
+            ),
+        );
+        // The declared length is the exact sector size; a 16-byte chunk in the
+        // final partial block is padded with erased flash (`0xFF`). Bytes past
+        // the declared length are discarded by the device.
         for chunk in data.chunks(MEMORY_CHUNK_LEN) {
             let mut block = [0xFFu8; MEMORY_CHUNK_LEN];
             block[..chunk.len()].copy_from_slice(chunk);
             client.request_feature_long(FEATURE_ID, FN_MEMORY_WRITE, &block)?;
         }
-        client.request_feature_short(FEATURE_ID, FN_MEMORY_WRITE_END, &[0, 0, 0])?;
+        let end_reply = client.request_feature_short(FEATURE_ID, FN_MEMORY_WRITE_END, &[0, 0, 0])?;
+        crate::diag::debug_line(
+            "0x8100",
+            &format!(
+                "writeSector sector=0x{sector:04x} chunks={} writeEnd reply={}",
+                data.chunks(MEMORY_CHUNK_LEN).len(),
+                crate::diag::hex(end_reply.params())
+            ),
+        );
         Ok(())
     }
 }

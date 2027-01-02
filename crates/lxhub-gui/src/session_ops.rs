@@ -7,13 +7,13 @@ use lxhub_core::{
 };
 use lxhub_hidpp::features::hi_res_wheel::HiResWheelMode;
 use lxhub_hidpp::features::onboard::{
-    CurrentProfile, OnboardMode, OnboardProfiles, ProfileDirectoryEntry,
+    CurrentProfile, OnboardOperatingMode, OnboardProfiles, ProfileDirectoryEntry,
 };
 use lxhub_hidpp::features::reprog_controls::{
     CID_BACK, CID_BACK_GENERIC, CID_BACK_MULTIPLATFORM, CID_BACK_MULTIPLATFORM_ALT, CID_FORWARD,
     CID_FORWARD_MULTIPLATFORM, CID_LEFT, CID_MIDDLE, CID_MUTE, CID_NEXT_TRACK, CID_PLAY_PAUSE,
     CID_PREVIOUS_TRACK, CID_RIGHT, CID_TILT_LEFT, CID_TILT_RIGHT, CID_VOLUME_DOWN, CID_VOLUME_UP,
-    CidReportingChange, ControlId,
+    ReportingChange, ControlNumber,
 };
 use lxhub_hidpp::features::smart_shift::{SmartShiftMode, SmartShiftState};
 use lxhub_hidpp::profiles::manage;
@@ -23,6 +23,17 @@ use crate::actions::token_to_action;
 use crate::macro_bindings::{MacroBindingEntry, MacroBindingStore};
 use crate::session::Session;
 use crate::session_probe::profile_name;
+
+/// Live DPI state captured before a profile or binding write.
+///
+/// `sensor_dpi` is the value read from `0x2201`/`0x2202`; `active_stage` is
+/// the 0-based slot index reported by `0x8100` function 11. Both are optional
+/// because firmware may reject a query in host mode or while waking.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct RuntimeDpi {
+    pub sensor_dpi: Option<u16>,
+    pub active_stage: Option<u8>,
+}
 
 impl Session {
     /// Returns the HID++ handle, or a user-facing error for devices that expose
@@ -93,7 +104,7 @@ impl Session {
     /// Writes DPI to sensor 0 and confirms it with a read-back. A single
     /// re-write is retried when the firmware acknowledged but kept the old
     /// value (for example while waking from a low-power state). A missing
-    /// read-back leaves the acknowledged write standing, like OpenLogi.
+    /// read-back leaves the acknowledged write standing.
     pub(crate) fn set_sensor_dpi_verified(&mut self, dpi: u16) -> Result<u16, String> {
         self.write_sensor_dpi(dpi)?;
         let Some(actual) = self.read_sensor_dpi() else {
@@ -114,80 +125,112 @@ impl Session {
 
     /// Reads the live sensor DPI and the hardware active DPI-stage index.
     ///
-    /// `0x8100 fn11 getCurrentDpiIndex` returns a 0-based index into the five
-    /// DPI slots (libratbag/LibreHub verified on G502 X). It only works in
-    /// onboard mode; in host mode the read fails and the caller falls back to
-    /// the profile's default stage index.
-    fn capture_live_dpi(&mut self) -> (Option<u16>, Option<u8>) {
-        let dpi = self.read_sensor_dpi();
-        let stage = self
+    /// `0x8100` function 11 returns a 0-based index into the active profile's
+    /// five DPI slots (`0..=4`). On some firmware it only answers in onboard
+    /// mode; when it fails the caller falls back to the profile's default slot
+    /// marker.
+    pub(crate) fn capture_runtime_dpi(&mut self) -> RuntimeDpi {
+        let sensor_dpi = self.read_sensor_dpi();
+        let active_stage = self
             .hidpp()
             .ok()
             .and_then(|device| OnboardProfiles::get_current_dpi_index(device.client_mut()).ok());
+        let runtime = RuntimeDpi {
+            sensor_dpi,
+            active_stage,
+        };
         lxhub_hidpp::diag::debug_line(
             "dpi",
             &format!(
-                "capture_live_dpi: sensor={:?} stage={:?} snapshot_dpi={} snapshot_stage={}",
-                dpi, stage, self.snapshot.current_dpi, self.snapshot.active_stage
+                "capture_runtime_dpi: sensor={:?} active_stage={:?} snapshot_dpi={} snapshot_stage={}",
+                runtime.sensor_dpi,
+                runtime.active_stage,
+                self.snapshot.current_dpi,
+                self.snapshot.active_stage
             ),
         );
-        (dpi, stage)
+        runtime
     }
 
-    /// Resolves the DPI stage index the mouse is currently on.
+    /// Resolves the active DPI stage to use for a write or restore.
     ///
-    /// Priority: the live `0x8100 getCurrentDpiIndex` (0-based), then the
-    /// profile's default marker, then `active_dpi`. Never produces an index
-    /// beyond the ladder length.
-    fn resolve_stage_index(&self, profile: &Profile, live: (Option<u16>, Option<u8>)) -> usize {
+    /// Priority: the live `0x8100` function 11 index (0-based), then a slot
+    /// whose stored DPI equals the live sensor reading (covers firmware whose
+    /// function 11 fails on wired devices), then the profile's default-slot
+    /// marker, then `profile.active_dpi`, clamped to the ladder length.
+    fn resolve_stage_index(&self, profile: &Profile, runtime: RuntimeDpi) -> usize {
         if profile.dpi_levels.is_empty() {
             return 0;
         }
         let last = profile.dpi_levels.len() - 1;
-        live.1
+        runtime
+            .active_stage
             .map(usize::from)
             .filter(|index| *index <= last)
+            .or_else(|| {
+                runtime.sensor_dpi.and_then(|dpi| {
+                    profile
+                        .dpi_levels
+                        .iter()
+                        .position(|level| level.x == dpi)
+                })
+            })
             .or_else(|| profile.dpi_levels.iter().position(|level| level.is_default))
             .unwrap_or_else(|| usize::from(profile.active_dpi).min(last))
     }
 
-    /// Merges the live sensor DPI and active stage index into `profile` before
-    /// the sector is encoded, so writing a button binding never stores stale
-    /// DPI stages or changes the active stage behind the user's back.
-    fn apply_live_dpi_to_profile(&self, profile: &mut Profile, live: (Option<u16>, Option<u8>)) {
+    /// Keeps the live sensor DPI in the active slot without changing the
+    /// profile's default-slot pointer.
+    ///
+    /// A button-binding edit must never move `default_dpi_stage` (sector byte
+    /// 1): that byte decides which slot a later profile switch loads. Only the
+    /// active slot's value is refreshed when the sensor reports a different
+    /// live value, so selecting that slot after the reload reproduces the
+    /// sensitivity the user had before the edit. If the sensor value already
+    /// matches the stored slot, the sector DPI bytes stay unchanged.
+    fn preserve_live_dpi_in_profile(&self, profile: &mut Profile, runtime: RuntimeDpi) {
         if profile.dpi_levels.is_empty() {
             return;
         }
-        let index = self.resolve_stage_index(profile, live);
-        let dpi = live.0.unwrap_or_else(|| profile.dpi_levels[index].x);
-        for (position, level) in profile.dpi_levels.iter_mut().enumerate() {
-            level.is_default = position == index;
-            if position == index {
-                level.x = dpi;
-                level.y = dpi;
-            }
+        let index = self.resolve_stage_index(profile, runtime);
+        let Some(dpi) = runtime.sensor_dpi else {
+            return;
+        };
+        let previous = profile.dpi_levels.get(index).map(|level| level.x);
+        if previous.is_some_and(|value| value != dpi) {
+            let default_slot = profile.dpi_levels.iter().position(|level| level.is_default);
+            lxhub_hidpp::diag::debug_line(
+                "dpi",
+                &format!(
+                    "preserve_live_dpi_in_profile: slot {index} {} -> {dpi} DPI (default slot stays {default_slot:?})",
+                    previous.unwrap_or(0)
+                ),
+            );
+            let level = &mut profile.dpi_levels[index];
+            level.x = dpi;
+            level.y = dpi;
         }
-        profile.active_dpi = index as u8;
     }
 
-    /// Restores the DPI stage index and confirms the sensor runs `target`.
+    /// Selects the runtime DPI stage and confirms the sensor reports the slot's
+    /// value.
     ///
-    /// The firmware applies a profile's DPI from the flashed sector when the
-    /// profile is re-selected, so an already-matching sensor read is accepted
-    /// without issuing a temporary `0x2201`/`0x2202` write (some G502 X
-    /// firmwares reject `0x2202` writes in onboard mode with HID++ `0x05`).
-    /// Only when the read-back differs is the OpenLogi write-and-verify path
-    /// attempted.
+    /// The profile reload applies the default slot first; this immediately
+    /// selects the 0-based active slot with `0x8100` function 12 so a binding
+    /// write cannot leave the mouse on the profile's default DPI. A temporary
+    /// `0x2201`/`0x2202` write is only attempted when selecting the slot is not
+    /// enough. The profile's default-slot marker and `active_dpi` are never
+    /// changed here.
     pub(crate) fn sync_runtime_dpi(
         &mut self,
         profile: &Profile,
-        live: (Option<u16>, Option<u8>),
+        runtime: RuntimeDpi,
     ) -> Result<(u16, usize), String> {
-        let index = self.resolve_stage_index(profile, live);
+        let index = self.resolve_stage_index(profile, runtime);
         let Some(level) = profile.dpi_levels.get(index).copied() else {
             return Ok((self.snapshot.current_dpi, index));
         };
-        let target = live.0.unwrap_or(level.x);
+        let target = level.x;
         if self.snapshot.has_onboard_profiles
             && let Err(err) =
                 OnboardProfiles::set_current_dpi_index(self.hidpp()?.client_mut(), index as u8)
@@ -210,14 +253,15 @@ impl Session {
             match self.set_sensor_dpi_verified(target) {
                 Ok(value) => value,
                 Err(err) => {
-                    // On G502 X onboard mode the live write may be refused
-                    // (HID++ 0x05); the profile we just re-selected should
-                    // already have applied the value, so re-check once.
+                    // In onboard mode a G502 X refuses temporary sensor
+                    // writes (HID++ invalid argument); the selected profile
+                    // slot should still apply, so re-read once.
                     if self.read_sensor_dpi() == Some(target) {
                         target
                     } else {
                         return Err(format!(
-                            "restoring {target} DPI at stage {index} failed (sensor reported {read:?}): {err}"
+                            "DPI stayed at {:?} instead of {target} after selecting slot {index}: {err}",
+                            read
                         ));
                     }
                 }
@@ -225,14 +269,14 @@ impl Session {
         };
         if confirmed != target {
             return Err(format!(
-                "the mouse reports {confirmed} DPI after restoring {target} DPI at stage {index}"
+                "the mouse reports {confirmed} DPI after selecting slot {index} (expected {target})"
             ));
         }
         lxhub_hidpp::diag::debug_line(
             "dpi",
             &format!(
-                "sync_runtime_dpi: stage={index} target={target} confirmed={confirmed} (profile stage decoded as {})",
-                level.x
+                "sync_runtime_dpi: slot={index} target={target} confirmed={confirmed} default_slot={:?}",
+                profile.dpi_levels.iter().position(|level| level.is_default)
             ),
         );
         self.snapshot.current_dpi = confirmed;
@@ -241,28 +285,22 @@ impl Session {
         Ok((confirmed, index))
     }
 
-    /// Restores the exact DPI and stage index read before an onboard reload and
-    /// updates the snapshot from the read-back value.
-    fn restore_runtime_dpi(
-        &mut self,
-        profile: &Profile,
-        live: (Option<u16>, Option<u8>),
-    ) -> Result<(), String> {
+    /// Restores the captured DPI state after an onboard-profile reload.
+    fn restore_runtime_dpi(&mut self, profile: &Profile, runtime: RuntimeDpi) -> Result<(), String> {
         if !self.snapshot.has_dpi || profile.dpi_levels.is_empty() {
             return Ok(());
         }
-        self.sync_runtime_dpi(profile, live).map(|_| ())
+        self.sync_runtime_dpi(profile, runtime).map(|_| ())
     }
 
     /// Makes the firmware re-read the active profile sector and select `slot`.
     ///
     /// Writing flash alone does not apply changes on a mouse that was left in
-    /// host mode, and re-selecting the already-active profile is a no-op on
-    /// some firmwares. The verified G HUB/libratbag reload is therefore:
-    /// ensure onboard mode, hop to another enabled user slot and straight back
-    /// when one exists, otherwise bounce `Host → Onboard`, then select `slot`.
-    /// A `Host → Onboard` bounce is only used when no other enabled slot exists
-    /// because it reloads the profile's default DPI stage.
+    /// host mode, and selecting the already-active profile is a no-op on some
+    /// firmwares. The reload therefore ensures onboard mode, hops to another
+    /// enabled user slot and straight back when one exists, otherwise bounces
+    /// `Host → Onboard`, then selects `slot`. The bounce reloads the profile's
+    /// default DPI slot, so callers re-select the runtime slot afterwards.
     pub(crate) fn reload_onboard_profile_at(&mut self, slot: u8) -> Result<(), String> {
         if !self.snapshot.has_onboard_profiles {
             return Ok(());
@@ -288,8 +326,8 @@ impl Session {
                 "reload profile slot={slot} number={number} mode={mode:?} other_slot={other_slot:?}"
             ),
         );
-        if !matches!(mode, Some(OnboardMode::Onboard)) {
-            OnboardProfiles::set_mode(client, OnboardMode::Onboard).map_err(|err| {
+        if !matches!(mode, Some(OnboardOperatingMode::Onboard)) {
+            OnboardProfiles::set_mode(client, OnboardOperatingMode::Onboard).map_err(|err| {
                 format!("failed to select onboard mode (HID++ 0x8100 setMode): {err}")
             })?;
             OnboardProfiles::set_current_profile(client, CurrentProfile { bank: 0, number })
@@ -319,10 +357,10 @@ impl Session {
                     )
                 })?;
         } else {
-            OnboardProfiles::set_mode(client, OnboardMode::Host).map_err(|err| {
+            OnboardProfiles::set_mode(client, OnboardOperatingMode::Host).map_err(|err| {
                 format!("failed to leave onboard mode for a profile reload (HID++ 0x8100 setMode): {err}")
             })?;
-            OnboardProfiles::set_mode(client, OnboardMode::Onboard).map_err(|err| {
+            OnboardProfiles::set_mode(client, OnboardOperatingMode::Onboard).map_err(|err| {
                 format!("failed to select onboard mode (HID++ 0x8100 setMode): {err}")
             })?;
             OnboardProfiles::set_current_profile(client, CurrentProfile { bank: 0, number })
@@ -338,7 +376,11 @@ impl Session {
     /// Seeds a writable user profile from the loaded factory profile and writes
     /// a sealed directory, so the first button edit on a fresh mouse (or one
     /// whose directory was never written) succeeds instead of refusing writes.
-    fn migrate_profile_to_writable(&mut self) -> Result<(), String> {
+    ///
+    /// The captured runtime DPI is kept in the active slot before the profile
+    /// is written and restored after the reload, so the migration itself never
+    /// changes sensitivity.
+    fn migrate_profile_to_writable(&mut self, runtime: RuntimeDpi) -> Result<(), String> {
         if !self.snapshot.has_onboard_profiles {
             return Err("this device exposes no onboard profile memory".into());
         }
@@ -360,6 +402,7 @@ impl Session {
         if profile.name.trim().is_empty() {
             profile.name = "Profile 1".into();
         }
+        self.preserve_live_dpi_in_profile(&mut profile, runtime);
         let sector = 1u16;
         let entries = vec![ProfileDirectoryEntry {
             sector_id: sector,
@@ -389,12 +432,17 @@ impl Session {
         self.snapshot.gshift_buttons = profile.gshift_buttons.clone();
         self.snapshot.dpi_stages = profile.dpi_levels.clone();
         self.reload_onboard_profile_at(0)?;
+        self.restore_runtime_dpi(&profile, runtime)?;
         Ok(())
     }
 
     /// Ensures the session has a writable onboard profile, migrating from a
     /// read-only factory profile when needed.
-    pub(crate) fn prepare_writable_profile(&mut self, action: &str) -> Result<(), String> {
+    pub(crate) fn prepare_writable_profile(
+        &mut self,
+        action: &str,
+        runtime: RuntimeDpi,
+    ) -> Result<(), String> {
         if !self.snapshot.has_onboard_profiles {
             return Err(format!(
                 "this device exposes no onboard profile memory; {action} was not written"
@@ -407,7 +455,7 @@ impl Session {
             ));
         }
         if self.active_read_only || self.active_sector.is_none() || self.active_profile.is_none() {
-            self.migrate_profile_to_writable()?;
+            self.migrate_profile_to_writable(runtime)?;
         }
         self.ensure_writable(action)
     }
@@ -527,32 +575,36 @@ impl Session {
                 )
             })?;
             let mismatches = Self::binding_mismatches(profile, &readback, &raw);
-            let mut dpi_mismatch = None;
-            if !profile.dpi_levels.is_empty() {
-                let requested_index = profile
-                    .dpi_levels
-                    .iter()
-                    .position(|level| level.is_default)
-                    .unwrap_or_else(|| {
-                        usize::from(profile.active_dpi)
-                            .min(profile.dpi_levels.len().saturating_sub(1))
-                    });
-                let requested_dpi = profile
-                    .dpi_levels
-                    .get(requested_index)
-                    .map(|level| level.x)
-                    .unwrap_or(0);
-                let stored_index = usize::from(raw.get(1).copied().unwrap_or(0xFF));
-                let stored_dpi = raw
-                    .get(3 + stored_index * 2..5 + stored_index * 2)
-                    .map(|b| u16::from_le_bytes([b[0], b[1]]));
-                if stored_index != requested_index || stored_dpi != Some(requested_dpi) {
-                    dpi_mismatch = Some(format!(
-                        "active DPI stage mismatch: requested stage {requested_index} ({} DPI), mouse stored stage {stored_index} ({:?} DPI)",
-                        requested_dpi, stored_dpi
-                    ));
-                }
-            }
+            let expected_sector = lxhub_hidpp::profiles::encode_profile(format, profile, size)
+                .map_err(|err| {
+                    format!(
+                        "onboard profile encode failed before readback (format {format}, sector 0x{sector:04x}): {err}"
+                    )
+                })?;
+            let dpi_bytes_requested = expected_sector.get(1..13).unwrap_or(&[]);
+            let dpi_bytes_stored = raw.get(1..13).unwrap_or(&[]);
+            let dpi_mismatch = (dpi_bytes_requested != dpi_bytes_stored).then(|| {
+                let slot_of = |bytes: &[u8]| usize::from(bytes.first().copied().unwrap_or(0xFF));
+                format!(
+                    "DPI table mismatch: requested default_slot={} stages[{}] bytes {}, mouse stored default_slot={} stages[{}] bytes {}",
+                    slot_of(dpi_bytes_requested),
+                    profile
+                        .dpi_levels
+                        .iter()
+                        .map(|level| level.x.to_string())
+                        .collect::<Vec<_>>()
+                        .join("/"),
+                    lxhub_hidpp::diag::hex(dpi_bytes_requested),
+                    slot_of(dpi_bytes_stored),
+                    readback
+                        .dpi_levels
+                        .iter()
+                        .map(|level| level.x.to_string())
+                        .collect::<Vec<_>>()
+                        .join("/"),
+                    lxhub_hidpp::diag::hex(dpi_bytes_stored)
+                )
+            });
             if !mismatches.is_empty() || dpi_mismatch.is_some() {
                 let mut problems = mismatches;
                 if let Some(problem) = dpi_mismatch {
@@ -566,6 +618,20 @@ impl Session {
                 eprintln!("LX-Hub-Next: {message}");
                 return Err(message);
             }
+            lxhub_hidpp::diag::debug_line(
+                "0x8100",
+                &format!(
+                    "profile write verified: format={format} sector=0x{sector:04x} slot={} default_dpi_slot={} dpi_stages={:?} raw_dpi_bytes={}",
+                    slot.saturating_add(1),
+                    usize::from(raw.get(1).copied().unwrap_or(0xFF)),
+                    readback
+                        .dpi_levels
+                        .iter()
+                        .map(|level| level.x)
+                        .collect::<Vec<_>>(),
+                    lxhub_hidpp::diag::hex(raw.get(1..13).unwrap_or(&[]))
+                ),
+            );
         }
         self.reload_onboard_profile_at(slot)?;
         Ok(())
@@ -576,14 +642,15 @@ impl Session {
     }
 
     /// Sets and confirms sensor DPI, then stores the confirmed value in the
-    /// active onboard profile stage so profile switches and restarts keep it.
+    /// active onboard profile slot so profile switches and restarts keep it.
     ///
-    /// Onboard-profile mice (G502 X family, 0x8100 format 1–5) get the value
-    /// written into the profile's active DPI slot and reloaded from flash, the
-    /// same path G HUB and libratbag use. That avoids a temporary
-    /// `0x2201`/`0x2202` write that G502 X firmware refuses in onboard mode
-    /// (HID++ 0x05) or that the next profile load would overwrite. Devices
-    /// without a writable profile use the OpenLogi write-and-verify path.
+    /// Onboard-profile mice get the value written into the active DPI slot and
+    /// reloaded from flash, the same path used by vendor software. That avoids
+    /// a temporary `0x2201`/`0x2202` write that G502 X firmware refuses in
+    /// onboard mode (HID++ 0x05) or that the next profile load would overwrite.
+    /// The default-slot byte (byte 1 of the sector) is not moved; only the slot
+    /// the mouse is currently running in is edited, then re-selected after the
+    /// reload. Devices without a writable profile use the sensor write path.
     pub fn set_dpi_confirmed(&mut self, dpi: u16) -> Result<u16, String> {
         if !self.snapshot.has_dpi {
             return Err("this device has no adjustable DPI control".into());
@@ -596,8 +663,8 @@ impl Session {
             self.snapshot.current_dpi = confirmed;
             return Ok(confirmed);
         }
-        let live = self.capture_live_dpi();
-        self.prepare_writable_profile("DPI change")?;
+        let runtime = self.capture_runtime_dpi();
+        self.prepare_writable_profile("DPI change", runtime)?;
         let profile = self
             .active_profile
             .clone()
@@ -607,20 +674,22 @@ impl Session {
             self.snapshot.current_dpi = confirmed;
             return Ok(confirmed);
         }
-        let stage = self.resolve_stage_index(&profile, live);
+        let stage = self.resolve_stage_index(&profile, runtime);
         let mut updated = profile;
-        for (index, level) in updated.dpi_levels.iter_mut().enumerate() {
-            level.is_default = index == stage;
-            if index == stage {
-                level.x = target;
-                level.y = target;
-            }
-        }
-        updated.active_dpi = stage as u8;
+        let level = updated
+            .dpi_levels
+            .get_mut(stage)
+            .ok_or("invalid DPI stage")?;
+        level.x = target;
+        level.y = target;
         lxhub_hidpp::diag::debug_line(
             "dpi",
             &format!(
-                "set_dpi_confirmed: requested={dpi} target={target} live={live:?} stage={stage} stages={:?}",
+                "set_dpi_confirmed: requested={dpi} target={target} runtime={runtime:?} slot={stage} default_slot={:?} stages={:?}",
+                updated
+                    .dpi_levels
+                    .iter()
+                    .position(|level| level.is_default),
                 updated
                     .dpi_levels
                     .iter()
@@ -630,8 +699,13 @@ impl Session {
         );
         self.write_active_profile_and_reload(&updated)?;
         self.active_profile = Some(updated.clone());
-        let (confirmed, confirmed_stage) =
-            self.sync_runtime_dpi(&updated, (Some(target), Some(stage as u8)))?;
+        let (confirmed, confirmed_stage) = self.sync_runtime_dpi(
+            &updated,
+            RuntimeDpi {
+                sensor_dpi: Some(target),
+                active_stage: Some(stage as u8),
+            },
+        )?;
         lxhub_hidpp::diag::debug_line(
             "dpi",
             &format!(
@@ -642,6 +716,9 @@ impl Session {
         Ok(confirmed)
     }
 
+    /// Selects a 0-based DPI slot on the mouse without modifying the profile's
+    /// stored default-slot byte. The snapshot follows the value the sensor
+    /// actually reports.
     pub fn set_active_stage(&mut self, index: u8) -> Result<(), String> {
         let profile = self.active_profile.clone();
         let level = profile
@@ -653,30 +730,36 @@ impl Session {
                 return Err("invalid DPI stage".into());
             }
         }
-        // Update the in-memory profile markers first so a later profile write
-        // cannot silently move the active stage back to the old default.
-        if let Some(profile) = self.active_profile.as_mut() {
-            for (position, stage) in profile.dpi_levels.iter_mut().enumerate() {
-                stage.is_default = position == usize::from(index);
-            }
-            profile.active_dpi = index;
-        }
         if self.snapshot.has_onboard_profiles {
             OnboardProfiles::set_current_dpi_index(self.hidpp()?.client_mut(), index)
                 .map_err(|err| err.to_string())?;
         }
+        let reported = if self.snapshot.has_dpi {
+            self.read_sensor_dpi()
+        } else {
+            None
+        };
+        let value = reported.or_else(|| level.map(|level| level.x));
+        lxhub_hidpp::diag::debug_line(
+            "dpi",
+            &format!(
+                "set_active_stage(index={index}) sensor_dpi={reported:?} profile_level={:?}",
+                level.map(|level| level.x)
+            ),
+        );
         self.snapshot.active_stage = index;
-        if let (Some(profile), Some(level)) = (profile.as_ref(), level) {
-            let _ = self.sync_runtime_dpi(profile, (Some(level.x), Some(index)))?;
-        }
-        if let Some(profile) = self.active_profile.as_ref() {
-            self.snapshot.dpi_stages = profile.dpi_levels.clone();
+        if let Some(value) = value {
+            self.snapshot.current_dpi = value;
         }
         Ok(())
     }
 
+    /// Edits one stored DPI slot and reloads the profile, then re-selects the
+    /// live slot that was active before the edit. Editing the active slot
+    /// applies the new value; editing any other slot leaves live DPI alone.
     pub fn edit_stage_dpi(&mut self, stage: u8, dpi: u16) -> Result<(), String> {
-        self.prepare_writable_profile("DPI stage")?;
+        let runtime = self.capture_runtime_dpi();
+        self.prepare_writable_profile("DPI stage", runtime)?;
         let dpi = self.round_to_supported_dpi(dpi);
         let profile = self
             .active_profile
@@ -689,21 +772,24 @@ impl Session {
         level.x = dpi;
         level.y = dpi;
         let to_write = profile.clone();
+        lxhub_hidpp::diag::debug_line(
+            "dpi",
+            &format!(
+                "edit_stage_dpi(stage={stage}, dpi={dpi}) runtime={runtime:?} default_slot={:?} stages={:?}",
+                to_write
+                    .dpi_levels
+                    .iter()
+                    .position(|level| level.is_default),
+                to_write
+                    .dpi_levels
+                    .iter()
+                    .map(|level| level.x)
+                    .collect::<Vec<_>>()
+            ),
+        );
         self.write_active_profile_and_reload(&to_write)?;
-        let active = to_write
-            .dpi_levels
-            .iter()
-            .position(|level| level.is_default)
-            .unwrap_or_else(|| {
-                usize::from(to_write.active_dpi).min(to_write.dpi_levels.len().saturating_sub(1))
-            });
-        let target_dpi = to_write
-            .dpi_levels
-            .get(active)
-            .map(|level| level.x)
-            .unwrap_or(dpi);
         self.active_profile = Some(to_write.clone());
-        let _ = self.sync_runtime_dpi(&to_write, (Some(target_dpi), Some(active as u8)))?;
+        let _ = self.sync_runtime_dpi(&to_write, runtime)?;
         Ok(())
     }
 
@@ -795,32 +881,15 @@ impl Session {
                 self.snapshot.active_profile_slot,
             );
         }
-        let live_dpi = self.capture_live_dpi();
+        let runtime_dpi = self.capture_runtime_dpi();
         lxhub_hidpp::diag::debug_line(
             "assign_binding",
             &format!(
-                "button={button} layer={layer} action={action:?} live_dpi={live_dpi:?} slot={} format={}",
+                "button={button} layer={layer} action={action:?} runtime_dpi={runtime_dpi:?} slot={} format={}",
                 self.snapshot.active_profile_slot, self.profile_format
             ),
         );
-        self.prepare_writable_profile("button binding")?;
-        if self.snapshot.has_onboard_profiles {
-            let current = self.active_profile.clone();
-            if let Some(profile) = current
-                && self.snapshot.has_dpi
-            {
-                // A factory→user migration reloads the onboard profile and can
-                // change the live sensor DPI; put the captured value back
-                // before the binding is written. Best-effort: the profile
-                // rewrite below stores live_dpi explicitly and re-syncs it.
-                if let Err(err) = self.restore_runtime_dpi(&profile, live_dpi) {
-                    lxhub_hidpp::diag::debug_line(
-                        "assign_binding",
-                        &format!("pre-write DPI restore skipped: {err}"),
-                    );
-                }
-            }
-        }
+        self.prepare_writable_profile("button binding", runtime_dpi)?;
         let profile_slot = self.snapshot.active_profile_slot;
         let mut store = MacroBindingStore::load_default();
         let macro_id = match &action {
@@ -855,11 +924,11 @@ impl Session {
         }
         assignments.sort_by_key(|assignment| assignment.button);
         let mut to_write = profile.clone();
-        self.apply_live_dpi_to_profile(&mut to_write, live_dpi);
+        self.preserve_live_dpi_in_profile(&mut to_write, runtime_dpi);
         lxhub_hidpp::diag::debug_line(
             "assign_binding",
             &format!(
-                "writing profile: active_dpi={} default_stage={:?} stages={:?}",
+                "writing profile: active_dpi={} default_stage={:?} stages={:?} runtime_dpi={runtime_dpi:?}",
                 to_write.active_dpi,
                 to_write
                     .dpi_levels
@@ -877,7 +946,10 @@ impl Session {
             return Err(err);
         }
         self.active_profile = Some(to_write.clone());
-        self.restore_runtime_dpi(&to_write, live_dpi)?;
+        // Re-select the live 0-based stage after the reload; the profile's
+        // default-slot byte was left untouched so a later profile switch still
+        // lands where the user configured it.
+        self.restore_runtime_dpi(&to_write, runtime_dpi)?;
         lxhub_hidpp::diag::debug_line(
             "assign_binding",
             &format!(
@@ -953,7 +1025,7 @@ impl Session {
         self.hidpp()?
             .set_reprog_control_reporting(
                 source,
-                CidReportingChange {
+                ReportingChange {
                     remap: Some(target),
                     ..Default::default()
                 },
@@ -991,7 +1063,7 @@ impl Session {
         Ok(())
     }
 
-    fn find_reprog_cid(&self, candidates: &[ControlId]) -> Option<ControlId> {
+    fn find_reprog_cid(&self, candidates: &[ControlNumber]) -> Option<ControlNumber> {
         candidates.iter().copied().find(|cid| {
             self.reprog_controls
                 .iter()
@@ -1116,13 +1188,15 @@ impl Session {
         self.snapshot.buttons = profile.buttons.clone();
         self.snapshot.gshift_buttons = profile.gshift_buttons.clone();
         self.snapshot.active_profile_name = profile_name(&profile, slot);
-        // The device switches profiles on its own too; resync the live sensor
-        // stage so the DPI readout does not drift from the active profile.
-        let target = profile
-            .dpi_levels
-            .get(usize::from(profile.active_dpi))
-            .map(|level| level.x);
-        let _ = self.sync_runtime_dpi(&profile, (target, Some(profile.active_dpi)))?;
+        // The device switches profiles on its own too; read the live sensor
+        // and sync the snapshot to the slot the firmware actually selected.
+        let _ = self.sync_runtime_dpi(
+            &profile,
+            RuntimeDpi {
+                sensor_dpi: None,
+                active_stage: None,
+            },
+        )?;
         Ok(())
     }
 
@@ -1292,7 +1366,7 @@ impl Session {
 /// Control-ID candidates for the actions `0x1b04 setCidReporting` can remap
 /// natively. Keyboard shortcuts and macros have no control ID and require an
 /// onboard profile table instead.
-fn action_to_reprog_cids(action: &ButtonAction) -> Vec<ControlId> {
+fn action_to_reprog_cids(action: &ButtonAction) -> Vec<ControlNumber> {
     match action {
         ButtonAction::Mouse(mouse) => match mouse {
             MouseAction::Left => vec![CID_LEFT],

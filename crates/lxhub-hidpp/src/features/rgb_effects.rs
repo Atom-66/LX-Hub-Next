@@ -2,8 +2,8 @@
 //!
 //! Modern per-cluster RGB effect engine (successor to `ColorLedEffects` 0x8070)
 //! used by the G502 X PLUS and newer Logitech G mice and keyboards. The wire
-//! layout was cross-checked against OpenLogi's typed `RgbEffects` feature
-//! (MIT/Apache-2.0, Copyright 2026 AprilNEA):
+//! layout follows the public HID++ 0x8071 layout (multi-byte fields are
+//! big-endian unless noted):
 //!
 //! - 0 `getInfo` is polymorphic on its parameters:
 //!   - `[0xFF, 0xFF, 0x00]` device info -> byte 2 = cluster count, bytes 3..5 =

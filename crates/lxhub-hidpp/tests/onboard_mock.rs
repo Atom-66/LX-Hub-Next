@@ -1,7 +1,7 @@
 //! Integration tests for onboard memory transactions and onboard-profile
 //! control functions over a mock transport.
 
-use lxhub_hidpp::features::onboard::{CurrentProfile, OnboardMode, OnboardProfiles};
+use lxhub_hidpp::features::onboard::{CurrentProfile, OnboardOperatingMode, OnboardProfiles};
 use lxhub_hidpp::framing::Report;
 use lxhub_hidpp::{DEVICE_INDEX_DIRECT, HidppClient, HidppError, MockTransport, crc16};
 
@@ -86,9 +86,9 @@ fn onboard_desc_modes_profiles_and_dpi_index() {
 
     assert_eq!(
         OnboardProfiles::get_mode(&mut client).unwrap(),
-        OnboardMode::Onboard
+        OnboardOperatingMode::Onboard
     );
-    OnboardProfiles::set_mode(&mut client, OnboardMode::Host).unwrap();
+    OnboardProfiles::set_mode(&mut client, OnboardOperatingMode::Host).unwrap();
     assert_eq!(client.transport().last_written().unwrap().params()[0], 2);
 
     assert_eq!(

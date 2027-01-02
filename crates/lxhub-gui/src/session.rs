@@ -10,10 +10,10 @@ use std::collections::HashMap;
 use lxhub_core::{DeviceCapabilities, DeviceCategory, DpiRange, PollingRate, Profile};
 use lxhub_devices::{DeviceRegistry, MouseDescriptor};
 use lxhub_hidpp::features::onboard::{
-    CurrentProfile, OnboardMode, OnboardProfiles, ProfileDirectoryEntry,
+    CurrentProfile, OnboardOperatingMode, OnboardProfiles, ProfileDirectoryEntry,
 };
 use lxhub_hidpp::features::report_rate::{ExtendedReportRate, ReportRate};
-use lxhub_hidpp::features::reprog_controls::{CidInfo, CidReporting, ControlId, ReprogControls};
+use lxhub_hidpp::features::reprog_controls::{ControlRow, ReportingState, ControlNumber, ReprogControls};
 use lxhub_hidpp::features::rgb_effects::RgbEffects;
 use lxhub_hidpp::{CancelToken, HidppDevice, HidrawTransport, discover_devices};
 
@@ -29,8 +29,8 @@ use crate::session_probe::{
 /// One 0x1b04 control row plus its current reporting/remapping state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReprogControlState {
-    pub info: CidInfo,
-    pub reporting: Option<CidReporting>,
+    pub info: ControlRow,
+    pub reporting: Option<ReportingState>,
 }
 
 /// An open device plus cached capability/profile/audio metadata.
@@ -59,7 +59,7 @@ pub struct Session {
     /// Reprogrammable controls (0x1b04) reported by this device, if any.
     pub reprog_controls: Vec<ReprogControlState>,
     /// Physical source CID selected for a `(layer, button)` remap through 0x1b04.
-    pub(crate) reprog_button_sources: HashMap<(u8, u8), ControlId>,
+    pub(crate) reprog_button_sources: HashMap<(u8, u8), ControlNumber>,
     /// Discovered RGB zones and advertised effects (0x8070/0x8071).
     pub(crate) lighting_info: Option<lxhub_hidpp::lighting::LightingInfo>,
     /// Held `RgbEffects` software-control claim, restored when the session ends.
@@ -276,7 +276,7 @@ impl Session {
             // A mouse left in host mode (for example by a previous G HUB
             // session) ignores onboard-profile button tables. Claim onboard
             // ownership on open; mode switches are volatile.
-            let _ = OnboardProfiles::set_mode(dev.client_mut(), OnboardMode::Onboard);
+            let _ = OnboardProfiles::set_mode(dev.client_mut(), OnboardOperatingMode::Onboard);
         }
         let wheel_mode = read_wheel_mode(dev, has_hi_res_wheel);
         let device_name = dev

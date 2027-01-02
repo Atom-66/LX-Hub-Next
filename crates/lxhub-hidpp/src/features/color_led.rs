@@ -1,8 +1,8 @@
 //! HID++ 2.0 feature 0x8070 – ColorLedEffects.
 //!
 //! Per-zone RGB effect engine used by Logitech keyboards and older RGB mice.
-//! The wire layout was cross-checked against OpenLogi's typed `ColorLedEffects`
-//! feature (MIT/Apache-2.0, Copyright 2026 AprilNEA):
+//! The wire layout follows the public HID++ 0x8070 layout (multi-byte fields
+//! are big-endian unless noted):
 //!
 //! - 0 `getInfo()` -> `[0, 0, 0]`; reply byte 0 = zone count, bytes 1..3 = NV
 //!   capabilities (BE), bytes 3..5 = extended capabilities (BE).

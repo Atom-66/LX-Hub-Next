@@ -83,6 +83,7 @@ struct EmuState {
     dpi_default: u16,
     dpi_index: u8,
     dpi_writes: Vec<[u8; 16]>,
+    dpi_index_error: bool,
     // Fault injection for write/verification regression tests.
     write_end_error: Option<u8>,
     mutate_sector_binding: Option<(usize, [u8; 4])>,
@@ -350,7 +351,7 @@ fn handle_dpi_extended(
             if sensor != 0 {
                 return Err(2);
             }
-            // Real G502 X LIGHTSPEED (OpenLogi fixture): 5 levels, caps 0x0D
+            // Real G502 X LIGHTSPEED hardware capture: 5 levels, caps 0x0D
             // = DPI_Y | CALIBRATION | PROFILE (no LOD).
             Ok(vec![0, 5, 0x0D])
         }
@@ -749,10 +750,38 @@ fn handle_onboard(
             Ok(vec![])
         }
         // getCurrentDpiIndex
-        11 => Ok(vec![state.dpi_index]),
-        // setCurrentDpiIndex
+        11 => {
+            if state.dpi_index_error {
+                Err(2)
+            } else {
+                Ok(vec![state.dpi_index])
+            }
+        }
+        // setCurrentDpiIndex: selecting a slot applies the DPI stored in that
+        // slot of the active profile (0-based index, as on real hardware).
         12 => {
             state.dpi_index = params[0];
+            if state.dpi_extended || state.dpi_adjustable {
+                let slot = usize::from(state.current.1.saturating_sub(1));
+                let directory = state
+                    .sectors
+                    .get(&0x0000)
+                    .or_else(|| state.sectors.get(&0x0100));
+                let sector_id = directory
+                    .and_then(|dir| dir.get(slot * 4..slot * 4 + 4))
+                    .map(|entry| u16::from_be_bytes([entry[0], entry[1]]))
+                    .filter(|sector| *sector != 0 && *sector != 0xFFFF)
+                    .unwrap_or(if slot == 0 { 1 } else { 0x0101 + slot as u16 });
+                if let Some(sector) = state.sectors.get(&sector_id) {
+                    let at = 3 + usize::from(params[0]) * 2;
+                    if let Some(slice) = sector.get(at..at + 2) {
+                        let dpi = u16::from_le_bytes([slice[0], slice[1]]);
+                        if dpi != 0 {
+                            state.dpi_current = dpi;
+                        }
+                    }
+                }
+            }
             Ok(vec![])
         }
         _ => Err(2),
@@ -926,6 +955,7 @@ fn blank_state(format: u8, reprog_enabled: bool) -> EmuState {
         dpi_default: 800,
         dpi_index: 0,
         dpi_writes: Vec::new(),
+        dpi_index_error: false,
         write_end_error: None,
         mutate_sector_binding: None,
     };
@@ -1446,7 +1476,7 @@ fn g502x_macro_assignment_keeps_live_dpi_on_real_five_stage_ladder() {
         state.dpi_current = 1600;
         state.dpi_default = 1600;
         // Real wired G502 X (c099) factory ladder: 1 ms, default index 2,
-        // shift index 0, DPI 800 / 1200 / 1600 / 2400 / 3200 (omalogi fixture).
+        // shift index 0, DPI 800 / 1200 / 1600 / 2400 / 3200 (hardware dump).
         let mut profile = factory_profile();
         profile.dpi_levels = vec![
             DpiLevel::uniform(800),
@@ -1477,8 +1507,9 @@ fn g502x_macro_assignment_keeps_live_dpi_on_real_five_stage_ladder() {
         assert_eq!(session.snapshot.active_stage, 2);
 
         // The mouse's own DPI-down button moved the live stage to 0 (800 DPI)
-        // while the profile's default index stayed 2 (1600 DPI = 2x). Assigning
-        // a macro must capture that live stage/DPI and must not reload 1600.
+        // while the profile's default index stayed 2 (1600 DPI). Assigning a
+        // macro must keep the live 800 DPI and the live stage 0 after the
+        // onboard reload, without moving the profile's default-slot byte.
         {
             let mut st = device.state();
             st.dpi_index = 0;
@@ -1502,21 +1533,23 @@ fn g502x_macro_assignment_keeps_live_dpi_on_real_five_stage_ladder() {
             let sector = st.sectors.get(&0x0001).expect("user profile sector");
             let stored = profiles::decode_profile(4, sector).unwrap();
             assert_eq!(
-                stored.active_dpi, 0,
-                "default index byte follows the live stage"
+                stored.active_dpi, 2,
+                "default-slot byte stays at the profile's stored default (2)"
+            );
+            assert_eq!(
+                sector[1], 2,
+                "profile default-slot byte remains 2 (1600 DPI) so a later profile switch loads it"
             );
             assert_eq!(stored.dpi_levels[0].x, 800);
-            assert_eq!(
-                sector[1], 0,
-                "profile default stage byte is 0 (800 DPI), not 2 (1600 DPI)"
-            );
+            assert_eq!(stored.dpi_levels[2].x, 1600);
             assert_eq!(&sector[68..72], &[0x80, 0x02, 0x00, 0x71]);
         }
         assert_eq!(session.snapshot.current_dpi, 800);
         assert_eq!(session.snapshot.active_stage, 0);
 
         // Changing DPI through the app on an onboard-profile mouse persists
-        // into the caught active stage and never needs a refused 0x2202 write.
+        // into the live slot (0) and never needs a refused 0x2202 write; the
+        // default-slot byte still stays untouched.
         session.set_dpi(2400).expect("DPI set while onboard");
         {
             let st = device.state();
@@ -1524,9 +1557,87 @@ fn g502x_macro_assignment_keeps_live_dpi_on_real_five_stage_ladder() {
             assert!(st.dpi_writes.is_empty());
             let sector = st.sectors.get(&0x0001).expect("user profile sector");
             let stored = profiles::decode_profile(4, sector).unwrap();
-            assert_eq!(stored.active_dpi_level().map(|level| level.x), Some(2400));
+            assert_eq!(sector[1], 2, "default-slot byte unchanged by DPI change");
+            assert_eq!(stored.dpi_levels[0].x, 2400);
+            assert_eq!(stored.dpi_levels[2].x, 1600);
+            assert_eq!(stored.active_dpi, 2);
         }
         assert_eq!(session.snapshot.current_dpi, 2400);
+        assert_eq!(session.snapshot.active_stage, 0);
+    });
+}
+
+#[test]
+fn g502x_single_profile_macro_assignment_without_dpi_index_stays_at_live_800() {
+    with_lighting_config(|| {
+        let mut state = blank_state(4, false);
+        state.dpi_adjustable = true;
+        state.dpi_current = 1600;
+        state.dpi_default = 1600;
+        let mut profile = factory_profile();
+        profile.dpi_levels = vec![
+            DpiLevel::uniform(800),
+            DpiLevel::uniform(1200),
+            DpiLevel::uniform(1600),
+            DpiLevel::uniform(2400),
+            DpiLevel::uniform(3200),
+        ];
+        profile.active_dpi = 2;
+        for (index, level) in profile.dpi_levels.iter_mut().enumerate() {
+            level.is_default = index == 2;
+        }
+        let sector = formatted_profile(4, &profile);
+        state.sectors.insert(0x0001, sector);
+        let mut directory = Vec::new();
+        directory.extend_from_slice(&[0x00, 0x01, 1, 0]);
+        directory.extend_from_slice(&[0xFF, 0xFF, 0, 0]);
+        directory.resize(253, 0xFF);
+        append_crc16(&mut directory);
+        state.sectors.insert(0x0000, directory);
+
+        let mut device = PtyDevice::new(state, 4, false);
+        let mut session = open_session(&mut device);
+        session.snapshot.model_id = "g502x".into();
+
+        // Hardware state: the mouse was moved to slot 0 (800 DPI) with its DPI
+        // button while the profile default stayed at slot 2 (1600 DPI). Some
+        // wired firmware rejects getCurrentDpiIndex (function 11); the live
+        // sensor value must still identify the active slot so the reload does
+        // not leave the mouse on the 1600 DPI default.
+        {
+            let mut st = device.state();
+            st.dpi_index = 0;
+            st.dpi_current = 800;
+            st.dpi_index_error = true;
+        }
+        session
+            .assign_action(10, 0, "macro:clicker")
+            .expect("macro binding on a single onboard profile");
+        {
+            let st = device.state();
+            assert_eq!(st.dpi_current, 800, "DPI stays 800, not 1600");
+            assert_eq!(st.dpi_index, 0, "slot 0 is re-selected after reload");
+            assert!(
+                st.modes_set.windows(2).any(|pair| pair == [2, 1]),
+                "single enabled profile uses the Host→Onboard reload: {:?}",
+                st.modes_set
+            );
+            let raw = st.sectors.get(&0x0001).expect("user profile sector");
+            let stored = profiles::decode_profile(4, raw).unwrap();
+            assert_eq!(raw[1], 2, "default-slot byte stays at 2");
+            assert_eq!(
+                stored
+                    .dpi_levels
+                    .iter()
+                    .map(|level| level.x)
+                    .collect::<Vec<_>>(),
+                vec![800, 1200, 1600, 2400, 3200],
+                "DPI ladder stays untouched"
+            );
+            assert_eq!(&raw[68..72], &[0x80, 0x02, 0x00, 0x71]);
+        }
+        assert_eq!(session.snapshot.current_dpi, 800);
+        assert_eq!(session.snapshot.active_stage, 0);
     });
 }
 

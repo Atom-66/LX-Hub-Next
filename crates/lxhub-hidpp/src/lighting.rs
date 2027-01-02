@@ -2,12 +2,12 @@
 //! `RgbEffects` (0x8071).
 //!
 //! Before writing an effect this module enumerates the device's own effect
-//! lists (mirroring OpenLogi's discovery) and only ever sends an effect index
-//! the device advertised. A zone that does not exist, or a mode whose effect id
-//! is absent from that zone's list, is rejected with a clear error before any
-//! frame is written. `RgbEffects` writes are wrapped in the `ALL_CLUSTERS`
-//! software-control claim OpenLogi documents, preserving the control/event
-//! flags the device had before and restoring them on release.
+//! lists and only ever sends an effect index the device advertised. A zone
+//! that does not exist, or a mode whose effect id is absent from that zone's
+//! list, is rejected with a clear error before any frame is written.
+//! `RgbEffects` writes are wrapped in the `ALL_CLUSTERS` software-control
+//! claim, preserving the control/event flags the device had before and
+//! restoring them on release.
 
 use lxhub_core::LightingEffect;
 

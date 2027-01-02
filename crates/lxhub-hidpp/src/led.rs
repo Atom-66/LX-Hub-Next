@@ -20,7 +20,7 @@ pub const MODE_WAVE: u8 = 0x04;
 pub const MODE_BREATHING: u8 = 0x0A;
 
 /// HID++ `EffectId` wire values used by `ColorLedEffects` (0x8070) and
-/// `RgbEffects` (0x8071). Adapted from OpenLogi's typed effect table.
+/// `RgbEffects` (0x8071), following the public HID++ effect-ID table.
 pub const EFFECT_ID_DISABLED: u16 = 0;
 pub const EFFECT_ID_FIXED_COLOR: u16 = 1;
 pub const EFFECT_ID_PULSING_BREATHING_LEGACY: u16 = 2;

@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.16.2" date="2027-01-02">
+      <description>
+        <p>Fixes the roughly 2x DPI jump after assigning a macro or binding on Logitech G502 X: binding writes keep the profile default DPI slot untouched and re-select the live 0-based DPI slot after the onboard reload, with sensor read-back verification and a fallback that identifies the active slot from the live sensor DPI when getCurrentDpiIndex is unavailable. The 0x2201 setSensorDpi write now uses the long report required by wired G502 X firmware. HID++ wire logging can be enabled with RUST_LOG=debug, and inaccurate third-party source-code attributions were removed from NOTICE.md and source headers.</p>
+      </description>
+    </release>
     <release version="0.16.1" date="2027-01-02">
       <description>
         <p>Reworks the Macros tab UX: the Assign to button control and physical button selector move into the Selected macro card directly below the mouse preview, next to the selected macro name and target button. Assigning a macro now saves pending edits to the edited or new macro, writes the binding to macro-bindings.json and applies it on the device in a single click, clears the unsaved state and confirms with Assigned and saved / Przypisano i zapisano while the top status flashes Saved. Unbind applies immediately, and manual Save/Discard remains for macro step editing.</p>
@@ -201,7 +206,7 @@
     </release>
     <release version="0.4.0" date="2026-12-22">
       <description>
-        <p>Universal device asset manager: real G HUB device renders, button marker metadata and per-model RGB zone masks are now fetched at the user's request from the OpenLogi asset mirror (or imported from a local G HUB depot/resource folder) into a per-user cache, validated (size, SHA-256, image format/dimensions, metadata), served through a restricted lxasset:// protocol and usable offline. All 32 supported devices resolve to their own real render with exact Logitech G-button hotspots; original RGB masks cover mice and RGB keyboards with live per-zone previews (including the RGB keyboard Lighting page). Device descriptors keep corrected hardware zone counts, physical button inventories and layouts. Cached packs are not redistributed with LX-Hub-Next; a real-photo CC BY 4.0 pack for MX Master 3S remains bundled.</p>
+        <p>Universal device asset manager: real G HUB device renders, button marker metadata and per-model RGB zone masks are now fetched at the user's request from the public asset mirror (or imported from a local G HUB depot/resource folder) into a per-user cache, validated (size, SHA-256, image format/dimensions, metadata), served through a restricted lxasset:// protocol and usable offline. All 32 supported devices resolve to their own real render with exact Logitech G-button hotspots; original RGB masks cover mice and RGB keyboards with live per-zone previews (including the RGB keyboard Lighting page). Device descriptors keep corrected hardware zone counts, physical button inventories and layouts. Cached packs are not redistributed with LX-Hub-Next; a real-photo CC BY 4.0 pack for MX Master 3S remains bundled.</p>
       </description>
     </release>
     <release version="0.3.0" date="2026-12-22">

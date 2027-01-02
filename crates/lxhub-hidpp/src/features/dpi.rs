@@ -109,6 +109,17 @@ impl AdjustableDpi {
     ) -> Result<SensorDpi, HidppError> {
         let reply = client.request_feature_short(FEATURE_ID, FN_GET_SENSOR_DPI, &[sensor, 0, 0])?;
         let params = reply.params();
+        crate::diag::debug_line(
+            "0x2201",
+            &format!(
+                "getSensorDpi(sensor={sensor}) reply report={} raw={}",
+                match reply.id {
+                    crate::framing::ReportId::Short => "short",
+                    crate::framing::ReportId::Long => "long",
+                },
+                crate::diag::hex(params)
+            ),
+        );
         require_params(params, 5, "AdjustableDpi.getSensorDpi")?;
         Ok(SensorDpi {
             sensor: params[0],
@@ -118,17 +129,34 @@ impl AdjustableDpi {
     }
 
     /// `setSensorDpi(sensor, dpi)`.
+    ///
+    /// Sends a long (`0x11`) report. Hardware testing on the wired G502 X
+    /// (`0x2201` v2) shows the short form is rejected with HID++ error `0x02`
+    /// (invalid argument) while the same three parameter bytes padded into a
+    /// long report are accepted; the fourth byte (DPI indicator level in
+    /// version 2) is left as zero. All multi-byte values are big-endian.
     pub fn set_sensor_dpi<T: Transport>(
         client: &mut HidppClient<T>,
         sensor: u8,
         dpi: u16,
     ) -> Result<(), HidppError> {
         let bytes = dpi.to_be_bytes();
-        client.request_feature_short(
-            FEATURE_ID,
-            FN_SET_SENSOR_DPI,
-            &[sensor, bytes[0], bytes[1]],
-        )?;
+        let params = [sensor, bytes[0], bytes[1]];
+        crate::diag::debug_line(
+            "0x2201",
+            &format!(
+                "setSensorDpi request sensor={sensor} dpi={dpi} raw_payload={}",
+                crate::diag::hex(&params)
+            ),
+        );
+        let reply = client.request_feature_long(FEATURE_ID, FN_SET_SENSOR_DPI, &params)?;
+        crate::diag::debug_line(
+            "0x2201",
+            &format!(
+                "setSensorDpi reply raw={}",
+                crate::diag::hex(reply.params())
+            ),
+        );
         Ok(())
     }
 }
@@ -137,7 +165,7 @@ impl AdjustableDpi {
 mod tests {
     use super::*;
     use crate::client::HidppClient;
-    use crate::framing::{DEVICE_INDEX_DIRECT, Report};
+    use crate::framing::{DEVICE_INDEX_DIRECT, Report, ReportId};
     use crate::transport::MockTransport;
 
     fn client<F>(handler: F) -> HidppClient<MockTransport>
@@ -199,8 +227,13 @@ mod tests {
 
         AdjustableDpi::set_sensor_dpi(&mut client, 1, 0x0C80).unwrap();
         let request = client.transport().last_written().unwrap();
+        assert_eq!(request.id, ReportId::Long);
         assert_eq!(request.function_id(), 3);
         assert_eq!(&request.params()[..3], &[1, 0x0C, 0x80]);
+        assert!(
+            request.params()[3..].iter().all(|byte| *byte == 0),
+            "long report pads the DPI level and reserved bytes with zero"
+        );
     }
 
     #[test]

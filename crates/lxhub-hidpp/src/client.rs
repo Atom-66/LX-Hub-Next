@@ -161,8 +161,12 @@ impl<T: Transport> HidppClient<T> {
         self.request_with_id(ReportId::Long, feature_index, function_id, params)
     }
 
-    /// Sends a short (`0x10`) request, matching the short-report functions
-    /// documented by OpenLogi/libratbag for DPI and onboard profile access.
+    /// Sends a short (`0x10`) request.
+    ///
+    /// HID++ 2.0 features on some firmware answer only to the report size the
+    /// function expects: DPI and onboard-profile accessors take three parameter
+    /// bytes and fit a short report, while their writes that carry a 16-byte
+    /// payload need a long report.
     pub fn request_short(
         &mut self,
         feature_index: u8,
@@ -204,7 +208,17 @@ impl<T: Transport> HidppClient<T> {
                 params,
             )?;
             let routing = request.as_request();
-            crate::diag::wire_frame("TX", &request.to_bytes());
+            crate::diag::wire_frame(
+                "TX",
+                &request.to_bytes(),
+                &format!(
+                    "feature_index={} function={} software_id={} bytes={}",
+                    request.feature_index,
+                    request.function_id(),
+                    request.software_id(),
+                    request.id.wire_len()
+                ),
+            );
             if let Err(err) = self.transport.write(&request) {
                 if is_transient(&err)
                     && let Some(&delay_ms) = REQUEST_RETRY_BACKOFF_MS.get(attempt)
@@ -222,7 +236,17 @@ impl<T: Transport> HidppClient<T> {
                 }
                 match self.transport.read() {
                     Ok(report) => {
-                        crate::diag::wire_frame("RX", &report.to_bytes());
+                        crate::diag::wire_frame(
+                            "RX",
+                            &report.to_bytes(),
+                            &format!(
+                                "feature_index={} function={} software_id={} bytes={}",
+                                report.feature_index,
+                                report.function_id(),
+                                report.software_id(),
+                                report.id.wire_len()
+                            ),
+                        );
                         match match_reply(&routing, &report) {
                             Reply::Response(reply) => return Ok(reply),
                             Reply::Error(err) => {

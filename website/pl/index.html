@@ -814,10 +814,10 @@ section + section{border-top:1px solid var(--color-border)}
         </div>
         <div class="tab-panel" id="panel-script" role="tabpanel" aria-labelledby="tab-script" tabindex="0" data-panel="script">
           <div class="code-block"><span class="c"># Pakiety do ręcznego pobrania są dostępne w każdym wydaniu na GitHubie</span>
-<span class="c">$</span> sudo apt install ./LX-Hub-Next_0.16.1_amd64.deb      # Debian / Ubuntu
-<span class="c">$</span> sudo dnf install ./LX-Hub-Next-0.16.1-1.x86_64.rpm  # Fedora
-<span class="c">$</span> sudo pacman -U lx-hub-next-0.16.1-1-x86_64.pkg.tar.zst  # Arch / Garuda
-<span class="c">$</span> chmod +x LX-Hub-Next_0.16.1_amd64.AppImage &amp;&amp; ./LX-Hub-Next_0.16.1_amd64.AppImage
+<span class="c">$</span> sudo apt install ./LX-Hub-Next_0.16.2_amd64.deb      # Debian / Ubuntu
+<span class="c">$</span> sudo dnf install ./LX-Hub-Next-0.16.2-1.x86_64.rpm  # Fedora
+<span class="c">$</span> sudo pacman -U lx-hub-next-0.16.2-1-x86_64.pkg.tar.zst  # Arch / Garuda
+<span class="c">$</span> chmod +x LX-Hub-Next_0.16.2_amd64.AppImage &amp;&amp; ./LX-Hub-Next_0.16.2_amd64.AppImage
 
 <span class="c"># Każde wydanie zawiera SHA256SUMS.txt oraz podpis Ed25519 (.sig)</span></div>
         </div>
@@ -854,7 +854,7 @@ section + section{border-top:1px solid var(--color-border)}
       </details>
       <details>
         <summary>Czy aplikacja działa offline?</summary>
-        <div class="faq-body"><p>Tak. Sterowanie sprzętem odbywa się lokalnie przez <code>/dev/hidraw*</code> oraz PipeWire/PulseAudio dla urządzeń audio. Rendery urządzeń i metadane przycisków są pobierane na życzenie użytkownika z mirrora zasobów OpenLogi (lub importowane z lokalnej instalacji G HUB) do pamięci podręcznej użytkownika i serwowane offline przez protokół <code>lxasset://</code>; nie są redystrybuowane w kodzie źródłowym ani wydaniach LX-Hub-Next. Maski stref RGB to autorskie nakładki SVG/PNG dopasowane do fizycznych diod. Repozytorium zawiera także zdjęcie MX Master 3S (Wikimedia Commons, CC BY 4.0). Ta strona nie ładuje żadnych zasobów zewnętrznych.</p></div>
+        <div class="faq-body"><p>Tak. Sterowanie sprzętem odbywa się lokalnie przez <code>/dev/hidraw*</code> oraz PipeWire/PulseAudio dla urządzeń audio. Rendery urządzeń i metadane przycisków są pobierane na życzenie użytkownika z publicznego mirrora zasobów (lub importowane z lokalnej instalacji G HUB) do pamięci podręcznej użytkownika i serwowane offline przez protokół <code>lxasset://</code>; nie są redystrybuowane w kodzie źródłowym ani wydaniach LX-Hub-Next. Maski stref RGB to autorskie nakładki SVG/PNG dopasowane do fizycznych diod. Repozytorium zawiera także zdjęcie MX Master 3S (Wikimedia Commons, CC BY 4.0). Ta strona nie ładuje żadnych zasobów zewnętrznych.</p></div>
       </details>
       <details>
         <summary>Czy muszę najpierw odinstalować G HUB?</summary>

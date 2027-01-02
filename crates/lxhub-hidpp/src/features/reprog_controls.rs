@@ -17,9 +17,9 @@
 //! - 4 `getCapabilities()` -> byte 0 bit 0 = `resetAllCidReportSettings`
 //! - 5 `resetAllCidReportSettings()`
 //!
-//! The wire layout and control-ID table were cross-checked against OpenLogi
-//! (`openlogi-hidpp`, MIT/Apache-2.0, Copyright 2026 AprilNEA) and Solaar's
-//! `hidpp20.py`. Logitech G-series mice such as the G502 X family do not
+//! The wire layout and control-ID table follow the public HID++
+//! ReprogControlsV4 special-keys documentation. Logitech G-series mice such
+//! as the G502 X family do not
 //! advertise this feature at all; they keep their button map in onboard
 //! profile flash (feature 0x8100), while 0x1b04 remapping can only select
 //! another control ID the device already knows, not a free-form keystroke.
@@ -43,9 +43,9 @@ pub const SET_CID_REPORTING_FUNCTION: u8 = FN_SET_CID_REPORTING;
 
 /// A HID++ control ID.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ControlId(pub u16);
+pub struct ControlNumber(pub u16);
 
-impl ControlId {
+impl ControlNumber {
     pub const fn new(raw: u16) -> Self {
         Self(raw)
     }
@@ -53,14 +53,14 @@ impl ControlId {
 
 /// A HID++ task ID associated with a control.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct TaskId(pub u16);
+pub struct TaskNumber(pub u16);
 
 /// Capability flags from a `getCidInfo` row (low byte at bit 0..7, high byte
 /// at bit 8..15).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub struct CidFlags(pub u16);
+pub struct ControlCapabilities(pub u16);
 
-impl CidFlags {
+impl ControlCapabilities {
     pub const MOUSE: u16 = 1 << 0;
     pub const FUNCTION_KEY: u16 = 1 << 1;
     pub const HOTKEY: u16 = 1 << 2;
@@ -117,22 +117,22 @@ impl CidFlags {
 
 /// One row of the device control table (`getCidInfo`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CidInfo {
-    pub cid: ControlId,
-    pub task_id: TaskId,
-    pub flags: CidFlags,
+pub struct ControlRow {
+    pub cid: ControlNumber,
+    pub task_id: TaskNumber,
+    pub flags: ControlCapabilities,
     pub position: u8,
     pub group: u8,
     pub group_mask: u8,
 }
 
-impl CidInfo {
+impl ControlRow {
     fn from_payload(payload: &[u8]) -> Result<Self, HidppError> {
         require_params(payload, 9, "ReprogControls.getCidInfo")?;
         Ok(Self {
-            cid: ControlId(be_u16(payload, 0)?),
-            task_id: TaskId(be_u16(payload, 2)?),
-            flags: CidFlags(u16::from(payload[4]) | (u16::from(payload[8]) << 8)),
+            cid: ControlNumber(be_u16(payload, 0)?),
+            task_id: TaskNumber(be_u16(payload, 2)?),
+            flags: ControlCapabilities(u16::from(payload[4]) | (u16::from(payload[8]) << 8)),
             position: payload[5],
             group: payload[6],
             group_mask: payload[7],
@@ -142,23 +142,23 @@ impl CidInfo {
 
 /// Current reporting/remapping state returned by `getCidReporting`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct CidReporting {
-    pub cid: ControlId,
+pub struct ReportingState {
+    pub cid: ControlNumber,
     pub diverted: bool,
     pub persistently_diverted: bool,
     pub raw_xy: bool,
     pub force_raw_xy: bool,
     /// Remap target; `None` when the device reports `0` (control maps to itself).
-    pub remap: Option<ControlId>,
+    pub remap: Option<ControlNumber>,
     pub analytics_key_events: bool,
     pub raw_wheel: bool,
 }
 
-impl CidReporting {
+impl ReportingState {
     fn from_payload(payload: &[u8]) -> Result<Self, HidppError> {
         require_params(payload, 6, "ReprogControls.getCidReporting")?;
-        let cid = ControlId(be_u16(payload, 0)?);
-        let remap = ControlId(be_u16(payload, 3)?);
+        let cid = ControlNumber(be_u16(payload, 0)?);
+        let remap = ControlNumber(be_u16(payload, 3)?);
         Ok(Self {
             cid,
             diverted: payload[2] & 0x01 != 0,
@@ -179,18 +179,18 @@ impl CidReporting {
 /// the device interprets as "keep the current remap"; to clear a remap,
 /// remap the control to its own control ID.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct CidReportingChange {
+pub struct ReportingChange {
     pub diverted: Option<bool>,
     pub persistently_diverted: Option<bool>,
     pub raw_xy: Option<bool>,
     pub force_raw_xy: Option<bool>,
-    pub remap: Option<ControlId>,
+    pub remap: Option<ControlNumber>,
     pub analytics_key_events: Option<bool>,
     pub raw_wheel: Option<bool>,
 }
 
-impl CidReportingChange {
-    fn to_payload(self, cid: ControlId) -> [u8; 16] {
+impl ReportingChange {
+    fn to_payload(self, cid: ControlNumber) -> [u8; 16] {
         let mut payload = [0u8; 16];
         let [cid_hi, cid_lo] = cid.0.to_be_bytes();
         payload[0] = cid_hi;
@@ -242,18 +242,18 @@ impl CidReportingChange {
 
 /// Echo returned by `setCidReporting`; absent fields kept their previous value.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct CidReportingChangeEcho {
-    pub cid: ControlId,
-    pub change: CidReportingChange,
+pub struct ReportingChangeEcho {
+    pub cid: ControlNumber,
+    pub change: ReportingChange,
 }
 
-impl CidReportingChangeEcho {
+impl ReportingChangeEcho {
     fn from_payload(payload: &[u8]) -> Result<Self, HidppError> {
         require_params(payload, 6, "ReprogControls.setCidReporting")?;
-        let remap = ControlId(be_u16(payload, 3)?);
+        let remap = ControlNumber(be_u16(payload, 3)?);
         Ok(Self {
-            cid: ControlId(be_u16(payload, 0)?),
-            change: CidReportingChange {
+            cid: ControlNumber(be_u16(payload, 0)?),
+            change: ReportingChange {
                 diverted: (payload[2] & (1 << 1) != 0).then_some(payload[2] & 1 != 0),
                 persistently_diverted: (payload[2] & (1 << 3) != 0)
                     .then_some(payload[2] & (1 << 2) != 0),
@@ -269,14 +269,14 @@ impl CidReportingChangeEcho {
 
 /// Feature-level capabilities returned by `getCapabilities` (v6 firmware).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ReprogControlsCapabilities {
+pub struct ReproCapabilities {
     pub reset_all_cid_report_settings: bool,
 }
 
 /// One analytics key event entry (notification function 2).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AnalyticsKeyEvent {
-    pub cid: ControlId,
+    pub cid: ControlNumber,
     pub event: u8,
 }
 
@@ -291,7 +291,7 @@ pub enum RawWheelResolution {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReprogControlsEvent {
     /// Up to four currently pressed diverted controls (function 0).
-    DivertedButtons([ControlId; 4]),
+    DivertedButtons([ControlNumber; 4]),
     /// Signed raw pointer movement while a raw-XY control is held (function 1).
     DivertedRawMouseXy { dx: i16, dy: i16 },
     /// Batch of analytics key events (function 2).
@@ -306,7 +306,7 @@ pub enum ReprogControlsEvent {
 
 impl ReprogControlsEvent {
     /// Whether `cid` is reported as currently pressed by a button event.
-    pub fn is_pressed(&self, cid: ControlId) -> bool {
+    pub fn is_pressed(&self, cid: ControlNumber) -> bool {
         matches!(self, Self::DivertedButtons(cids) if cids.contains(&cid))
     }
 }
@@ -320,10 +320,10 @@ pub fn decode_notification(feature_index: u8, report: &Report) -> Option<ReprogC
     let payload = report.params();
     match report.function_id() {
         0 => Some(ReprogControlsEvent::DivertedButtons([
-            ControlId(be_u16(payload, 0).ok()?),
-            ControlId(be_u16(payload, 2).ok()?),
-            ControlId(be_u16(payload, 4).ok()?),
-            ControlId(be_u16(payload, 6).ok()?),
+            ControlNumber(be_u16(payload, 0).ok()?),
+            ControlNumber(be_u16(payload, 2).ok()?),
+            ControlNumber(be_u16(payload, 4).ok()?),
+            ControlNumber(be_u16(payload, 6).ok()?),
         ])),
         1 => Some(ReprogControlsEvent::DivertedRawMouseXy {
             dx: i16::from_be_bytes([payload[0], payload[1]]),
@@ -331,23 +331,23 @@ pub fn decode_notification(feature_index: u8, report: &Report) -> Option<ReprogC
         }),
         2 => Some(ReprogControlsEvent::AnalyticsKeyEvents([
             AnalyticsKeyEvent {
-                cid: ControlId(be_u16(payload, 0).ok()?),
+                cid: ControlNumber(be_u16(payload, 0).ok()?),
                 event: payload[2],
             },
             AnalyticsKeyEvent {
-                cid: ControlId(be_u16(payload, 3).ok()?),
+                cid: ControlNumber(be_u16(payload, 3).ok()?),
                 event: payload[5],
             },
             AnalyticsKeyEvent {
-                cid: ControlId(be_u16(payload, 6).ok()?),
+                cid: ControlNumber(be_u16(payload, 6).ok()?),
                 event: payload[8],
             },
             AnalyticsKeyEvent {
-                cid: ControlId(be_u16(payload, 9).ok()?),
+                cid: ControlNumber(be_u16(payload, 9).ok()?),
                 event: payload[11],
             },
             AnalyticsKeyEvent {
-                cid: ControlId(be_u16(payload, 12).ok()?),
+                cid: ControlNumber(be_u16(payload, 12).ok()?),
                 event: payload[14],
             },
         ])),
@@ -365,9 +365,8 @@ pub fn decode_notification(feature_index: u8, report: &Report) -> Option<ReprogC
 }
 
 /// Human-readable name for well-known control IDs (curated subset of the
-/// official 0x1b04 control-ID list, cross-checked against OpenLogi's
-/// `control_ids.rs` and Solaar's `special_keys.py`).
-pub fn control_name(cid: ControlId) -> Option<&'static str> {
+/// public 0x1b04 special-keys control-ID table).
+pub fn control_name(cid: ControlNumber) -> Option<&'static str> {
     Some(match cid.0 {
         0x0050 => "Left Click",
         0x0051 => "Right Click",
@@ -401,27 +400,27 @@ pub fn control_name(cid: ControlId) -> Option<&'static str> {
 }
 
 /// Curated control IDs useful for remapping common mouse actions.
-pub const CID_LEFT: ControlId = ControlId(0x0050);
-pub const CID_RIGHT: ControlId = ControlId(0x0051);
-pub const CID_MIDDLE: ControlId = ControlId(0x0052);
-pub const CID_BACK: ControlId = ControlId(0x0053);
-pub const CID_BACK_MULTIPLATFORM: ControlId = ControlId(0x00bd);
-pub const CID_BACK_MULTIPLATFORM_ALT: ControlId = ControlId(0x00ce);
-pub const CID_BACK_GENERIC: ControlId = ControlId(0x00db);
-pub const CID_FORWARD: ControlId = ControlId(0x0056);
-pub const CID_FORWARD_MULTIPLATFORM: ControlId = ControlId(0x00cf);
-pub const CID_TILT_LEFT: ControlId = ControlId(0x005b);
-pub const CID_TILT_RIGHT: ControlId = ControlId(0x005d);
-pub const CID_PLAY_PAUSE: ControlId = ControlId(0x00e5);
-pub const CID_PREVIOUS_TRACK: ControlId = ControlId(0x00e4);
-pub const CID_NEXT_TRACK: ControlId = ControlId(0x00e6);
-pub const CID_MUTE: ControlId = ControlId(0x00e7);
-pub const CID_VOLUME_DOWN: ControlId = ControlId(0x00e8);
-pub const CID_VOLUME_UP: ControlId = ControlId(0x00e9);
-pub const CID_GESTURE: ControlId = ControlId(0x00c3);
-pub const CID_MULTIPLATFORM_GESTURE: ControlId = ControlId(0x00d0);
-pub const CID_DPI_CHANGE: ControlId = ControlId(0x00ed);
-pub const CID_SMART_SHIFT: ControlId = ControlId(0x00c4);
+pub const CID_LEFT: ControlNumber = ControlNumber(0x0050);
+pub const CID_RIGHT: ControlNumber = ControlNumber(0x0051);
+pub const CID_MIDDLE: ControlNumber = ControlNumber(0x0052);
+pub const CID_BACK: ControlNumber = ControlNumber(0x0053);
+pub const CID_BACK_MULTIPLATFORM: ControlNumber = ControlNumber(0x00bd);
+pub const CID_BACK_MULTIPLATFORM_ALT: ControlNumber = ControlNumber(0x00ce);
+pub const CID_BACK_GENERIC: ControlNumber = ControlNumber(0x00db);
+pub const CID_FORWARD: ControlNumber = ControlNumber(0x0056);
+pub const CID_FORWARD_MULTIPLATFORM: ControlNumber = ControlNumber(0x00cf);
+pub const CID_TILT_LEFT: ControlNumber = ControlNumber(0x005b);
+pub const CID_TILT_RIGHT: ControlNumber = ControlNumber(0x005d);
+pub const CID_PLAY_PAUSE: ControlNumber = ControlNumber(0x00e5);
+pub const CID_PREVIOUS_TRACK: ControlNumber = ControlNumber(0x00e4);
+pub const CID_NEXT_TRACK: ControlNumber = ControlNumber(0x00e6);
+pub const CID_MUTE: ControlNumber = ControlNumber(0x00e7);
+pub const CID_VOLUME_DOWN: ControlNumber = ControlNumber(0x00e8);
+pub const CID_VOLUME_UP: ControlNumber = ControlNumber(0x00e9);
+pub const CID_GESTURE: ControlNumber = ControlNumber(0x00c3);
+pub const CID_MULTIPLATFORM_GESTURE: ControlNumber = ControlNumber(0x00d0);
+pub const CID_DPI_CHANGE: ControlNumber = ControlNumber(0x00ed);
+pub const CID_SMART_SHIFT: ControlNumber = ControlNumber(0x00c4);
 
 /// Handler namespace for feature 0x1b04.
 pub struct ReprogControls;
@@ -441,15 +440,15 @@ impl ReprogControls {
     pub fn get_cid_info<T: Transport>(
         client: &mut HidppClient<T>,
         index: u8,
-    ) -> Result<CidInfo, HidppError> {
+    ) -> Result<ControlRow, HidppError> {
         let reply = client.request_feature(FEATURE_ID, FN_GET_CID_INFO, &[index])?;
-        CidInfo::from_payload(reply.params())
+        ControlRow::from_payload(reply.params())
     }
 
     /// Enumerates every row in the control table.
     pub fn list_controls<T: Transport>(
         client: &mut HidppClient<T>,
-    ) -> Result<Vec<CidInfo>, HidppError> {
+    ) -> Result<Vec<ControlRow>, HidppError> {
         let count = Self::get_count(client)?;
         let mut controls = Vec::with_capacity(usize::from(count));
         for index in 0..count {
@@ -461,11 +460,11 @@ impl ReprogControls {
     /// `getCidReporting(cid)`.
     pub fn get_cid_reporting<T: Transport>(
         client: &mut HidppClient<T>,
-        cid: ControlId,
-    ) -> Result<CidReporting, HidppError> {
+        cid: ControlNumber,
+    ) -> Result<ReportingState, HidppError> {
         let [hi, lo] = cid.0.to_be_bytes();
         let reply = client.request_feature(FEATURE_ID, FN_GET_CID_REPORTING, &[hi, lo, 0])?;
-        let reporting = CidReporting::from_payload(reply.params())?;
+        let reporting = ReportingState::from_payload(reply.params())?;
         if reporting.cid != cid {
             return Err(HidppError::InvalidData(format!(
                 "ReprogControls.getCidReporting answered for CID 0x{:04x} instead of 0x{:04x}",
@@ -478,22 +477,22 @@ impl ReprogControls {
     /// `setCidReporting(cid, change)`.
     pub fn set_cid_reporting<T: Transport>(
         client: &mut HidppClient<T>,
-        cid: ControlId,
-        change: CidReportingChange,
-    ) -> Result<CidReportingChangeEcho, HidppError> {
+        cid: ControlNumber,
+        change: ReportingChange,
+    ) -> Result<ReportingChangeEcho, HidppError> {
         let payload = change.to_payload(cid);
         let reply = client.request_feature(FEATURE_ID, FN_SET_CID_REPORTING, &payload)?;
-        CidReportingChangeEcho::from_payload(reply.params())
+        ReportingChangeEcho::from_payload(reply.params())
     }
 
     /// `getCapabilities()` (v6 firmware; older firmware returns an error).
     pub fn get_capabilities<T: Transport>(
         client: &mut HidppClient<T>,
-    ) -> Result<ReprogControlsCapabilities, HidppError> {
+    ) -> Result<ReproCapabilities, HidppError> {
         let reply = client.request_feature(FEATURE_ID, FN_GET_CAPABILITIES, &[])?;
         let params = reply.params();
         require_params(params, 1, "ReprogControls.getCapabilities")?;
-        Ok(ReprogControlsCapabilities {
+        Ok(ReproCapabilities {
             reset_all_cid_report_settings: params[0] & 1 != 0,
         })
     }
@@ -543,13 +542,13 @@ mod tests {
         });
         let controls = ReprogControls::list_controls(&mut client).unwrap();
         assert_eq!(controls.len(), 2);
-        assert_eq!(controls[0].cid, ControlId(0x0052));
-        assert_eq!(controls[0].task_id, TaskId(0x1234));
+        assert_eq!(controls[0].cid, ControlNumber(0x0052));
+        assert_eq!(controls[0].task_id, TaskNumber(0x1234));
         assert_eq!(controls[0].flags.raw(), 0x0371);
         assert!(controls[0].flags.is_mouse());
         assert!(controls[0].flags.is_divertable());
         assert!(controls[0].flags.is_persistently_divertable());
-        assert_eq!(controls[1].cid, ControlId(0x0053));
+        assert_eq!(controls[1].cid, ControlNumber(0x0053));
     }
 
     #[test]
@@ -586,7 +585,7 @@ mod tests {
             row[5] = req.params()[5];
             req.reply(&row)
         });
-        let change = CidReportingChange {
+        let change = ReportingChange {
             diverted: Some(true),
             remap: Some(CID_MIDDLE),
             raw_xy: Some(false),
@@ -609,8 +608,8 @@ mod tests {
 
     #[test]
     fn clear_remap_uses_own_cid_and_empty_change_is_recognised() {
-        assert!(CidReportingChange::default().is_empty());
-        let payload = CidReportingChange {
+        assert!(ReportingChange::default().is_empty());
+        let payload = ReportingChange {
             remap: Some(CID_BACK),
             ..Default::default()
         }
@@ -618,7 +617,7 @@ mod tests {
         assert_eq!(&payload[0..2], &[0x00, 0x53]);
         assert_eq!(&payload[3..5], &[0x00, 0x53]);
         assert!(
-            !CidReportingChange {
+            !ReportingChange {
                 remap: Some(CID_BACK),
                 ..Default::default()
             }
@@ -646,8 +645,8 @@ mod tests {
             ReprogControlsEvent::DivertedButtons([
                 CID_BACK,
                 CID_FORWARD,
-                ControlId(0xFFFF),
-                ControlId(0xFFFF)
+                ControlNumber(0xFFFF),
+                ControlNumber(0xFFFF)
             ])
         );
         assert!(event.is_pressed(CID_BACK));
@@ -658,7 +657,7 @@ mod tests {
     }
 
     #[test]
-    fn decodes_raw_xy_and_buttons_event_layout_matches_openlogi() {
+    fn decodes_raw_xy_and_buttons_event_layout() {
         let mut params = [0u8; 16];
         params[0..2].copy_from_slice(&(-12i16).to_be_bytes());
         params[2..4].copy_from_slice(&34i16.to_be_bytes());

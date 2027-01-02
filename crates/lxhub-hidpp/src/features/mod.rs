@@ -19,7 +19,7 @@ pub mod reprog_controls;
 pub mod rgb_effects;
 pub mod smart_shift;
 
-pub use backlight::{Backlight, BacklightConfig, BacklightInfo, BacklightMode};
+pub use backlight::{Backlight, BacklightSettings, BacklightReadout, BacklightControlMode};
 pub use battery::{BatteryCapabilities, BatteryLevel, BatteryStatus, ChargeState, UnifiedBattery};
 pub use color_led::{
     ColorLedEffects, EffectSettings, LedInfo, Persistence as LedPersistence, SwControl,
@@ -28,18 +28,18 @@ pub use color_led::{
 pub use device_name::{DeviceName, DeviceType};
 pub use dpi::{AdjustableDpi, SensorDpi};
 pub use extended_dpi::{
-    ExtendedAdjustableDpi, ExtendedDpiParameters, ExtendedDpiRange, SensorCapabilitiesInfo,
+    DpiSensorCaps, ExtendedAdjustableDpi, ExtendedDpiRange, ExtendedDpiReading, SensorDpiWrite,
 };
 pub use fw_version::{DeviceFwVersion, FirmwareInfo, FirmwareKind};
 pub use g_keys::{GKey, GKeyCapabilities};
 pub use game_mode::{GameMode, GameModeState};
 pub use hi_res_wheel::{HiResWheel, HiResWheelCapabilities, HiResWheelMode};
 pub use m_keys::{MKey, MKeyCapabilities};
-pub use onboard::{CurrentProfile, OnboardMode, OnboardProfiles, ProfilesDesc};
+pub use onboard::{CurrentProfile, OnboardOperatingMode, OnboardProfiles, ProfilesDesc};
 pub use per_key_illumination::PerKeyIllumination;
 pub use report_rate::{ConnectionType, ExtendedReportRate, ReportRate};
 pub use reprog_controls::{
-    CidFlags, CidInfo, CidReporting, CidReportingChange, ControlId, ReprogControls,
+    ControlCapabilities, ControlRow, ReportingState, ReportingChange, ControlNumber, ReprogControls,
 };
 pub use rgb_effects::{RgbClusterInfo, RgbEffectInfo, RgbEffects, RgbEffectsInfo};
 pub use smart_shift::{SmartShift, SmartShiftEnhanced, SmartShiftMode, SmartShiftState};

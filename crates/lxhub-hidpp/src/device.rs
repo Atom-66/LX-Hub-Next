@@ -4,12 +4,12 @@ use lxhub_core::{LightingEffect, PollingRate, Profile};
 
 use crate::client::{FeatureTable, HidppClient};
 use crate::error::HidppError;
-use crate::features::backlight::{Backlight, BacklightMode};
+use crate::features::backlight::{Backlight, BacklightControlMode};
 use crate::features::battery::{BatteryCapabilities, BatteryStatus, UnifiedBattery};
 use crate::features::color_led::{ColorLedEffects, LedInfo};
 use crate::features::device_name::{DeviceName, DeviceType};
 use crate::features::dpi::{AdjustableDpi, SensorDpi};
-use crate::features::extended_dpi::{ExtendedAdjustableDpi, SensorCapabilitiesInfo};
+use crate::features::extended_dpi::{DpiSensorCaps, ExtendedAdjustableDpi, SensorDpiWrite};
 use crate::features::fw_version::{DeviceFwVersion, FirmwareInfo};
 use crate::features::g_keys::{GKey, GKeyCapabilities};
 use crate::features::game_mode::{GameMode, GameModeState};
@@ -19,7 +19,7 @@ use crate::features::onboard::{OnboardProfiles, PROFILE_DIRECTORY_SECTOR, Profil
 use crate::features::per_key_illumination::PerKeyIllumination;
 use crate::features::report_rate::{ConnectionType, ExtendedReportRate, ReportRate};
 use crate::features::reprog_controls::{
-    CidInfo, CidReporting, CidReportingChange, CidReportingChangeEcho, ControlId, ReprogControls,
+    ControlRow, ReportingState, ReportingChange, ReportingChangeEcho, ControlNumber, ReprogControls,
 };
 use crate::features::rgb_effects::{RgbClusterInfo, RgbEffectInfo, RgbEffects, RgbEffectsInfo};
 use crate::features::smart_shift::{SmartShift, SmartShiftEnhanced, SmartShiftState};
@@ -87,7 +87,7 @@ impl<T: Transport> HidppDevice<T> {
         if self.has_feature(AdjustableDpi::FEATURE_ID) {
             AdjustableDpi::sensor_count(&mut self.client)
         } else if self.has_feature(ExtendedAdjustableDpi::FEATURE_ID) {
-            ExtendedAdjustableDpi::sensor_count(&mut self.client)
+            ExtendedAdjustableDpi::count(&mut self.client)
         } else {
             Err(HidppError::UnsupportedFeature(AdjustableDpi::FEATURE_ID))
         }
@@ -100,7 +100,7 @@ impl<T: Transport> HidppDevice<T> {
             values.dedup();
             Ok(values)
         } else if self.has_feature(ExtendedAdjustableDpi::FEATURE_ID) {
-            ExtendedAdjustableDpi::supported_dpi(&mut self.client, sensor)
+            ExtendedAdjustableDpi::supported_values(&mut self.client, sensor)
         } else {
             Err(HidppError::UnsupportedFeature(AdjustableDpi::FEATURE_ID))
         }
@@ -111,11 +111,11 @@ impl<T: Transport> HidppDevice<T> {
             return AdjustableDpi::sensor_dpi(&mut self.client, sensor);
         }
         if self.has_feature(ExtendedAdjustableDpi::FEATURE_ID) {
-            let params = ExtendedAdjustableDpi::sensor_dpi_parameters(&mut self.client, sensor)?;
+            let reading = ExtendedAdjustableDpi::parameters(&mut self.client, sensor)?;
             return Ok(SensorDpi {
-                sensor: params.sensor,
-                current: params.dpi_x,
-                default: params.default_dpi_x,
+                sensor: reading.sensor,
+                current: reading.dpi_x,
+                default: reading.default_dpi_x,
             });
         }
         Err(HidppError::UnsupportedFeature(AdjustableDpi::FEATURE_ID))
@@ -132,22 +132,10 @@ impl<T: Transport> HidppDevice<T> {
             return AdjustableDpi::set_sensor_dpi(&mut self.client, sensor, dpi);
         }
         if self.has_feature(ExtendedAdjustableDpi::FEATURE_ID) {
-            let caps = ExtendedAdjustableDpi::sensor_capabilities(&mut self.client, sensor)?;
-            let current = ExtendedAdjustableDpi::sensor_dpi_parameters(&mut self.client, sensor)?;
-            let write = crate::features::extended_dpi::SetDpiParameters::for_sensor(
-                &caps,
-                sensor,
-                dpi,
-                dpi,
-                current.lod,
-            );
-            return ExtendedAdjustableDpi::set_sensor_dpi_parameters(
-                &mut self.client,
-                write.sensor,
-                write.dpi_x,
-                write.dpi_y,
-                write.lod,
-            );
+            let caps = ExtendedAdjustableDpi::capabilities(&mut self.client, sensor)?;
+            let current = ExtendedAdjustableDpi::parameters(&mut self.client, sensor)?;
+            let write = SensorDpiWrite::from_capabilities(&caps, sensor, dpi, dpi, current.lod);
+            return ExtendedAdjustableDpi::write_parameters(&mut self.client, &write);
         }
         Err(HidppError::UnsupportedFeature(AdjustableDpi::FEATURE_ID))
     }
@@ -156,11 +144,11 @@ impl<T: Transport> HidppDevice<T> {
     pub fn extended_dpi_capabilities(
         &mut self,
         sensor: u8,
-    ) -> Result<Option<SensorCapabilitiesInfo>, HidppError> {
+    ) -> Result<Option<DpiSensorCaps>, HidppError> {
         if !self.has_feature(ExtendedAdjustableDpi::FEATURE_ID) {
             return Ok(None);
         }
-        ExtendedAdjustableDpi::sensor_capabilities(&mut self.client, sensor).map(Some)
+        ExtendedAdjustableDpi::capabilities(&mut self.client, sensor).map(Some)
     }
 
     fn report_rate_connection(&self) -> ConnectionType {
@@ -238,7 +226,7 @@ impl<T: Transport> HidppDevice<T> {
         let info = Backlight::get_info(&mut self.client)?;
         let mut config = Backlight::get_config(&mut self.client)?;
         config.enabled = true;
-        config.mode = BacklightMode::PermanentManual;
+        config.mode = BacklightControlMode::PermanentManual;
         config.current_level =
             crate::features::backlight::percentage_to_level(percent.min(100), info.nb_levels);
         Backlight::set_config(&mut self.client, &config)
@@ -381,7 +369,7 @@ impl<T: Transport> HidppDevice<T> {
     ///
     /// G-series mice such as the G502 X family keep their button map in
     /// onboard profile flash and do not expose 0x1b04 at all.
-    pub fn reprog_controls(&mut self) -> Result<Vec<CidInfo>, HidppError> {
+    pub fn reprog_controls(&mut self) -> Result<Vec<ControlRow>, HidppError> {
         if !self.has_feature(ReprogControls::FEATURE_ID) {
             return Ok(Vec::new());
         }
@@ -389,16 +377,16 @@ impl<T: Transport> HidppDevice<T> {
     }
 
     /// Reads the reporting/remapping state of one 0x1b04 control.
-    pub fn reprog_control_reporting(&mut self, cid: ControlId) -> Result<CidReporting, HidppError> {
+    pub fn reprog_control_reporting(&mut self, cid: ControlNumber) -> Result<ReportingState, HidppError> {
         ReprogControls::get_cid_reporting(&mut self.client, cid)
     }
 
     /// Applies a `setCidReporting` change to one 0x1b04 control.
     pub fn set_reprog_control_reporting(
         &mut self,
-        cid: ControlId,
-        change: CidReportingChange,
-    ) -> Result<CidReportingChangeEcho, HidppError> {
+        cid: ControlNumber,
+        change: ReportingChange,
+    ) -> Result<ReportingChangeEcho, HidppError> {
         ReprogControls::set_cid_reporting(&mut self.client, cid, change)
     }
 

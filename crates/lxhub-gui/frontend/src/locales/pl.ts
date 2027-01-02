@@ -539,7 +539,7 @@ export const polish = {
   "Process and Steam app id triggers require focused-window detection, which is not wired yet.": "Wyzwalacze procesu i identyfikatora aplikacji Steam wymagają wykrywania aktywnego okna, które nie jest jeszcze podłączone.",
   "Matched against the GSI game name.": "Dopasowywane do nazwy gry z GSI.",
   "Device visuals": "Grafiki urządzeń",
-  "Real device renders and button metadata cached locally from the OpenLogi asset mirror or imported from a local G HUB installation. Packs stay in the user cache and are never redistributed with LX-Hub-Next.": "Rzeczywiste rendery urządzeń i metadane przycisków buforowane lokalnie z mirrora OpenLogi lub importowane z lokalnej instalacji G HUB. Pakiety pozostają w pamięci podręcznej użytkownika i nie są redystrybuowane z LX-Hub-Next.",
+  "Real device renders and button metadata cached locally from the public asset mirror or imported from a local G HUB installation. Packs stay in the user cache and are never redistributed with LX-Hub-Next.": "Rzeczywiste rendery urządzeń i metadane przycisków buforowane lokalnie z publicznego mirrora zasobów lub importowane z lokalnej instalacji G HUB. Pakiety pozostają w pamięci podręcznej użytkownika i nie są redystrybuowane z LX-Hub-Next.",
   "Refresh asset packs": "Odśwież pakiety zasobów",
   "{count} packs cached": "Zbuforowano pakiety: {count}",
   "Path to G HUB depots / extracted folder": "Ścieżka do depotów G HUB / rozpakowanego folderu",

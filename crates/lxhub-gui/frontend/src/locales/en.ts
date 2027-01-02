@@ -538,7 +538,7 @@ export type Message =
   | "Process and Steam app id triggers require focused-window detection, which is not wired yet."
   | "Matched against the GSI game name."
   | "Device visuals"
-  | "Real device renders and button metadata cached locally from the OpenLogi asset mirror or imported from a local G HUB installation. Packs stay in the user cache and are never redistributed with LX-Hub-Next."
+  | "Real device renders and button metadata cached locally from the public asset mirror or imported from a local G HUB installation. Packs stay in the user cache and are never redistributed with LX-Hub-Next."
   | "Refresh asset packs"
   | "{count} packs cached"
   | "Path to G HUB depots / extracted folder"

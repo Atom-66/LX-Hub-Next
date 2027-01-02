@@ -13,6 +13,7 @@ use lxhub_hidpp::profiles::manage;
 
 use crate::profile_io::{parse_profile_text, write_native_file};
 use crate::session::Session;
+use crate::session_ops::RuntimeDpi;
 
 /// Picks the slot to activate after `removed` was disabled.
 ///
@@ -57,28 +58,31 @@ impl Session {
     /// active stage.
     fn commit_active_profile(&mut self, profile: &Profile) -> Result<(), String> {
         self.write_active_profile_and_reload(profile)?;
-        let active =
-            usize::from(profile.active_dpi).min(profile.dpi_levels.len().saturating_sub(1));
-        let active = active.min(u8::MAX as usize) as u8;
-        let target = profile
-            .dpi_levels
-            .get(usize::from(active))
-            .map(|level| level.x);
+        let active = levels::default_index(profile)
+            .min(profile.dpi_levels.len().saturating_sub(1))
+            .min(u8::MAX as usize) as u8;
         self.active_profile = Some(profile.clone());
         self.snapshot.buttons = profile.buttons.clone();
         self.snapshot.gshift_buttons = profile.gshift_buttons.clone();
-        if let Some(target) = target {
-            let _ = self.sync_runtime_dpi(profile, (Some(target), Some(active)))?;
-        } else {
+        if profile.dpi_levels.is_empty() {
             self.snapshot.active_stage = active;
             self.snapshot.dpi_stages = profile.dpi_levels.clone();
+        } else {
+            let _ = self.sync_runtime_dpi(
+                profile,
+                RuntimeDpi {
+                    sensor_dpi: None,
+                    active_stage: Some(active),
+                },
+            )?;
         }
         Ok(())
     }
 
     /// Appends one DPI level based on the current ladder.
     pub fn add_dpi_level(&mut self) -> Result<(), String> {
-        self.prepare_writable_profile("DPI level")?;
+        let runtime = self.capture_runtime_dpi();
+        self.prepare_writable_profile("DPI level", runtime)?;
         let range = self.snapshot.capabilities.dpi;
         let updated = {
             let profile = self
@@ -95,7 +99,8 @@ impl Session {
 
     /// Removes the DPI level at `index`, shifting the active stage safely.
     pub fn remove_dpi_level(&mut self, index: u8) -> Result<(), String> {
-        self.prepare_writable_profile("DPI level")?;
+        let runtime = self.capture_runtime_dpi();
+        self.prepare_writable_profile("DPI level", runtime)?;
         let updated = {
             let profile = self
                 .active_profile
@@ -119,7 +124,8 @@ impl Session {
 
     /// Restores the factory-style DPI ladder for the active profile.
     pub fn reset_dpi_levels(&mut self) -> Result<(), String> {
-        self.prepare_writable_profile("DPI levels")?;
+        let runtime = self.capture_runtime_dpi();
+        self.prepare_writable_profile("DPI levels", runtime)?;
         let range = self.snapshot.capabilities.dpi;
         let updated = {
             let profile = self
@@ -135,7 +141,8 @@ impl Session {
 
     /// Writes a newly created profile into the first free slot and activates it.
     pub fn create_profile(&mut self, name: &str) -> Result<(), String> {
-        self.prepare_writable_profile("new profile")?;
+        let runtime = self.capture_runtime_dpi();
+        self.prepare_writable_profile("new profile", runtime)?;
         if !self.snapshot.has_onboard_profiles {
             return Err("this device exposes no onboard profile memory".into());
         }
@@ -313,7 +320,8 @@ impl Session {
 
     /// Initializes a missing, disabled, or unreadable onboard slot with defaults.
     pub fn init_profile(&mut self, slot: u8) -> Result<(), String> {
-        self.prepare_writable_profile("profile initialization")?;
+        let runtime = self.capture_runtime_dpi();
+        self.prepare_writable_profile("profile initialization", runtime)?;
         if !self.snapshot.has_onboard_profiles {
             return Err("this device exposes no onboard profile memory".into());
         }
@@ -384,7 +392,8 @@ impl Session {
     /// profiles are copied when readable so model-specific button bindings and
     /// side buttons are preserved instead of left blank.
     pub fn restore_default_profiles(&mut self) -> Result<(), String> {
-        self.prepare_writable_profile("profile restore")?;
+        let runtime = self.capture_runtime_dpi();
+        self.prepare_writable_profile("profile restore", runtime)?;
         if !self.snapshot.has_onboard_profiles {
             return Err("this device exposes no onboard profile memory".into());
         }

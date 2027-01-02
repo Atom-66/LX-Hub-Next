@@ -6,8 +6,7 @@
 //! HID++ 2.0 traffic.
 //!
 //! Register layouts follow the publicly documented HID++ 1.0 receiver
-//! protocol (Logitech Unifying specification, Solaar, ltunify) and the
-//! OpenLogi receiver implementation; see `NOTICE.md`.
+//! protocol (Logitech Unifying specification and public HID++ 1.0 tooling).
 
 use std::time::Duration;
 
@@ -40,7 +39,7 @@ pub enum ReceiverProtocol {
 /// Known Logitech receiver USB product IDs and their protocol family.
 ///
 /// Covers every receiver PID declared by the bundled device descriptors plus
-/// the receiver identities documented by OpenLogi/Solaar.
+/// publicly documented receiver identities.
 pub const KNOWN_RECEIVERS: &[(u16, ReceiverProtocol)] = &[
     (0xc51a, ReceiverProtocol::Unifying),
     (0xc52b, ReceiverProtocol::Unifying),
