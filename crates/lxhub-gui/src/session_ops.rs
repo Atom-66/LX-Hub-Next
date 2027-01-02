@@ -49,6 +49,137 @@ impl Session {
         Ok(())
     }
 
+    /// Returns the nearest DPI value the sensor reported, or aligns to the
+    /// descriptor range when the device exposes no DPI list.
+    fn round_to_supported_dpi(&self, requested: u16) -> u16 {
+        if !self.supported_dpi.is_empty() {
+            return self
+                .supported_dpi
+                .iter()
+                .copied()
+                .min_by_key(|value| (value.abs_diff(requested), *value))
+                .unwrap_or(requested);
+        }
+        let range = self.snapshot.capabilities.dpi;
+        let clamped = requested.clamp(range.min, range.max);
+        if range.step == 0 {
+            return clamped;
+        }
+        let offset = clamped.saturating_sub(range.min);
+        let aligned = range.min + ((offset + range.step / 2) / range.step) * range.step;
+        aligned.clamp(range.min, range.max)
+    }
+
+    fn read_sensor_dpi(&mut self) -> Option<u16> {
+        self.hidpp()
+            .ok()
+            .and_then(|device| device.sensor_dpi(0).ok())
+            .map(|state| state.current)
+    }
+
+    fn write_sensor_dpi(&mut self, dpi: u16) -> Result<(), String> {
+        let count = self
+            .hidpp()?
+            .dpi_sensor_count()
+            .map_err(|err| format!("failed to query the DPI sensor count: {err}"))?;
+        if count == 0 {
+            return Err("this device reports no adjustable DPI sensor".into());
+        }
+        self.hidpp()?
+            .set_dpi(0, dpi)
+            .map_err(|err| format!("setting {dpi} DPI failed: {err}"))
+    }
+
+    /// Writes DPI to sensor 0 and confirms it with a read-back. A single
+    /// re-write is retried when the firmware acknowledged but kept the old
+    /// value (for example while waking from a low-power state). A missing
+    /// read-back leaves the acknowledged write standing, like OpenLogi.
+    pub(crate) fn set_sensor_dpi_verified(&mut self, dpi: u16) -> Result<u16, String> {
+        self.write_sensor_dpi(dpi)?;
+        let Some(actual) = self.read_sensor_dpi() else {
+            return Ok(dpi);
+        };
+        if actual == dpi {
+            return Ok(dpi);
+        }
+        self.write_sensor_dpi(dpi)?;
+        match self.read_sensor_dpi() {
+            Some(retried) if retried == dpi => Ok(dpi),
+            Some(retried) => Err(format!(
+                "the mouse did not apply {dpi} DPI (it still reports {retried} DPI)"
+            )),
+            None => Ok(dpi),
+        }
+    }
+
+    /// Reads the live sensor DPI and the hardware active DPI-stage index.
+    fn capture_live_dpi(&mut self) -> (Option<u16>, Option<u8>) {
+        let dpi = self.read_sensor_dpi();
+        let stage = self
+            .hidpp()
+            .ok()
+            .and_then(|device| OnboardProfiles::get_current_dpi_index(device.client_mut()).ok());
+        (dpi, stage)
+    }
+
+    /// Merges the live sensor DPI and active stage index into `profile` before
+    /// the sector is encoded, so writing a button binding never stores stale
+    /// DPI stages or changes the active stage behind the user's back.
+    fn apply_live_dpi_to_profile(&self, profile: &mut Profile, live: (Option<u16>, Option<u8>)) {
+        if profile.dpi_levels.is_empty() {
+            return;
+        }
+        let index = live
+            .1
+            .map(usize::from)
+            .filter(|index| *index < profile.dpi_levels.len())
+            .or_else(|| profile.dpi_levels.iter().position(|level| level.is_default))
+            .unwrap_or_else(|| {
+                usize::from(profile.active_dpi).min(profile.dpi_levels.len().saturating_sub(1))
+            });
+        let dpi = live
+            .0
+            .unwrap_or_else(|| profile.dpi_levels[index].x);
+        for (position, level) in profile.dpi_levels.iter_mut().enumerate() {
+            level.is_default = position == index;
+            if position == index {
+                level.x = dpi;
+                level.y = dpi;
+            }
+        }
+        profile.active_dpi = index as u8;
+    }
+
+    /// Restores the exact DPI and stage index read before an onboard reload and
+    /// updates the snapshot from the read-back value.
+    fn restore_runtime_dpi(
+        &mut self,
+        profile: &Profile,
+        live: (Option<u16>, Option<u8>),
+    ) -> Result<(), String> {
+        if !self.snapshot.has_dpi || profile.dpi_levels.is_empty() {
+            return Ok(());
+        }
+        let index = live
+            .1
+            .map(usize::from)
+            .filter(|index| *index < profile.dpi_levels.len())
+            .or_else(|| profile.dpi_levels.iter().position(|level| level.is_default))
+            .unwrap_or_else(|| {
+                usize::from(profile.active_dpi).min(profile.dpi_levels.len().saturating_sub(1))
+            });
+        OnboardProfiles::set_current_dpi_index(self.hidpp()?.client_mut(), index as u8)
+            .map_err(|err| format!("restoring DPI stage index {index} failed: {err}"))?;
+        let target = live
+            .0
+            .unwrap_or_else(|| profile.dpi_levels[index].x);
+        let confirmed = self.set_sensor_dpi_verified(target)?;
+        self.snapshot.current_dpi = confirmed;
+        self.snapshot.active_stage = index as u8;
+        self.snapshot.dpi_stages = profile.dpi_levels.clone();
+        Ok(())
+    }
+
     /// Switches the mouse to onboard mode, forcing a host→onboard round trip so
     /// the firmware reloads the active profile sector, then selects `slot`.
     ///
@@ -290,17 +421,59 @@ impl Session {
     }
 
     pub fn set_dpi(&mut self, dpi: u16) -> Result<(), String> {
+        self.set_dpi_confirmed(dpi).map(|_| ())
+    }
+
+    /// Sets and confirms sensor DPI, then stores the confirmed value in the
+    /// active onboard profile stage so profile switches and restarts keep it.
+    pub fn set_dpi_confirmed(&mut self, dpi: u16) -> Result<u16, String> {
         if !self.snapshot.has_dpi {
             return Err("this device has no adjustable DPI control".into());
         }
-        if !self.snapshot.capabilities.dpi_in_range(dpi) {
-            return Err(format!("{dpi} DPI is outside the supported range"));
+        let onboard_persist = self.snapshot.has_onboard_profiles
+            && lxhub_hidpp::profiles::supports_write(self.profile_format);
+        if onboard_persist
+            && (self.active_read_only
+                || self.active_sector.is_none()
+                || self.active_profile.is_none())
+        {
+            self.prepare_writable_profile("DPI change")?;
         }
-        self.hidpp()?
-            .set_dpi(0, dpi)
-            .map_err(|err| err.to_string())?;
-        self.snapshot.current_dpi = dpi;
-        Ok(())
+        let target = self.round_to_supported_dpi(dpi);
+        let confirmed = self.set_sensor_dpi_verified(target)?;
+        self.snapshot.current_dpi = confirmed;
+        if onboard_persist
+            && let Some(sector) = self.active_sector
+            && let Some(profile) = self.active_profile.clone()
+            && !profile.dpi_levels.is_empty()
+        {
+            let mut updated = profile;
+            let active = usize::from(updated.active_dpi)
+                .min(updated.dpi_levels.len().saturating_sub(1));
+            for (index, level) in updated.dpi_levels.iter_mut().enumerate() {
+                level.is_default = index == active;
+                if index == active {
+                    level.x = confirmed;
+                    level.y = confirmed;
+                }
+            }
+            updated.active_dpi = active as u8;
+            let format = self.profile_format;
+            let size = self.sector_size;
+            self.hidpp()?
+                .write_profile(format, sector, size, &updated)
+                .map_err(|err| {
+                    format!(
+                        "failed to store DPI {confirmed} in onboard profile (format {format}, sector 0x{sector:04x}): {err}"
+                    )
+                })?;
+            OnboardProfiles::set_current_dpi_index(self.hidpp()?.client_mut(), active as u8)
+                .map_err(|err| format!("setting active DPI stage {active} failed: {err}"))?;
+            self.active_profile = Some(updated.clone());
+            self.snapshot.active_stage = active as u8;
+            self.snapshot.dpi_stages = updated.dpi_levels;
+        }
+        Ok(confirmed)
     }
 
     pub fn set_active_stage(&mut self, index: u8) -> Result<(), String> {
@@ -312,17 +485,19 @@ impl Session {
             .and_then(|profile| profile.dpi_levels.get(usize::from(index)).copied());
         self.snapshot.active_stage = index;
         if let Some(level) = level {
-            self.snapshot.current_dpi = level.x;
-            let _ = self.hidpp()?.set_dpi(0, level.x);
+            let confirmed = if self.snapshot.has_dpi {
+                self.set_sensor_dpi_verified(level.x)?
+            } else {
+                level.x
+            };
+            self.snapshot.current_dpi = confirmed;
         }
         Ok(())
     }
 
     pub fn edit_stage_dpi(&mut self, stage: u8, dpi: u16) -> Result<(), String> {
         self.prepare_writable_profile("DPI stage")?;
-        if !self.snapshot.capabilities.dpi_in_range(dpi) {
-            return Err(format!("{dpi} DPI is outside the supported range"));
-        }
+        let dpi = self.round_to_supported_dpi(dpi);
         let profile = self
             .active_profile
             .as_mut()
@@ -335,7 +510,21 @@ impl Session {
         level.y = dpi;
         let to_write = profile.clone();
         self.write_active_profile_and_reload(&to_write)?;
-        self.snapshot.dpi_stages = to_write.dpi_levels.clone();
+        let active = to_write
+            .dpi_levels
+            .iter()
+            .position(|level| level.is_default)
+            .unwrap_or_else(|| {
+                usize::from(to_write.active_dpi).min(to_write.dpi_levels.len().saturating_sub(1))
+            });
+        let target_dpi = to_write
+            .dpi_levels
+            .get(active)
+            .map(|level| level.x)
+            .unwrap_or(dpi);
+        let restore = (Some(target_dpi), Some(active as u8));
+        self.active_profile = Some(to_write.clone());
+        self.restore_runtime_dpi(&to_write, restore)?;
         Ok(())
     }
 
@@ -427,7 +616,19 @@ impl Session {
                 self.snapshot.active_profile_slot,
             );
         }
+        let live_dpi = self.capture_live_dpi();
         self.prepare_writable_profile("button binding")?;
+        if self.snapshot.has_onboard_profiles {
+            let current = self.active_profile.clone();
+            if let Some(profile) = current
+                && self.snapshot.has_dpi
+            {
+                // A factory→user migration reloads the onboard profile and can
+                // change the live sensor DPI; put the captured value back
+                // before the binding is written.
+                self.restore_runtime_dpi(&profile, live_dpi)?;
+            }
+        }
         let profile_slot = self.snapshot.active_profile_slot;
         let mut store = MacroBindingStore::load_default();
         let macro_id = match &action {
@@ -446,6 +647,7 @@ impl Session {
         } else {
             None
         };
+        let original_profile = self.active_profile.clone();
         let profile = self
             .active_profile
             .as_mut()
@@ -460,8 +662,14 @@ impl Session {
             assignments.push(ButtonAssignment::new(button, action.clone()));
         }
         assignments.sort_by_key(|assignment| assignment.button);
-        let to_write = profile.clone();
-        self.write_active_profile_and_reload(&to_write)?;
+        let mut to_write = profile.clone();
+        self.apply_live_dpi_to_profile(&mut to_write, live_dpi);
+        if let Err(err) = self.write_active_profile_and_reload(&to_write) {
+            self.active_profile = original_profile;
+            return Err(err);
+        }
+        self.active_profile = Some(to_write.clone());
+        self.restore_runtime_dpi(&to_write, live_dpi)?;
         if let Some(macro_id) = macro_id {
             store.set(MacroBindingEntry {
                 model_id,
@@ -698,7 +906,10 @@ impl Session {
         if let Some(level) = profile.dpi_levels.get(usize::from(profile.active_dpi))
             && self.snapshot.has_dpi
         {
-            let _ = self.hidpp()?.set_dpi(0, level.x);
+            match self.set_sensor_dpi_verified(level.x) {
+                Ok(confirmed) => self.snapshot.current_dpi = confirmed,
+                Err(err) => return Err(err),
+            }
         }
         Ok(())
     }
@@ -924,6 +1135,7 @@ mod tests {
             reprog_button_sources: std::collections::HashMap::new(),
             lighting_info: None,
             lighting_lease: None,
+            supported_dpi: Vec::new(),
         }
     }
 

@@ -6,6 +6,7 @@ pub mod battery;
 pub mod color_led;
 pub mod device_name;
 pub mod dpi;
+pub mod extended_dpi;
 pub mod fw_version;
 pub mod g_keys;
 pub mod game_mode;
@@ -26,6 +27,9 @@ pub use color_led::{
 };
 pub use device_name::{DeviceName, DeviceType};
 pub use dpi::{AdjustableDpi, SensorDpi};
+pub use extended_dpi::{
+    ExtendedAdjustableDpi, ExtendedDpiParameters, ExtendedDpiRange, SensorCapabilitiesInfo,
+};
 pub use fw_version::{DeviceFwVersion, FirmwareInfo, FirmwareKind};
 pub use g_keys::{GKey, GKeyCapabilities};
 pub use game_mode::{GameMode, GameModeState};

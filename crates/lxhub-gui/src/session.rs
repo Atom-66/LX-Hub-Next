@@ -9,7 +9,6 @@ use std::collections::HashMap;
 
 use lxhub_core::{DeviceCapabilities, DpiRange, PollingRate, Profile};
 use lxhub_devices::{DeviceRegistry, MouseDescriptor};
-use lxhub_hidpp::features::dpi::AdjustableDpi;
 use lxhub_hidpp::features::onboard::{
     CurrentProfile, OnboardMode, OnboardProfiles, ProfileDirectoryEntry,
 };
@@ -65,6 +64,8 @@ pub struct Session {
     pub(crate) lighting_info: Option<lxhub_hidpp::lighting::LightingInfo>,
     /// Held `RgbEffects` software-control claim, restored when the session ends.
     pub(crate) lighting_lease: Option<lxhub_hidpp::lighting::RgbControlLease>,
+    /// Exact DPI values the sensor reported through `0x2201`/`0x2202`.
+    pub supported_dpi: Vec<u16>,
 }
 
 impl Session {
@@ -221,7 +222,7 @@ impl Session {
         };
         let smartshift = read_smartshift(dev, &capabilities);
         let has_hi_res_wheel = hires_wheel_supported(dev);
-        let has_dpi = dev.has_feature(AdjustableDpi::FEATURE_ID);
+        let has_dpi = dev.has_dpi();
         let has_report_rate = dev.has_feature(ReportRate::FEATURE_ID)
             || dev.has_feature(ExtendedReportRate::FEATURE_ID);
         let has_onboard_profiles = dev.has_feature(OnboardProfiles::FEATURE_ID);
@@ -242,6 +243,7 @@ impl Session {
         let firmware = read_firmware(dev);
         let sensor = dev.sensor_dpi(0).ok();
         let current_dpi = sensor.map(|value| value.current).unwrap_or(800);
+        let supported_dpi = dev.dpi_list(0).unwrap_or_default();
         let current_rate = dev.report_rate().unwrap_or(PollingRate::Hz1000);
 
         let (profile_format, sector_size, profile_count) = profile_params(dev, descriptor.as_ref());
@@ -371,6 +373,7 @@ impl Session {
             reprog_button_sources: HashMap::new(),
             lighting_info: None,
             lighting_lease: None,
+            supported_dpi,
         };
         session.init_lighting();
         Ok(session)
@@ -457,11 +460,12 @@ fn probe_capabilities(
         caps.onboard_profiles = 0;
         caps.has_gshift = false;
     }
-    if descriptor.is_none()
-        && let Ok(values) = device.dpi_list(0)
-        && let (Some(min), Some(max)) = (values.iter().min(), values.iter().max())
+    if let Ok(values) = device.dpi_list(0)
+        && !values.is_empty()
     {
-        caps.dpi = DpiRange::new(*min, *max, derive_step(&values));
+        if let (Some(min), Some(max)) = (values.iter().min(), values.iter().max()) {
+            caps.dpi = DpiRange::new(*min, *max, derive_step(&values));
+        }
     }
     caps
 }

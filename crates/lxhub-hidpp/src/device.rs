@@ -9,6 +9,7 @@ use crate::features::battery::{BatteryCapabilities, BatteryStatus, UnifiedBatter
 use crate::features::color_led::{ColorLedEffects, LedInfo};
 use crate::features::device_name::{DeviceName, DeviceType};
 use crate::features::dpi::{AdjustableDpi, SensorDpi};
+use crate::features::extended_dpi::{ExtendedAdjustableDpi, SensorCapabilitiesInfo};
 use crate::features::fw_version::{DeviceFwVersion, FirmwareInfo};
 use crate::features::g_keys::{GKey, GKeyCapabilities};
 use crate::features::game_mode::{GameMode, GameModeState};
@@ -75,16 +76,87 @@ impl<T: Transport> HidppDevice<T> {
         UnifiedBattery::status(&mut self.client)
     }
 
+    /// `true` when the device exposes either DPI feature (`0x2201` or `0x2202`).
+    pub fn has_dpi(&self) -> bool {
+        self.has_feature(AdjustableDpi::FEATURE_ID)
+            || self.has_feature(ExtendedAdjustableDpi::FEATURE_ID)
+    }
+
+    /// Number of adjustable sensors reported by the DPI feature.
+    pub fn dpi_sensor_count(&mut self) -> Result<u8, HidppError> {
+        if self.has_feature(AdjustableDpi::FEATURE_ID) {
+            AdjustableDpi::sensor_count(&mut self.client)
+        } else if self.has_feature(ExtendedAdjustableDpi::FEATURE_ID) {
+            ExtendedAdjustableDpi::sensor_count(&mut self.client)
+        } else {
+            Err(HidppError::UnsupportedFeature(AdjustableDpi::FEATURE_ID))
+        }
+    }
+
     pub fn dpi_list(&mut self, sensor: u8) -> Result<Vec<u16>, HidppError> {
-        AdjustableDpi::sensor_dpi_list(&mut self.client, sensor)
+        if self.has_feature(AdjustableDpi::FEATURE_ID) {
+            let mut values = AdjustableDpi::sensor_dpi_list(&mut self.client, sensor)?;
+            values.sort_unstable();
+            values.dedup();
+            Ok(values)
+        } else if self.has_feature(ExtendedAdjustableDpi::FEATURE_ID) {
+            ExtendedAdjustableDpi::supported_dpi(&mut self.client, sensor)
+        } else {
+            Err(HidppError::UnsupportedFeature(AdjustableDpi::FEATURE_ID))
+        }
     }
 
     pub fn sensor_dpi(&mut self, sensor: u8) -> Result<SensorDpi, HidppError> {
-        AdjustableDpi::sensor_dpi(&mut self.client, sensor)
+        if self.has_feature(AdjustableDpi::FEATURE_ID) {
+            return AdjustableDpi::sensor_dpi(&mut self.client, sensor);
+        }
+        if self.has_feature(ExtendedAdjustableDpi::FEATURE_ID) {
+            let params = ExtendedAdjustableDpi::sensor_dpi_parameters(&mut self.client, sensor)?;
+            return Ok(SensorDpi {
+                sensor: params.sensor,
+                current: params.dpi_x,
+                default: params.default_dpi_x,
+            });
+        }
+        Err(HidppError::UnsupportedFeature(AdjustableDpi::FEATURE_ID))
     }
 
+    /// Sets sensor DPI through whichever DPI feature the device exposes.
+    ///
+    /// `0x2202` writes X, Y and lift-off distance in one packet, so the sensor
+    /// capability bits decide which fields are populated: Y is locked to X when
+    /// the sensor reports an independent Y axis and sent as zero otherwise, and
+    /// the current lift-off distance is preserved.
     pub fn set_dpi(&mut self, sensor: u8, dpi: u16) -> Result<(), HidppError> {
-        AdjustableDpi::set_sensor_dpi(&mut self.client, sensor, dpi)
+        if self.has_feature(AdjustableDpi::FEATURE_ID) {
+            return AdjustableDpi::set_sensor_dpi(&mut self.client, sensor, dpi);
+        }
+        if self.has_feature(ExtendedAdjustableDpi::FEATURE_ID) {
+            let caps = ExtendedAdjustableDpi::sensor_capabilities(&mut self.client, sensor)?;
+            let current =
+                ExtendedAdjustableDpi::sensor_dpi_parameters(&mut self.client, sensor)?;
+            let dpi_y = if caps.has_dpi_y() { dpi } else { 0 };
+            let lod = if caps.has_lod() { current.lod } else { 0 };
+            return ExtendedAdjustableDpi::set_sensor_dpi_parameters(
+                &mut self.client,
+                sensor,
+                dpi,
+                dpi_y,
+                lod,
+            );
+        }
+        Err(HidppError::UnsupportedFeature(AdjustableDpi::FEATURE_ID))
+    }
+
+    /// Reads the sensor capabilities reported by `0x2202`, if present.
+    pub fn extended_dpi_capabilities(
+        &mut self,
+        sensor: u8,
+    ) -> Result<Option<SensorCapabilitiesInfo>, HidppError> {
+        if !self.has_feature(ExtendedAdjustableDpi::FEATURE_ID) {
+            return Ok(None);
+        }
+        ExtendedAdjustableDpi::sensor_capabilities(&mut self.client, sensor).map(Some)
     }
 
     fn report_rate_connection(&self) -> ConnectionType {

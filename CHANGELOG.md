@@ -6,6 +6,34 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.14.3] - 2027-01-02
+
+### Fixed
+
+- Assigning a software macro (or any button binding) no longer changes the
+  current DPI on Logitech G502 X. The binding write path previously encoded the
+  active onboard profile sector with the old DPI stages and then bounced the
+  mouse `Host → Onboard` + `setCurrentProfile`, so firmware applied the stale
+  active stage and the sensor DPI changed. Binding writes now read the live
+  sensor DPI and `getCurrentDpiIndex()`, merge them into the profile sector
+  before encoding, and restore plus verify the exact DPI and stage index after
+  the onboard reload (including during a fresh factory→user profile migration).
+- DPI changes now support `0x2202 ExtendedAdjustableDpi` when a mouse exposes
+  only that feature (the G502 X exposes `0x2202`, not `0x2201`). Supported DPI
+  is read from the device range pages (G502 X: 100–44000 with stepped ranges
+  such as 1000–2000 in steps of 10 and 20000–32000 in steps of 125), requests
+  are rounded to real sensor steps, writes use sensor index 0 with big-endian
+  X/Y DPI and preserved lift-off distance, and every write is confirmed by a
+  read-back with one retry.
+- Confirmed DPI is persisted into the active onboard DPI stage and
+  `setCurrentDpiIndex`, so it survives profile switches and restarts. Macro
+  bindings on `DPI Up` / `DPI Down` / `DPI Shift` store only the reserved
+  keyboard trigger marker and fully replace the native DPI action.
+- Added wire/PTY regression tests covering `0x2202` range parsing, DPI
+  rounding, big-endian parameter writes, read-back confirmation, onboard
+  sector persistence, and macro assignment preserving 3000 DPI on the G502 X
+  format-4 emulator, plus an `0x2201` wire test.
+
 ## [0.14.2] - 2027-01-02
 
 ### Fixed

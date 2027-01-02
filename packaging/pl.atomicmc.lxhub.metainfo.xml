@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.14.3" date="2027-01-02">
+      <description>
+        <p>Fixes unexpected DPI changes on the Logitech G502 X when assigning a software macro or button binding: binding writes now capture the live sensor DPI and active DPI-stage index, merge them into the onboard profile sector before encoding, and restore and verify the exact DPI after the host-to-onboard reload. DPI changes go through 0x2202 ExtendedAdjustableDpi when a mouse exposes only that feature (including the G502 X 100–44000 stepped ranges), round to the sensor-reported DPI steps, verify with read-back, and persist into the active onboard DPI stage. Macro markers on DPI Up/DPI Down/DPI Shift replace the native action fully.</p>
+      </description>
+    </release>
     <release version="0.14.2" date="2027-01-02">
       <description>
         <p>Fixes assigning software macros to physical buttons on writable onboard-profile mice such as the Logitech G502 X (including DPI Up): readback verification now checks the encoded keyboard trigger marker instead of the local macro id, marker keys round-trip canonically through onboard decoding, and failures report the exact HID++ error code plus requested/stored four-byte values per button. Udev rules also grant active-seat uaccess to the mouse keyboard/consumer input collection used for macro trigger markers.</p>

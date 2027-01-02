@@ -16,6 +16,8 @@ For wire-format interoperability, we consult public HID++ 2.0 / 4.2 protocol doc
 
 The ReprogControlsV4 (`0x1b04`) protocol model in `crates/lxhub-hidpp/src/features/reprog_controls.rs` adapts the typed wire layout and control-ID conventions documented by **OpenLogi** (<https://github.com/AprilNEA/OpenLogi>, MIT / Apache-2.0, Copyright 2026 AprilNEA); its license notices and copyright remain with the OpenLogi authors.
 
+The AdjustableDpi (`0x2201`) and ExtendedAdjustableDpi (`0x2202`) protocol models in `crates/lxhub-hidpp/src/features/{dpi,extended_dpi}.rs`, including the range-list grammar and sensor-parameter write flow, adapt the wire layout documented by **OpenLogi** (<https://github.com/AprilNEA/OpenLogi>, MIT / Apache-2.0, Copyright 2026 AprilNEA); its license notices and copyright remain with the OpenLogi authors.
+
 The ColorLedEffects (`0x8070`), RgbEffects (`0x8071`) and Backlight2 (`0x1982`) protocol models in `crates/lxhub-hidpp/src/features/{color_led,rgb_effects,backlight}.rs` and the effect-discovery/software-control flow in `crates/lxhub-hidpp/src/lighting.rs` adapt the wire layout, effect-ID table and per-session RGB ownership conventions documented by **OpenLogi** (<https://github.com/AprilNEA/OpenLogi>, MIT / Apache-2.0, Copyright 2026 AprilNEA); its license notices and copyright remain with the OpenLogi authors.
 
 ## Device visuals

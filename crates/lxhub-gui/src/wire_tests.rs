@@ -76,6 +76,13 @@ struct EmuState {
     backlight_levels: u8,
     backlight_level: u8,
     backlight_config_writes: Vec<[u8; 16]>,
+    // DPI feature (0x2201 AdjustableDpi or 0x2202 ExtendedAdjustableDpi)
+    dpi_extended: bool,
+    dpi_adjustable: bool,
+    dpi_current: u16,
+    dpi_default: u16,
+    dpi_index: u8,
+    dpi_writes: Vec<[u8; 16]>,
     // Fault injection for write/verification regression tests.
     write_end_error: Option<u8>,
     mutate_sector_binding: Option<(usize, [u8; 4])>,
@@ -103,6 +110,12 @@ impl EmuState {
         }
         if self.backlight_enabled {
             push(0x1982, 3);
+        }
+        if self.dpi_adjustable {
+            push(0x2201, 0);
+        }
+        if self.dpi_extended {
+            push(0x2202, 0);
         }
         entries
     }
@@ -243,6 +256,8 @@ fn handle_request(
     let rgb_index = state.feature_index(0x8071);
     let led_index = state.feature_index(0x8070);
     let backlight_index = state.feature_index(0x1982);
+    let dpi_extended_index = state.feature_index(0x2202);
+    let dpi_adjustable_index = state.feature_index(0x2201);
     if request.feature_index == 0 {
         match request.function_id() {
             // IRoot.getFeature
@@ -290,7 +305,150 @@ fn handle_request(
     if Some(request.feature_index) == backlight_index {
         return handle_backlight(state, request, params);
     }
+    if Some(request.feature_index) == dpi_extended_index {
+        return handle_dpi_extended(state, request, params);
+    }
+    if Some(request.feature_index) == dpi_adjustable_index {
+        return handle_dpi_adjustable(state, request, params);
+    }
     Err(2)
+}
+
+fn g502x_dpi_range_stream() -> Vec<u8> {
+    let words: [u16; 20] = [
+        100,
+        0xE001,
+        200,
+        0xE002,
+        500,
+        0xE005,
+        1000,
+        0xE00A,
+        2000,
+        0xE014,
+        5000,
+        0xE032,
+        10000,
+        0xE064,
+        20000,
+        0xE07D,
+        32000,
+        0xE0C8,
+        44000,
+        0x0000,
+    ];
+    let mut stream = Vec::with_capacity(words.len() * 2);
+    for word in words {
+        stream.extend_from_slice(&word.to_be_bytes());
+    }
+    stream
+}
+
+fn handle_dpi_extended(
+    state: &mut EmuState,
+    request: &Report,
+    params: &[u8],
+) -> Result<Vec<u8>, u8> {
+    match request.function_id() {
+        // getSensorCount
+        0 => Ok(vec![1]),
+        // getSensorCapabilities
+        1 => {
+            let sensor = params[0];
+            if sensor != 0 {
+                return Err(2);
+            }
+            Ok(vec![0, 5, 0x01]) // DPI_Y supported, no LOD
+        }
+        // getSensorDpiRanges
+        2 => {
+            let sensor = params[0];
+            let direction = params[1];
+            let page = usize::from(params[2]);
+            if sensor != 0 || direction != 0 {
+                return Err(2);
+            }
+            let stream = g502x_dpi_range_stream();
+            let mut row = vec![sensor, direction, page as u8];
+            let start = page * 13;
+            for offset in 0..13 {
+                row.push(stream.get(start + offset).copied().unwrap_or(0));
+            }
+            Ok(row)
+        }
+        // getSensorDpiList
+        3 => {
+            let sensor = params[0];
+            let direction = params[1];
+            if sensor != 0 || direction != 0 {
+                return Err(2);
+            }
+            let mut row = vec![sensor, direction];
+            for value in [800u16, 1600, 3200, 0] {
+                row.extend_from_slice(&value.to_be_bytes());
+            }
+            Ok(row)
+        }
+        // getSensorDpiParameters
+        5 => {
+            let sensor = params[0];
+            if sensor != 0 {
+                return Err(2);
+            }
+            let mut row = vec![sensor];
+            row.extend_from_slice(&state.dpi_current.to_be_bytes());
+            row.extend_from_slice(&state.dpi_default.to_be_bytes());
+            row.extend_from_slice(&state.dpi_current.to_be_bytes());
+            row.extend_from_slice(&state.dpi_default.to_be_bytes());
+            row.push(0);
+            Ok(row)
+        }
+        // setSensorDpiParameters
+        6 => {
+            let mut raw = [0u8; 16];
+            raw.copy_from_slice(&params[..16.min(params.len())]);
+            if raw[0] != 0 {
+                return Err(2);
+            }
+            state.dpi_writes.push(raw);
+            state.dpi_current = u16::from_be_bytes([raw[1], raw[2]]);
+            Ok(vec![raw[0]])
+        }
+        _ => Err(2),
+    }
+}
+
+fn handle_dpi_adjustable(
+    state: &mut EmuState,
+    request: &Report,
+    params: &[u8],
+) -> Result<Vec<u8>, u8> {
+    match request.function_id() {
+        0 => Ok(vec![1]),
+        1 => {
+            let mut row = vec![0u8];
+            for value in [100u16, 200, 400, 800, 1600, 3200, 6400] {
+                row.extend_from_slice(&value.to_be_bytes());
+            }
+            Ok(row)
+        }
+        2 => {
+            let mut row = vec![0u8];
+            row.extend_from_slice(&state.dpi_current.to_be_bytes());
+            row.extend_from_slice(&state.dpi_default.to_be_bytes());
+            Ok(row)
+        }
+        3 => {
+            let mut raw = [0u8; 16];
+            raw[0] = params[0];
+            raw[1] = params[1];
+            raw[2] = params[2];
+            state.dpi_writes.push(raw);
+            state.dpi_current = u16::from_be_bytes([params[1], params[2]]);
+            Ok(vec![])
+        }
+        _ => Err(2),
+    }
 }
 
 fn handle_rgb(state: &mut EmuState, request: &Report, params: &[u8]) -> Result<Vec<u8>, u8> {
@@ -440,6 +598,47 @@ fn handle_backlight(state: &mut EmuState, request: &Report, params: &[u8]) -> Re
     }
 }
 
+fn apply_onboard_profile_dpi(state: &mut EmuState) {
+    if !(state.dpi_extended || state.dpi_adjustable) {
+        return;
+    }
+    let slot = usize::from(state.current.1.saturating_sub(1));
+    let directory = state
+        .sectors
+        .get(&0x0000)
+        .or_else(|| state.sectors.get(&0x0100));
+    let sector_id = directory
+        .and_then(|dir| dir.get(slot * 4..slot * 4 + 4))
+        .map(|entry| u16::from_be_bytes([entry[0], entry[1]]))
+        .filter(|sector| *sector != 0 && *sector != 0xFFFF)
+        .unwrap_or(if slot == 0 { 1 } else { 0x0101 + slot as u16 });
+    let Some(sector) = state.sectors.get(&sector_id) else {
+        return;
+    };
+    if sector.len() < 13 {
+        return;
+    }
+    let active = usize::from(sector[1]);
+    let mut stages = 0usize;
+    for stage in 0..5 {
+        let at = 3 + stage * 2;
+        if let Some(slice) = sector.get(at..at + 2)
+            && u16::from_le_bytes([slice[0], slice[1]]) != 0
+        {
+            stages = stage + 1;
+        }
+    }
+    if stages == 0 {
+        return;
+    }
+    let active = active.min(stages - 1);
+    let at = 3 + active * 2;
+    if let Some(slice) = sector.get(at..at + 2) {
+        state.dpi_index = active as u8;
+        state.dpi_current = u16::from_le_bytes([slice[0], slice[1]]);
+    }
+}
+
 fn handle_onboard(
     state: &mut EmuState,
     staging: &mut Option<Staging>,
@@ -466,6 +665,9 @@ fn handle_onboard(
         1 => {
             state.mode = params[0];
             state.modes_set.push(params[0]);
+            if params[0] == 1 {
+                apply_onboard_profile_dpi(state);
+            }
             Ok(vec![])
         }
         // getMode
@@ -474,6 +676,7 @@ fn handle_onboard(
         3 => {
             state.current = (params[0], params[1]);
             state.current_history.push(state.current);
+            apply_onboard_profile_dpi(state);
             Ok(vec![])
         }
         // getCurrentProfile
@@ -548,9 +751,12 @@ fn handle_onboard(
             Ok(vec![])
         }
         // getCurrentDpiIndex
-        11 => Ok(vec![0]),
+        11 => Ok(vec![state.dpi_index]),
         // setCurrentDpiIndex
-        12 => Ok(vec![]),
+        12 => {
+            state.dpi_index = params[0];
+            Ok(vec![])
+        }
         _ => Err(2),
     }
 }
@@ -716,6 +922,12 @@ fn blank_state(format: u8, reprog_enabled: bool) -> EmuState {
         backlight_levels: 0,
         backlight_level: 0,
         backlight_config_writes: Vec::new(),
+        dpi_extended: false,
+        dpi_adjustable: false,
+        dpi_current: 800,
+        dpi_default: 800,
+        dpi_index: 0,
+        dpi_writes: Vec::new(),
         write_end_error: None,
         mutate_sector_binding: None,
     };
@@ -1092,6 +1304,162 @@ fn g502x_onboard_write_error_reports_hidpp_code_and_sector() {
         assert!(err.contains("HID++ error 0x04"), "{err}");
         assert!(err.contains("format 4"), "{err}");
         assert!(err.contains("sector 0x0001"), "{err}");
+    });
+}
+
+#[test]
+fn g502x_extended_dpi_rounds_validates_reads_back_and_persists_onboard_stage() {
+    with_lighting_config(|| {
+        let mut state = blank_state(4, false);
+        state.dpi_extended = true;
+        state.dpi_default = 1600;
+        state.dpi_current = 800;
+        let mut device = PtyDevice::new(state, 4, false);
+        let mut session = open_session(&mut device);
+        assert!(session.snapshot.has_dpi, "0x2202 must enable DPI control");
+        assert!(session.supported_dpi.contains(&3000));
+        assert!(!session.supported_dpi.contains(&251));
+        assert_eq!(session.snapshot.capabilities.dpi.min, 100);
+        assert_eq!(session.snapshot.capabilities.dpi.max, 44000);
+
+        session
+            .set_dpi(3000)
+            .expect("G502 X DPI 3000 must be accepted through 0x2202");
+        assert_eq!(session.snapshot.current_dpi, 3000);
+        {
+            let st = device.state();
+            assert_eq!(st.dpi_current, 3000);
+            let raw = st.dpi_writes.last().expect("0x2202 setSensorDpiParameters sent");
+            assert_eq!(raw[0], 0, "sensor index 0");
+            assert_eq!(&raw[1..3], &[0x0B, 0xB8], "DPI X is big-endian 3000");
+            assert_eq!(&raw[3..5], &[0x0B, 0xB8], "DPI Y locked to X");
+            let sector = st.sectors.get(&0x0001).expect("user profile sector");
+            let profile = profiles::decode_profile(4, sector).unwrap();
+            assert_eq!(
+                profile.active_dpi_level().map(|level| level.x),
+                Some(3000),
+                "active onboard DPI stage stores the confirmed value"
+            );
+        }
+
+        // A value that is not on the sensor's real step grid is rounded to the
+        // nearest reported step before it is written.
+        session.set_dpi(251).expect("DPI is rounded to the reported grid");
+        assert_eq!(session.snapshot.current_dpi, 250);
+        session.set_dpi(1234).expect("DPI rounded to nearest supported value");
+        let rounded = session.snapshot.current_dpi;
+        assert!(session.supported_dpi.contains(&rounded), "{rounded}");
+        assert_eq!(rounded, 1230);
+    });
+}
+
+#[test]
+fn g502x_macro_binding_preserves_live_dpi_and_replaces_native_dpi_buttons() {
+    with_lighting_config(|| {
+        let mut state = blank_state(4, false);
+        state.dpi_extended = true;
+        state.dpi_default = 1600;
+        state.dpi_current = 800;
+        let mut device = PtyDevice::new(state, 4, false);
+        let mut session = open_session(&mut device);
+        session.snapshot.model_id = "g502x".into();
+
+        // Simulate a live runtime DPI set to 3000 without the profile sector
+        // having been updated yet: macro assignment must capture and preserve it.
+        session
+            .hidpp()
+            .unwrap()
+            .set_dpi(0, 3000)
+            .expect("runtime DPI set");
+        assert_eq!(session.snapshot.current_dpi, 800);
+
+        session
+            .assign_action(10, 0, "macro:clicker")
+            .expect("DPI Up macro assignment succeeds");
+        {
+            let st = device.state();
+            assert_eq!(st.dpi_current, 3000, "macro assignment must not change DPI");
+            let sector = st.sectors.get(&0x0001).expect("user profile sector");
+            assert_eq!(
+                &sector[68..72],
+                &[0x80, 0x02, 0x00, 0x71],
+                "DPI Up slot 10 is fully replaced by the trigger marker"
+            );
+            let profile = profiles::decode_profile(4, sector).unwrap();
+            assert_eq!(
+                profile.active_dpi_level().map(|level| level.x),
+                Some(3000),
+                "profile sector keeps the live DPI value"
+            );
+        }
+        assert_eq!(session.snapshot.current_dpi, 3000);
+        assert_eq!(session.snapshot.active_stage, 0);
+
+        // DPI Shift (button 5) also uses a macro marker instead of the native
+        // DPI-shift hardware action and leaves DPI untouched.
+        session
+            .assign_action(5, 0, "macro:shift")
+            .expect("DPI Shift macro assignment succeeds");
+        {
+            let st = device.state();
+            assert_eq!(st.dpi_current, 3000);
+            let sector = st.sectors.get(&0x0001).expect("user profile sector");
+            assert_eq!(
+                &sector[48..52],
+                &[0x80, 0x02, 0x00, 0x6C],
+                "macro marker replaces native DPI Shift on button 5"
+            );
+            assert_eq!(
+                &sector[32 + 9 * 4..32 + 10 * 4],
+                &[0x80, 0x02, 0x00, 0x71],
+                "DPI Up marker still stored on button 10"
+            );
+        }
+        assert_eq!(session.snapshot.current_dpi, 3000);
+
+        let store_path = crate::macro_bindings::MacroBindingStore::default_path().unwrap();
+        let store_json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&store_path).unwrap()).unwrap();
+        let bindings = store_json["bindings"].as_array().unwrap();
+        assert!(
+            bindings.iter().any(|entry| {
+                entry["button"] == 10 && entry["previous"]["mouse"] == "dpi_up"
+            }),
+            "{store_json}"
+        );
+        assert!(
+            bindings.iter().any(|entry| {
+                entry["button"] == 5 && entry["previous"]["mouse"] == "dpi_shift"
+            }),
+            "{store_json}"
+        );
+    });
+}
+
+#[test]
+fn g502x_adjustable_dpi_uses_sensor_zero_big_endian_and_preserves_stage_index() {
+    with_lighting_config(|| {
+        let mut state = blank_state(4, false);
+        state.dpi_adjustable = true;
+        state.dpi_current = 800;
+        state.dpi_default = 800;
+        let mut device = PtyDevice::new(state, 4, false);
+        let mut session = open_session(&mut device);
+
+        session.set_dpi(1600).expect("0x2201 DPI set");
+        {
+            let st = device.state();
+            let raw = st.dpi_writes.last().expect("0x2201 setSensorDpi sent");
+            assert_eq!(&raw[..3], &[0, 0x06, 0x40]);
+            assert_eq!(st.dpi_current, 1600);
+        }
+        // Move to stage 1 of the onboard profile, then assign a macro; the
+        // stage index and sensor DPI must both survive the onboard reload.
+        session
+            .assign_action(6, 0, "macro:forward")
+            .expect("macro on Forward button");
+        assert_eq!(session.snapshot.current_dpi, 1600);
+        assert_eq!(device.state().dpi_current, 1600);
     });
 }
 

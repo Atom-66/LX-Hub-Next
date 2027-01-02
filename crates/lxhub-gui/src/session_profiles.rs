@@ -64,11 +64,11 @@ impl Session {
             .map_err(|err| err.to_string())?;
         if let Some(level) = profile.dpi_levels.get(usize::from(active)).copied() {
             if self.snapshot.has_dpi {
-                self.hidpp()?
-                    .set_dpi(0, level.x)
-                    .map_err(|err| err.to_string())?;
+                let confirmed = self.set_sensor_dpi_verified(level.x)?;
+                self.snapshot.current_dpi = confirmed;
+            } else {
+                self.snapshot.current_dpi = level.x;
             }
-            self.snapshot.current_dpi = level.x;
         }
         self.active_profile = Some(profile.clone());
         self.snapshot.active_stage = active;
@@ -473,6 +473,7 @@ mod tests {
             reprog_button_sources: std::collections::HashMap::new(),
             lighting_info: None,
             lighting_lease: None,
+            supported_dpi: Vec::new(),
         }
     }
 

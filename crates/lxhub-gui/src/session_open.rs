@@ -154,6 +154,7 @@ pub(crate) fn open_audio(
         reprog_button_sources: std::collections::HashMap::new(),
         lighting_info: None,
         lighting_lease: None,
+        supported_dpi: Vec::new(),
     }
 }
 
