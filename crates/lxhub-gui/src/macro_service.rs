@@ -1,8 +1,12 @@
 //! Dedicated macro service/listener thread.
 //!
 //! The service owns the library file and never shares a command queue or lock
-//! with the HID++ worker. Passive input capture only runs while recording or
-//! Button Spy is active and communicates over channels; it never grabs devices.
+//! with the HID++ worker. Optional `/dev/input` and `/dev/uinput` access is
+//! probed only when a software macro action is requested (recording, Button
+//! Spy, trigger playback or macro test); basic mouse control, HID++ button
+//! assignments, DPI and lighting never touch those nodes. Passive input
+//! capture only runs while recording or Button Spy is active and communicates
+//! over channels; it never grabs devices except for active macro triggers.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -156,7 +160,8 @@ impl MacroSender {
 }
 
 /// Spawns the macro service thread. It resolves the library path and probes
-/// capabilities inside the thread, never during application startup.
+/// optional input/uinput capabilities lazily, only when requested by the user
+/// (recording, Button Spy, macro trigger playback or a macro test).
 pub fn spawn_macro_service(
     emitter: MacroEmitter,
     worker_tx: Sender<Command>,
@@ -238,6 +243,23 @@ fn unavailable_input(message: impl Into<String>) -> MacroInputStatus {
     }
 }
 
+fn pending_input_status() -> MacroInputStatus {
+    MacroInputStatus {
+        available: false,
+        devices: 0,
+        denied: 0,
+        permission_denied: false,
+        message: None,
+    }
+}
+
+fn pending_uinput_status() -> MacroUinputStatus {
+    MacroUinputStatus {
+        available: false,
+        message: None,
+    }
+}
+
 fn unavailable_uinput(message: impl Into<String>) -> MacroUinputStatus {
     MacroUinputStatus {
         available: false,
@@ -295,14 +317,8 @@ impl MacroRuntime {
             error,
             recording: false,
             spy_enabled: false,
-            input: input_probe(),
-            uinput: match uinput_probe() {
-                Ok(()) => MacroUinputStatus {
-                    available: true,
-                    message: None,
-                },
-                Err(err) => unavailable_uinput(err),
-            },
+            input: pending_input_status(),
+            uinput: pending_uinput_status(),
             triggers: Vec::new(),
             trigger_keys: Arc::new(RwLock::new(HashSet::new())),
             grab_active: false,
@@ -329,14 +345,6 @@ impl MacroRuntime {
         error: String,
         worker_tx: Option<Sender<Command>>,
     ) -> Self {
-        let input = input_probe();
-        let uinput = match uinput_probe() {
-            Ok(()) => MacroUinputStatus {
-                available: true,
-                message: None,
-            },
-            Err(err) => unavailable_uinput(err),
-        };
         let emitter: Arc<Mutex<MacroEmitter>> = Arc::new(Mutex::new(emitter));
         let (player, player_handle) = spawn_runtime_player(emitter.clone());
         Self {
@@ -347,8 +355,8 @@ impl MacroRuntime {
             error: Some(error),
             recording: false,
             spy_enabled: false,
-            input,
-            uinput,
+            input: pending_input_status(),
+            uinput: pending_uinput_status(),
             triggers: Vec::new(),
             trigger_keys: Arc::new(RwLock::new(HashSet::new())),
             grab_active: false,
@@ -433,9 +441,17 @@ impl MacroRuntime {
     }
 
     fn refresh_probes(&mut self) {
+        self.refresh_input_probe();
+        self.refresh_uinput_probe();
+    }
+
+    fn refresh_input_probe(&mut self) {
         if !self.listener_active() {
             self.input = (self.input_probe)();
         }
+    }
+
+    fn refresh_uinput_probe(&mut self) {
         self.uinput = match (self.uinput_probe)() {
             Ok(()) => MacroUinputStatus {
                 available: true,
@@ -531,7 +547,6 @@ impl MacroRuntime {
     }
 
     fn run(&mut self, rx: Receiver<ServiceInput>, tx: Sender<ServiceInput>) {
-        self.refresh_probes();
         self.publish();
         while let Ok(message) = rx.recv() {
             match message {
@@ -562,7 +577,8 @@ impl MacroRuntime {
                 self.stop_player();
             }
             MacroCommand::List => {
-                self.refresh_probes();
+                // Listing/opening the Macros page is passive: no `/dev/input`
+                // or `/dev/uinput` probe unless software macros are requested.
                 self.publish();
             }
             MacroCommand::SaveMacro(draft) => self.save_macro(draft),
@@ -589,13 +605,19 @@ impl MacroRuntime {
         self.triggers = triggers;
         self.sync_trigger_keys();
         if !self.triggers.is_empty() {
+            // Software macro trigger playback is the only feature that needs
+            // evdev markers and the uinput proxy; probe on demand here.
+            self.refresh_probes();
             if let Err(err) = self.ensure_listener(tx) {
                 self.toast(err, true);
             }
         } else if !self.recording && !self.spy_enabled {
             self.stop_listener();
+            self.input = pending_input_status();
+            self.uinput = pending_uinput_status();
+            self.grab_active = false;
+            self.trigger_error = None;
         }
-        self.refresh_probes();
         self.publish();
     }
 
@@ -616,6 +638,19 @@ impl MacroRuntime {
                 return;
             }
         };
+        // Macro tests are software-macro emulation: probe optional uinput
+        // access on demand, never during normal app/device use.
+        self.refresh_uinput_probe();
+        if !self.uinput.available {
+            self.publish();
+            let message = self
+                .uinput
+                .message
+                .clone()
+                .unwrap_or_else(|| "Macro test needs optional virtual input access".into());
+            self.toast(message, true);
+            return;
+        }
         self.test_request = self.test_request.wrapping_add(1);
         let Some(player) = &self.player else {
             self.toast("Macro playback thread is not running", true);
@@ -837,7 +872,8 @@ impl MacroRuntime {
         if self.recording {
             return;
         }
-        self.refresh_probes();
+        // Recording reads evdev events only; never touch /dev/uinput here.
+        self.refresh_input_probe();
         if !self.input.available {
             self.publish();
             self.toast("Input recording is unavailable on this system", true);
@@ -873,7 +909,8 @@ impl MacroRuntime {
 
     fn set_spy_enabled(&mut self, enabled: bool, tx: &Sender<ServiceInput>) {
         if enabled {
-            self.refresh_probes();
+            // Button Spy reads evdev events only; never touch /dev/uinput here.
+            self.refresh_input_probe();
             if !self.input.available {
                 self.spy_enabled = false;
                 self.publish();
@@ -1130,6 +1167,76 @@ mod tests {
             sequence: None,
         });
         assert_eq!(std::fs::read(&path).unwrap(), b"not-json");
+    }
+
+    #[test]
+    fn startup_and_list_do_not_probe_optional_input_or_uinput() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = temp_dir("lazy-probes");
+        let path = library_path(&dir);
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let input_calls = Arc::new(AtomicUsize::new(0));
+        let uinput_calls = Arc::new(AtomicUsize::new(0));
+        let input_counter = input_calls.clone();
+        let uinput_counter = uinput_calls.clone();
+        let mut rt = MacroRuntime::new(
+            path,
+            capture_emitter(events.clone()),
+            Box::new(move || {
+                input_counter.fetch_add(1, Ordering::SeqCst);
+                MacroInputStatus {
+                    available: false,
+                    devices: 0,
+                    denied: 1,
+                    permission_denied: true,
+                    message: Some("open /dev/input/event0: Permission denied".into()),
+                }
+            }),
+            Box::new(move || {
+                uinput_counter.fetch_add(1, Ordering::SeqCst);
+                Err("open /dev/uinput: Permission denied".into())
+            }),
+            None,
+        );
+        assert_eq!(input_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(uinput_calls.load(Ordering::SeqCst), 0);
+        let state = rt.state();
+        assert!(!state.input.available);
+        assert!(state.input.message.is_none());
+        assert!(!state.uinput.available);
+        assert!(state.uinput.message.is_none());
+
+        let (tx, _rx) = mpsc::channel();
+        rt.handle_command(MacroCommand::List, &tx);
+        rt.handle_command(MacroCommand::SetTriggers(Vec::new()), &tx);
+        assert_eq!(input_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(uinput_calls.load(Ordering::SeqCst), 0);
+
+        // Probing happens only when the user asks for software-macro input.
+        rt.handle_command(MacroCommand::StartRecording(RecordOptions::default()), &tx);
+        assert_eq!(input_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(uinput_calls.load(Ordering::SeqCst), 0);
+        assert!(rt.state().input.permission_denied);
+
+        // A macro test needs the optional virtual output device only.
+        let step = MacroStep::Key {
+            binding: lxhub_core::KeyboardBinding::new(
+                lxhub_core::KeyModifiers::NONE,
+                lxhub_core::Key::A,
+            ),
+            delay_ms: 5,
+        };
+        rt.macros.push(MacroDefinition {
+            id: "m-test".into(),
+            name: "Test".into(),
+            mode: MacroMode::Once,
+            steps: vec![step],
+            sequence: None,
+        });
+        rt.handle_command(MacroCommand::PlayTest("m-test".into()), &tx);
+        assert_eq!(input_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(uinput_calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]

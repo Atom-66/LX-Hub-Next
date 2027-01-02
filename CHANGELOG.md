@@ -6,6 +6,40 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.14.0] - 2027-01-02
+
+### Changed
+
+- **Basic mouse support and button assignments no longer touch evdev or
+  uinput.** Opening the device, DPI/polling rate, lighting, onboard profiles
+  and HID++ button assignments (onboard profile writes or `0x1b04` runtime
+  remapping) use only `hidraw`/HID++. The macro service no longer probes
+  `/dev/input/event*` or `/dev/uinput` at startup or when listing/opening the
+  Macros page; those optional nodes are probed and the listener/proxy is
+  started only on demand for recording, Button Spy, macro trigger playback or
+  a macro test.
+- **Udev rules require no `input` group membership.** `udev/70-lx-hub.rules`
+  now grants active-seat `uaccess` only (no `GROUP="input"`, `MODE="0660"` or
+  `OWNER` fallback), scopes `event*` to `ID_INPUT_MOUSE=="1"`, adds
+  `OPTIONS+="static_node=uinput"` for the optional virtual device, and is
+  installed automatically by `.deb`/`.rpm`, Arch `PKGBUILD`, AUR `PKGBUILD`,
+  `scripts/install-garuda.sh` and `install.sh` (including the AppImage
+  fallback). Package post-install scripts reload udev automatically.
+- **Macros page idle by default.** The Playback engine badge reads
+  `Idle`/`Bezczynna` with no permission warning when no software macro is
+  active; Record and Button Spy attempt optional access on demand and show a
+  clear optional-input message (no manual `usermod`/input-group instructions)
+  if it is unavailable.
+
+### Added
+
+- Regression test proving startup, command listing and empty trigger sync do
+  not invoke the optional input/uinput probes, and that probing happens only
+  when software-macro input is requested.
+- Release workflow checks that AppImage, `.deb`, `.rpm` and Arch packages
+  contain the `uaccess` udev rule with no `GROUP="input"` and that package
+  post-install scripts reload udev.
+
 ## [0.13.0] - 2027-01-02
 
 ### Added

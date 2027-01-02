@@ -57,7 +57,7 @@ pub fn run() -> i32 {
         );
         if !entry.accessible {
             println!(
-                "  hint            : grant hidraw permissions (udev rule / plugdev) and disconnect/reconnect; settings are untouched"
+                "  hint            : reopen the LX-Hub-Next package to install its udev rule (active-seat uaccess), then disconnect/reconnect the mouse; settings are untouched"
             );
             continue;
         }

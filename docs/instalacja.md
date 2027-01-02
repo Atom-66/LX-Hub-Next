@@ -44,38 +44,36 @@ działają offline. Odświeżenie: `lxhub-gui --assets-sync` albo **Settings
 → Device visuals → Refresh asset packs**. Import z lokalnego G HUB:
 `lxhub-gui --assets-import <ścieżka>` lub pole **Import** w tej samej karcie.
 
-## Makra i uprawnienia (udev / uinput)
+## Makra software'owe i opcjonalny dostęp do wejścia (udev)
+
+Podstawowa obsługa myszy — DPI, częstotliwość raportowania, podświetlenie,
+profile oraz przypisania przycisków (profile onboard lub remapowanie HID++
+`0x1b04`) — działa wyłącznie przez `hidraw*` i HID++. Pakiet automatycznie
+instaluje regułę [`udev/70-lx-hub.rules`](../udev/70-lx-hub.rules), która nadaje
+aktywnej sesji `TAG+="uaccess"` dla obsługiwanych urządzeń Logitech; **nie
+wymaga członkostwa w grupie `input` ani żadnej ręcznej komendy `usermod`**.
+Reguła jest dostarczana automatycznie przez `.deb`/`.rpm`, pakiet Arch
+(`PKGBUILD`), AUR (`PKGBUILD`), `scripts/install-garuda.sh` oraz `install.sh`
+(również dla fallbacku AppImage), a skrypty pakietu przeładowują udev.
 
 Makr nie da się zapisać w pamięci onboard myszy, dlatego LX-Hub-Next trzyma
 bibliotekę (`~/.config/lx-hub/macros.json`) i przypisania klawiszy
 (`~/.config/lx-hub/macro-bindings.json`) lokalnie, a w profilu urządzenia zapisuje
 zarezerwowany znacznik klawiatury dla danego przycisku i warstwy (Primary/G-Shift).
-Odtwarzanie makr tworzy wirtualne urządzenie wejścia przez `/dev/uinput`, a
-wyzwalanie przycisków wymaga czytania i przechwytywania zdarzeń z
-`/dev/input/event*` dla urządzenia Logitech. Reguła udev generowana przez projekt
-obejmuje `hidraw*`, `event*` (po VID/PID wspieranych urządzeń) oraz `uinput` i
-nadaje grupie `input` uprawnienia odczytu/zapisu oraz `uaccess`.
-
-Po instalacji pakietu lub budowie ze źródeł:
-
-```bash
-sudo install -Dm644 udev/70-lx-hub.rules /etc/udev/rules.d/70-lx-hub.rules
-sudo udevadm control --reload-rules
-sudo udevadm trigger
-# Wyloguj się i zaloguj ponownie (lub podłącz ponownie mysz), aby odświeżyć uprawnienia.
-# Gdy sesja nie przydziela uaccess, dodaj użytkownika do grupy input:
-sudo usermod -aG input "$USER"
-```
-
-Jeśli `/dev/uinput` lub węzeł `event*` pozostaje niedostępny, strona **Makra**
-pokazuje dokładny komunikat błędu i blokuje wyzwalanie/nagrywanie, ale nadal
-pozwala zapisywać i edytować makra. Tryby odtwarzania: **Bez powtarzania**,
-**Powtarzaj przy przytrzymaniu**, **Przełącznik** i **Sekwencja** (akcje po
-naciśnięciu, podczas przytrzymania i po puszczeniu). Edytor wspiera kroki
-`Key Down` / `Key Up` / klawisz, przyciski myszy, przewijanie, opóźnienia i tekst,
-nagrywanie z rzeczywistymi lub stałymi opóźnieniami oraz ręczne porządkowanie i
-czyszczenie kroków. Podgląd makra (**Play**) i testy odtwarzania wymagają dostępu
-do `/dev/uinput`.
+Ta opcjonalna ścieżka software'owa (`event*` i `uinput`) jest sprawdzana i
+uruchamiana **wyłącznie na żądanie** — przy nagrywaniu, Button Spy, wyzwalaniu
+przypisanego makra lub teście makra. Uruchomienie aplikacji, zmiana ustawień,
+DPI/RGB i przypisań HID++ nie otwiera `/dev/input/event*` ani `/dev/uinput`, a
+reguła udev zawiera opcjonalne wpisy `event*` (tylko myszy, `ID_INPUT_MOUSE`) i
+`uinput` (`static_node=uinput`) z `uaccess`. Jeśli opcjonalny dostęp do makr jest
+niedostępny, strona **Makra** pokazuje dokładny komunikat i nie blokuje
+zapisywania/edycji makr ani podstawowych funkcji urządzenia. Tryby odtwarzania:
+**Bez powtarzania**, **Powtarzaj przy przytrzymaniu**, **Przełącznik** i
+**Sekwencja** (akcje po naciśnięciu, podczas przytrzymania i po puszczeniu).
+Edytor wspiera kroki `Key Down` / `Key Up` / klawisz, przyciski myszy,
+przewijanie, opóźnienia i tekst, nagrywanie z rzeczywistymi lub stałymi
+opóźnieniami oraz ręczne porządkowanie i czyszczenie kroków. Podgląd makra
+(**Play**) wymaga opcjonalnego dostępu do `/dev/uinput`.
 
 Nowe makra domyślnie działają w trybie **Bez powtarzania**. Kliknięcia i
 naciśnięcia klawiszy są zawsze wysyłane jako sekwencja `DOWN → opóźnienie → UP`,

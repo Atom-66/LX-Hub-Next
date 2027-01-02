@@ -211,7 +211,6 @@ export function MacrosPage() {
 
   const macroState = macros;
   const macroIssues = macroState?.issues ?? {};
-  const inputAvailable = macroState?.input.available ?? false;
   const libraryLocked = macroState?.libraryLocked ?? false;
   const recording = macroState?.recording ?? false;
   const spyEnabled = macroState?.spyEnabled ?? false;
@@ -631,6 +630,13 @@ export function MacrosPage() {
     boundMacroId !== selectedSaved.id;
   const alreadyBound = selectedSaved !== null && boundMacroId === selectedSaved.id;
   const triggerCount = trigger?.boundTriggers ?? 0;
+  const needsInputAccess = Boolean(
+    macroState &&
+      (macroState.input.message ||
+        macroState.uinput.message ||
+        macroState.trigger.message ||
+        (triggerCount > 0 && !trigger?.ready)),
+  );
   const stepInputClass = cn(INPUT_CLASS, "w-24 text-right font-mono");
   const miniButtonClass =
     "inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-panel/60 px-2 py-1.5 text-[11px] font-medium text-inkMuted transition-colors hover:border-accent/60 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40";
@@ -671,7 +677,11 @@ export function MacrosPage() {
                       : "border-line bg-panel/70 text-inkFaint",
                 )}
               >
-                {triggerCount > 0 && trigger?.ready ? t("Ready") : t("Not ready")}
+                {triggerCount > 0 && trigger?.ready
+                  ? t("Ready")
+                  : triggerCount > 0
+                    ? t("Not ready")
+                    : t("Idle")}
               </span>
             </div>
             <p className="mt-1.5 text-[11px] leading-relaxed text-inkFaint">
@@ -1327,7 +1337,7 @@ export function MacrosPage() {
               variant={recording ? "primary" : "ghost"}
               icon={<Circle size={14} />}
               onClick={startRecording}
-              disabled={recording || !inputAvailable || libraryLocked}
+              disabled={recording || libraryLocked}
               className="min-w-0 flex-1"
             >
               {t("Record")}
@@ -1348,10 +1358,10 @@ export function MacrosPage() {
               ? t("Recording input. Press Pause to finish without capturing a click.")
               : t("Global input can contain sensitive text. Recorded steps stay local until you save.")}
           </p>
-          {!inputAvailable && macroState ? (
+          {macroState?.input.message ? (
             <p className="mt-2 rounded-xl border border-danger/30 bg-danger/5 px-3 py-2 text-[11px] leading-relaxed text-danger">
               {macroState.input.permissionDenied
-                ? t("Input recording is unavailable. Add your user to the input group or install the LX-Hub-Next udev rules.")
+                ? t("Macro recording needs optional input access. The LX-Hub-Next package installs the udev rule automatically; reconnect the mouse after installing or updating.")
                 : t("Input recording is unavailable on this system.")}
             </p>
           ) : null}
@@ -1368,7 +1378,6 @@ export function MacrosPage() {
             variant={spyEnabled ? "primary" : "ghost"}
             icon={spyEnabled ? <Eye size={15} /> : <EyeOff size={15} />}
             onClick={toggleSpy}
-            disabled={!spyEnabled && !inputAvailable}
             className="w-full"
           >
             {spyEnabled ? t("Disable Button Spy") : t("Enable Button Spy")}
@@ -1378,24 +1387,21 @@ export function MacrosPage() {
               {t("Click a physical mouse button while Button Spy is on to pick it.")}
             </p>
           ) : null}
-          {macroState && !macroState.input.available && !spyEnabled ? (
+          {macroState?.input.message && !spyEnabled ? (
             <p className="mt-2 text-[11px] leading-relaxed text-danger">
-              {t("Button Spy needs readable input devices.")}
+              {t("Button Spy needs optional input access; the package udev rule grants it automatically. Reconnect the mouse after installing or updating.")}
             </p>
           ) : null}
         </Card>
 
-        {macroState &&
-        (!macroState.input.available ||
-          !macroState.uinput.available ||
-          (triggerCount > 0 && !macroState.trigger.ready)) ? (
+        {macroState && needsInputAccess ? (
           <Card className="border-warning/30 bg-warning/5">
             <p className="text-xs font-semibold text-warning">{t("Playback permissions")}</p>
             <p className="mt-1 text-[11px] leading-relaxed text-inkFaint">
-              {t("Macro playback and recording need permission to read /dev/input/event* and write /dev/uinput.")}
+              {t("Basic mouse controls and button assignments work through HID++ over hidraw. Software macros and recording use optional virtual input.")}
             </p>
             <p className="mt-1 text-[11px] leading-relaxed text-inkFaint">
-              {t("Install the udev rules or add your user to the input group, then reconnect the mouse.")}
+              {t("Optional input access is installed automatically by the LX-Hub-Next package udev rule; reconnect the mouse after installing or updating.")}
             </p>
             {macroState.input.message ? (
               <p className="mt-1 break-words font-mono text-[10px] leading-relaxed text-inkFaint">

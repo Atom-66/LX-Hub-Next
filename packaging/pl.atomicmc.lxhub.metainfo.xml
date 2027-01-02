@@ -23,7 +23,7 @@
       <li>Onboard profile copy, export, import, auto-initialization, backup, restore and editing</li>
       <li>Live 5-band PipeWire filter-chain EQ with frequency-response chart, automatic stream routing, playback controls and PipeWire/PulseAudio mixer fallback</li>
       <li>G-series keyboard Game Mode, G-Keys, M-Keys and lighting controls including basic 0x8081 per-key RGB where supported</li>
-      <li>Automation rules matched by Valve GSI game name, live RGB lighting effects and local macro library/recorder/Button Spy (macro playback and input grabbing not yet implemented)</li>
+      <li>Automation rules matched by Valve GSI game name, live RGB lighting effects, local macro library/recorder/Button Spy, and on-demand software macro playback through optional udev-granted uaccess (basic mouse control, DPI, lighting and HID++ button assignments need only hidraw; no input group membership or manual udev/group commands)</li>
       <li>Automatic update checks with stable/prerelease channels, in-app download/install progress, signature verification, rollback and optional freedesktop desktop notifications</li>
       <li>Strict capability-driven UI with English and Polish localization</li>
       <li>Privacy-safe diagnostics and bundled offline SVG schematics for 13 mouse models</li>
@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.14.0" date="2027-01-02">
+      <description>
+        <p>Separates HID++/hidraw device control from the optional software-macro input backend: startup, DPI, lighting, onboard profiles and HID++ button assignments never open /dev/input/event* or /dev/uinput and need no input group; the macro listener/uinput proxy probes and starts only on demand for recording, Button Spy, trigger playback or macro tests. Udev rules now grant active-seat uaccess only (no GROUP=input/MODE), scope event* to ID_INPUT_MOUSE, add static_node=uinput, and are installed automatically by deb/rpm/Arch/AUR installers and install.sh (including AppImage fallback) with automatic udev reload. UI warnings no longer request manual input-group/usermod setup.</p>
+      </description>
+    </release>
     <release version="0.13.0" date="2027-01-02">
       <description>
         <p>Completes RGB lighting and keyboard backlight support: ColorLedEffects (0x8070), RgbEffects (0x8071) and Backlight2 (0x1982) protocol models with per-zone effect discovery from the device, safe handling of unsupported zones and effects without sending invalid HID++ frames, brightness folded into the colour and restored with colour, effect and period after restart from saved per-device configuration, RgbEffects software-control claiming and release on session end, keyboard backlight brightness over Backlight2, localized unsupported-effect states, and end-to-end wire tests covering colour, brightness, effect changes, off/restore restarts and backlight writes.</p>

@@ -54,7 +54,7 @@ Skrypt jest publiczny i można go przejrzeć przed uruchomieniem pod adresem
 - **Localization** — English is the default interface language; Polish is available from a persistent switcher (saved under `lxhub.language`).
 - **Automation & live lighting** — animated effects driven by color wave, DPI state, PipeWire screen/audio sampling and a Valve GSI HTTP server on `127.0.0.1`. Rules can match the GSI game name to switch onboard profiles or lighting; focused-window detection is not wired yet, so process and Steam app ID triggers are schema-only and disabled in the UI.
 - **Manual save bar and dirty-state workflow** — every configuration screen shares one consistent save toolbar beneath the top bar with a status indicator (**All changes saved** / **Unsaved changes** / **Saved**), a **Save** button and a **Discard changes** button. Edits on the Sensitivity (DPI, report rate, SmartShift, wheel, DPI stages), Assignments (actions and key shortcuts), Macros (editor draft and macro button bindings), Lighting/RGB (mouse zones and keyboard zone/per-key brightness), Profiles (create/delete/copy/import/init/restore operations), Automation (enabled, live lighting, GSI and rule form), Equalizer, Microphone, Game Mode and global Settings (language, autostart, desktop notifications) screens stay staged and are only written to disk/device after pressing **Save**; **Discard changes** restores the last committed state. Switching tabs, changing device or activating another profile with unsaved edits opens a confirmation dialog with **Save**, **Discard changes** and **Cancel**, and closing the window with unsaved edits asks the same question before hiding to the tray/exiting. A successful save applies the configuration, shows a **Saved** confirmation and returns the toolbar to the inactive state.
-- **Macro playback & editor** — the local library stores macros in `$XDG_CONFIG_HOME/lx-hub/macros.json` with backward-compatible legacy step migration. The editor offers all four G HUB playback modes (**No Repeat** — the default for new macros, **Repeat While Holding**, **Toggle**, **Sequence** with On Press / While Held / On Release phases), explicit Key Down / Key Up / Key Tap / Mouse Button / Scroll / Delay / Text steps, step reordering and removal, key-combination capture, inline delay editing, delay cleanup, and live recording with actual or fixed delays. Every row in the **Saved macros** list has a direct red **Delete** button; deleting a macro also persists the removal to `macros.json`, removes every matching binding from `macro-bindings.json`, restores the previous hardware action (or disables the slot) on the active profile, updates the trigger list and shows a confirmation toast. Legacy or corrupted/incomplete entries in either file are recovered tolerantly (with a **Damaged** badge) and can still be deleted without locking the library. If `macro-bindings.json` is completely unreadable, deleting a macro preserves the damaged file as a timestamped `.corrupt` backup and writes a clean empty bindings table so stale bindings cannot return after restart. Playback runs on a dedicated engine that emits real Linux input events through a virtual `/dev/uinput` device; clicks are always `DOWN → hold → UP`, pressed keys are always released on stop/release/error/shutdown, repeating modes enforce a minimum 50 ms interval plus hard iteration/duration safety caps, and the virtual devices are excluded from the trigger listener by non-Logitech vendor id, name prefix and sysfs path so a macro can never trigger itself. An emergency **Stop macros** button (top bar, Macros page and tray) and the global `Ctrl+Alt+Shift+F12` shortcut immediately stop all active macros and release every held virtual key/button; macros also stop on app exit, profile switch, macro edit/delete and device disconnect. The **Macro binding** card uses a themed physical-button picker for Primary/G-Shift, shows the currently assigned macro or hardware action, and supports assigning, replacing and unbinding without losing the previous hardware binding. Needs read access to `/dev/input/event*` and write access to `/dev/uinput` (provided by the generated udev rules); the UI reports concrete permission problems and Button Spy highlights pressed buttons.
+- **Macro playback & editor** — the local library stores macros in `$XDG_CONFIG_HOME/lx-hub/macros.json` with backward-compatible legacy step migration. The editor offers all four G HUB playback modes (**No Repeat** — the default for new macros, **Repeat While Holding**, **Toggle**, **Sequence** with On Press / While Held / On Release phases), explicit Key Down / Key Up / Key Tap / Mouse Button / Scroll / Delay / Text steps, step reordering and removal, key-combination capture, inline delay editing, delay cleanup, and live recording with actual or fixed delays. Every row in the **Saved macros** list has a direct red **Delete** button; deleting a macro also persists the removal to `macros.json`, removes every matching binding from `macro-bindings.json`, restores the previous hardware action (or disables the slot) on the active profile, updates the trigger list and shows a confirmation toast. Legacy or corrupted/incomplete entries in either file are recovered tolerantly (with a **Damaged** badge) and can still be deleted without locking the library. If `macro-bindings.json` is completely unreadable, deleting a macro preserves the damaged file as a timestamped `.corrupt` backup and writes a clean empty bindings table so stale bindings cannot return after restart. Playback runs on a dedicated engine that emits real Linux input events through a virtual `/dev/uinput` device; clicks are always `DOWN → hold → UP`, pressed keys are always released on stop/release/error/shutdown, repeating modes enforce a minimum 50 ms interval plus hard iteration/duration safety caps, and the virtual devices are excluded from the trigger listener by non-Logitech vendor id, name prefix and sysfs path so a macro can never trigger itself. An emergency **Stop macros** button (top bar, Macros page and tray) and the global `Ctrl+Alt+Shift+F12` shortcut immediately stop all active macros and release every held virtual key/button; macros also stop on app exit, profile switch, macro edit/delete and device disconnect. The **Macro binding** card uses a themed physical-button picker for Primary/G-Shift, shows the currently assigned macro or hardware action, and supports assigning, replacing and unbinding without losing the previous hardware binding. Basic mouse control, DPI, lighting and button assignments use HID++ over hidraw only and never open `/dev/input/event*` or `/dev/uinput`; the optional macro listener/uinput path is probed and started only on demand when recording, Button Spy, macro trigger playback or a macro test is requested. The packaged udev rules grant active-seat `uaccess` automatically (no `input` group membership or manual `usermod` needed); if optional macro access is missing, the UI reports the concrete permission problem without blocking basic device features or library editing.
 - **Automatic updates & notifications** — checks GitHub Releases after startup and every 6 hours in the background, with stable and prerelease channels, a discreet in-app banner and a Settings update card showing current/available versions, release notes and download/install progress. Settings control automatic checking, downloading and installing; downloads are cancellable and verified. AppImage installs use the signed Tauri Updater (minisign signatures, cached package, atomic replace, previous-AppImage backup and rollback); official Arch/Deb/RPM packages installed by the one-command installer download the release package, verify its SHA-256 checksum and format, and install it through `pkexec` plus the system package manager (`pacman`/`apt-get`/`dnf`), showing clear progress/errors and the exact manual command; AUR/source installs show the package-manager command instead of bypassing it. Optional freedesktop desktop notifications via D-Bus announce profile and DPI stage changes.
 - **Diagnostics** — privacy-safe hardware / HID++ / udev report with one-click copy; no serial numbers or raw descriptor dumps.
 - **Modular TOML descriptors** — devices live in `devices/*.toml` (mice), `devices/audio/*.toml` (audio) and `devices/keyboards/*.toml` (keyboards); add a supported model without touching core code.
@@ -168,9 +168,9 @@ curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall
 curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall --purge
 
 # Manual package links (verified by SHA256SUMS.txt and its Ed25519 signature)
-sudo apt install ./LX-Hub-Next_0.13.0_amd64.deb
-sudo dnf install ./LX-Hub-Next-0.13.0-1.x86_64.rpm
-chmod +x LX-Hub-Next_0.13.0_amd64.AppImage && ./LX-Hub-Next_0.13.0_amd64.AppImage
+sudo apt install ./LX-Hub-Next_0.14.0_amd64.deb
+sudo dnf install ./LX-Hub-Next-0.14.0-1.x86_64.rpm
+chmod +x LX-Hub-Next_0.14.0_amd64.AppImage && ./LX-Hub-Next_0.14.0_amd64.AppImage
 ```
 
 The public installer script is readable before running at
@@ -236,31 +236,26 @@ Headless verification commands are available for automation:
 
 ## udev setup
 
-HID++ access needs read/write permission on the matching `hidraw*` nodes. Macro
-playback and recording additionally need read access to the matching
-`/dev/input/event*` nodes (to observe Button Spy/recording and grab reserved
-trigger markers) and write access to `/dev/uinput` (to create the virtual
-keyboard/mouse used for playback). The generated rule set in
-[`udev/70-lx-hub.rules`](udev/70-lx-hub.rules) covers `hidraw*`, `event*` and
-`uinput`, scoped to the VID/PIDs declared across `devices/**/*.toml` — mice,
-audio devices and keyboards — so unrelated hardware is never touched. Install
-it and make sure your user can use the nodes (the rule grants the `input`
-group and `uaccess`; membership in `input` or an active logind session
-provides access):
+Basic mouse control — opening the device, DPI, polling rate, lighting, profiles
+and button assignments (HID++ onboard profiles or `0x1b04` remapping) — uses
+only `hidraw*`. The packaged [`udev/70-lx-hub.rules`](udev/70-lx-hub.rules)
+grants the active-seat user (systemd-logind `uaccess`) access to Logitech
+`hidraw*` nodes scoped to the VID/PIDs declared across `devices/**/*.toml`;
+there is **no `input` group requirement and no manual `usermod` command**.
 
-```bash
-sudo install -Dm644 udev/70-lx-hub.rules /etc/udev/rules.d/70-lx-hub.rules
-sudo udevadm control --reload-rules
-sudo udevadm trigger
-# Replug the device (or log out/in) to apply the new group and uaccess permissions.
-# If your session still lacks uaccess, add yourself to the input group:
-sudo usermod -aG input "$USER"
-```
+The rule also includes optional `event*` (mouse-only, `ID_INPUT_MOUSE`) and
+`uinput` (`OPTIONS+="static_node=uinput"`) `uaccess` permissions for software
+macros. LX-Hub-Next probes and starts that evdev/uinput listener **only on
+demand** when recording, Button Spy, macro trigger playback or a macro test is
+requested; normal app startup, settings changes, DPI/RGB and HID++ button
+assignments never open `/dev/input/event*` or `/dev/uinput`.
 
-If `/dev/uinput` or the mouse event node is still unreadable/unwritable, the
-Macros page shows the concrete error and explains which permission is missing;
-macros still save/load, but button-triggered playback and recording stay
-disabled until access is granted.
+The udev rule is installed automatically by the `.deb`/`.rpm` packages, the
+Arch binary package (`PKGBUILD` extracts it from the release `.deb`), the AUR
+`PKGBUILD`, `scripts/install-garuda.sh`, and the `install.sh` installer (also
+for the AppImage fallback). Package scripts reload udev after installation;
+reconnect the mouse once after installing or upgrading if a device was already
+plugged in.
 
 New macros default to **No Repeat**. Click/tap steps always emit
 `DOWN → delay → UP`, pressed keys/buttons are released on stop, error, profile

@@ -1,5 +1,7 @@
-# LX-Hub-Next hidraw permissions — generated file, do not edit.
+# LX-Hub-Next device permissions — generated file, do not edit.
+# hidraw is required for all HID++ features; event*/uinput are optional software-macro support.
+# Grants active-seat uaccess only (systemd-logind); no input group membership is required.
 # Scoped strictly to the supported vendor/product ids from devices/*.toml.
-KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="0a87|0aaa|0ab5|0ab7|0ac4|0af7|4074|4079|407b|407f|4082|4085|4086|4087|4093|4099|409f|b034|b037|c088|c08a|c08b|c08d|c08f|c090|c091|c092|c094|c095|c098|c099|c09b|c332|c336|c339|c33c|c33e|c33f|c342|c343|c52b|c539|c53a|c541|c545|c547|c548", OWNER="root", GROUP="input", MODE="0660", TAG+="uaccess"
-KERNEL=="event*", SUBSYSTEM=="input", ATTRS{id/vendor}=="046d", ATTRS{id/product}=="0a87|0aaa|0ab5|0ab7|0ac4|0af7|4074|4079|407b|407f|4082|4085|4086|4087|4093|4099|409f|b034|b037|c088|c08a|c08b|c08d|c08f|c090|c091|c092|c094|c095|c098|c099|c09b|c332|c336|c339|c33c|c33e|c33f|c342|c343|c52b|c539|c53a|c541|c545|c547|c548", OWNER="root", GROUP="input", MODE="0660", TAG+="uaccess"
-KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="input", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="0a87|0aaa|0ab5|0ab7|0ac4|0af7|4074|4079|407b|407f|4082|4085|4086|4087|4093|4099|409f|b034|b037|c088|c08a|c08b|c08d|c08f|c090|c091|c092|c094|c095|c098|c099|c09b|c332|c336|c339|c33c|c33e|c33f|c342|c343|c52b|c539|c53a|c541|c545|c547|c548", TAG+="uaccess"
+KERNEL=="event*", SUBSYSTEM=="input", ATTRS{id/vendor}=="046d", ATTRS{id/product}=="0a87|0aaa|0ab5|0ab7|0ac4|0af7|4074|4079|407b|407f|4082|4085|4086|4087|4093|4099|409f|b034|b037|c088|c08a|c08b|c08d|c08f|c090|c091|c092|c094|c095|c098|c099|c09b|c332|c336|c339|c33c|c33e|c33f|c342|c343|c52b|c539|c53a|c541|c545|c547|c548", ENV{ID_INPUT_MOUSE}=="1", TAG+="uaccess"
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"

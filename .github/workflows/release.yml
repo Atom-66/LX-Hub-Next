@@ -229,6 +229,9 @@ jobs:
           APP_DIR=$(mktemp -d)
           (cd "$APP_DIR" && "$APPIMAGE" --appimage-extract >/dev/null)
           test -f "$APP_DIR/squashfs-root/lxhub-gui.desktop"
+          test -f "$APP_DIR/squashfs-root/usr/lib/udev/rules.d/70-lx-hub.rules"
+          grep -q 'TAG+="uaccess"' "$APP_DIR/squashfs-root/usr/lib/udev/rules.d/70-lx-hub.rules"
+          ! grep -q 'GROUP="input"' "$APP_DIR/squashfs-root/usr/lib/udev/rules.d/70-lx-hub.rules"
           test ! -e "$APP_DIR/squashfs-root/LX-Hub-Next.desktop"
           test ! -e "$APP_DIR/squashfs-root/pl.atomicmc.lxhub.desktop"
           grep -qx 'Name=LX-Hub-Next' "$APP_DIR/squashfs-root/lxhub-gui.desktop"
@@ -249,6 +252,14 @@ jobs:
           test -x "$DEB_DIR/usr/bin/lxhub"
           [[ "$("$DEB_DIR/usr/bin/lxhub" --version)" == "lxhub ${VERSION}" ]]
           test -f "$DEB_DIR/usr/lib/udev/rules.d/70-lx-hub.rules"
+          DEB_RULES="$DEB_DIR/usr/lib/udev/rules.d/70-lx-hub.rules"
+          grep -q 'TAG+="uaccess"' "$DEB_RULES"
+          grep -q 'OPTIONS+="static_node=uinput"' "$DEB_RULES"
+          ! grep -q 'GROUP="input"' "$DEB_RULES"
+          DEB_CTRL=$(mktemp -d)
+          dpkg-deb -e "$DEB" "$DEB_CTRL"
+          grep -q 'udevadm' "$DEB_CTRL/postinst"
+          rm -rf "$DEB_CTRL"
           test -f "$DEB_DIR/usr/share/metainfo/pl.atomicmc.lxhub.metainfo.xml"
           grep -q "<launchable type=\"desktop-id\">lxhub-gui.desktop</launchable>" "$DEB_DIR/usr/share/metainfo/pl.atomicmc.lxhub.metainfo.xml"
           check_desktop "$DEB_DIR"
@@ -278,6 +289,11 @@ jobs:
           test -x "$RPM_DIR/usr/bin/lxhub"
           [[ "$("$RPM_DIR/usr/bin/lxhub" --version)" == "lxhub ${VERSION}" ]]
           test -f "$RPM_DIR/usr/lib/udev/rules.d/70-lx-hub.rules"
+          RPM_RULES="$RPM_DIR/usr/lib/udev/rules.d/70-lx-hub.rules"
+          grep -q 'TAG+="uaccess"' "$RPM_RULES"
+          grep -q 'OPTIONS+="static_node=uinput"' "$RPM_RULES"
+          ! grep -q 'GROUP="input"' "$RPM_RULES"
+          rpm -qp --scripts "$RPM" | grep -q 'udevadm'
           test -f "$RPM_DIR/usr/share/metainfo/pl.atomicmc.lxhub.metainfo.xml"
           check_desktop "$RPM_DIR"
 
@@ -311,6 +327,8 @@ jobs:
               bsdtar -tf "$pkgfile" | grep -qx "usr/bin/lxhub-gui"
               bsdtar -tf "$pkgfile" | grep -qx "usr/bin/lxhub"
               bsdtar -tf "$pkgfile" | grep -qx "usr/lib/udev/rules.d/70-lx-hub.rules"
+              bsdtar -xOf "$pkgfile" usr/lib/udev/rules.d/70-lx-hub.rules | grep -q '\''TAG+="uaccess"'\''
+              ! bsdtar -xOf "$pkgfile" usr/lib/udev/rules.d/70-lx-hub.rules | grep -q '\''GROUP="input"'\''
               cp "$pkgfile" /out/
               chmod 644 /out/*.pkg.tar.zst
             '

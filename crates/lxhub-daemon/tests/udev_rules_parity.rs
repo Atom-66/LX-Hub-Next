@@ -61,8 +61,10 @@ fn rendered_rules_cover_the_six_audio_pids() {
         );
     }
     assert!(text.contains(
-        "KERNEL==\"uinput\", SUBSYSTEM==\"misc\", GROUP=\"input\", MODE=\"0660\", TAG+=\"uaccess\""
+        "KERNEL==\"uinput\", SUBSYSTEM==\"misc\", TAG+=\"uaccess\", OPTIONS+=\"static_node=uinput\""
     ));
+    assert!(!text.contains("GROUP=\"input\""));
+    assert!(!text.contains("usermod"));
 }
 
 #[test]

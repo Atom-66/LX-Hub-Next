@@ -1,10 +1,11 @@
-//! udev rule generation for hidraw and uinput device permissions.
+//! udev rule generation for hidraw and optional software-macro input.
 //!
-//! The generated `70-lx-hub.rules` is scoped strictly to the vendor/product
-//! ids declared by the supported device descriptors (`devices/*.toml`), so
-//! nodes belonging to unrelated HID hardware are never touched. Only the
-//! `/dev/uinput` rule is VID/PID independent, because kernel-created uinput
-//! nodes have no USB attributes at all.
+//! The generated `70-lx-hub.rules` grants active-seat `uaccess` (no `input`
+//! group membership needed) to hidraw nodes scoped to the vendor/product ids
+//! declared by the supported device descriptors (`devices/*.toml`), plus
+//! optional `event*` (mouse-only) and `uinput` access for software macros.
+//! Basic mouse control, DPI, lighting and button assignments use HID++ over
+//! hidraw only and never require the optional event/uinput rules.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -49,12 +50,16 @@ impl Default for DeviceAcl {
 pub struct UdevRule {
     pub kernel: String,
     pub subsystem: String,
-    /// `(key, value)` pairs rendered as `ATTRS{key}=="value"` matches.
+    /// `(key, value)` pairs rendered as `ATTRS{key}==\"value\"` matches.
     pub attrs: Vec<(String, String)>,
+    /// `(key, value)` pairs rendered as `ENV{key}==\"value\"` matches.
+    pub env: Vec<(String, String)>,
     pub owner: Option<String>,
     pub group: Option<String>,
     pub mode: Option<String>,
     pub tags: Vec<String>,
+    /// `OPTIONS+="..."` values such as `static_node=uinput`.
+    pub options: Vec<String>,
 }
 
 impl UdevRule {
@@ -67,6 +72,9 @@ impl UdevRule {
         for (key, value) in &self.attrs {
             parts.push(format!("ATTRS{{{key}}}==\"{value}\""));
         }
+        for (key, value) in &self.env {
+            parts.push(format!("ENV{{{key}}}==\"{value}\""));
+        }
         if let Some(owner) = &self.owner {
             parts.push(format!("OWNER=\"{owner}\""));
         }
@@ -78,6 +86,9 @@ impl UdevRule {
         }
         for tag in &self.tags {
             parts.push(format!("TAG+=\"{tag}\""));
+        }
+        for option in &self.options {
+            parts.push(format!("OPTIONS+=\"{option}\""));
         }
         parts.join(", ")
     }
@@ -116,14 +127,12 @@ pub fn pid_alternation(pids: &[u16]) -> String {
         .join("|")
 }
 
-/// Builds the rule set for the given devices: hidraw + evdev input rules per
-/// supported vendor plus the uinput rule required by the macro runtime.
+/// Builds the rule set for the given devices: hidraw rules per supported
+/// vendor plus optional mouse event and uinput rules for software macros.
 ///
-/// The evdev rule grants read/write access to the physical mouse event nodes so
-/// the macro runtime can detect trigger markers (and grab/proxy input when
-/// injecting software macros), and the uinput rule allows creating the virtual
-/// input device used for playback.
-pub fn collect_rules(acl: &DeviceAcl, devices: &[MouseDescriptor]) -> Vec<UdevRule> {
+/// Every rule grants active-seat `uaccess` only; no `GROUP="input"` or manual
+/// group membership is used. Basic HID++ operations only need the hidraw rule.
+pub fn collect_rules(_acl: &DeviceAcl, devices: &[MouseDescriptor]) -> Vec<UdevRule> {
     let mut rules = Vec::new();
     for (vendor, pids) in scoped_ids(devices) {
         if pids.is_empty() {
@@ -137,10 +146,12 @@ pub fn collect_rules(acl: &DeviceAcl, devices: &[MouseDescriptor]) -> Vec<UdevRu
             kernel: "hidraw*".to_string(),
             subsystem: "hidraw".to_string(),
             attrs: attrs.clone(),
-            owner: Some(acl.user.clone()),
-            group: Some(acl.group.clone()),
-            mode: Some(acl.mode.clone()),
+            env: Vec::new(),
+            owner: None,
+            group: None,
+            mode: None,
             tags: vec!["uaccess".to_string()],
+            options: Vec::new(),
         });
         rules.push(UdevRule {
             kernel: "event*".to_string(),
@@ -149,21 +160,27 @@ pub fn collect_rules(acl: &DeviceAcl, devices: &[MouseDescriptor]) -> Vec<UdevRu
                 ("id/vendor".to_string(), format!("{vendor:04x}")),
                 ("id/product".to_string(), pid_alternation(&pids)),
             ],
-            owner: Some(acl.user.clone()),
-            group: Some(acl.group.clone()),
-            mode: Some(acl.mode.clone()),
+            env: vec![("ID_INPUT_MOUSE".to_string(), "1".to_string())],
+            owner: None,
+            group: None,
+            mode: None,
             tags: vec!["uaccess".to_string()],
+            options: Vec::new(),
         });
     }
 
+    // Optional software-macro backend: uaccess only, node present at boot so
+    // on-demand listener/playback does not require manual group setup.
     rules.push(UdevRule {
         kernel: "uinput".to_string(),
         subsystem: "misc".to_string(),
         attrs: Vec::new(),
+        env: Vec::new(),
         owner: None,
-        group: Some(acl.group.clone()),
-        mode: Some(acl.mode.clone()),
+        group: None,
+        mode: None,
         tags: vec!["uaccess".to_string()],
+        options: vec!["static_node=uinput".to_string()],
     });
 
     rules
@@ -172,7 +189,9 @@ pub fn collect_rules(acl: &DeviceAcl, devices: &[MouseDescriptor]) -> Vec<UdevRu
 /// Renders the complete `70-lx-hub.rules` file contents.
 pub fn render_rules(acl: &DeviceAcl, devices: &[MouseDescriptor]) -> String {
     let mut out = String::new();
-    out.push_str("# LX-Hub-Next hidraw permissions — generated file, do not edit.\n");
+    out.push_str("# LX-Hub-Next device permissions — generated file, do not edit.\n");
+    out.push_str("# hidraw is required for all HID++ features; event*/uinput are optional software-macro support.\n");
+    out.push_str("# Grants active-seat uaccess only (systemd-logind); no input group membership is required.\n");
     out.push_str("# Scoped strictly to the supported vendor/product ids from devices/*.toml.\n");
     for rule in collect_rules(acl, devices) {
         out.push_str(&rule.render());
@@ -260,8 +279,9 @@ mod tests {
                 ("idProduct".to_string(), "c099|c539|c548".to_string()),
             ]
         );
-        assert_eq!(hidraw.owner.as_deref(), Some("atom"));
-        assert_eq!(hidraw.mode.as_deref(), Some("0660"));
+        assert!(hidraw.owner.is_none());
+        assert!(hidraw.group.is_none());
+        assert!(hidraw.mode.is_none());
         assert_eq!(hidraw.tags, vec!["uaccess".to_string()]);
 
         let input = &rules[1];
@@ -274,31 +294,39 @@ mod tests {
                 ("id/product".to_string(), "c099|c539|c548".to_string()),
             ]
         );
+        assert_eq!(
+            input.env,
+            vec![("ID_INPUT_MOUSE".to_string(), "1".to_string())]
+        );
+        assert!(input.group.is_none());
         assert_eq!(input.tags, vec!["uaccess".to_string()]);
 
         let uinput = &rules[2];
         assert_eq!(uinput.kernel, "uinput");
         assert_eq!(uinput.subsystem, "misc");
         assert!(uinput.attrs.is_empty());
+        assert!(uinput.group.is_none());
         assert_eq!(uinput.tags, vec!["uaccess".to_string()]);
+        assert_eq!(uinput.options, vec!["static_node=uinput".to_string()]);
 
         let text = render_rules(&acl, &devices);
         assert!(text.contains(
             "KERNEL==\"hidraw*\", SUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"046d\", \
-             ATTRS{idProduct}==\"c099|c539|c548\", OWNER=\"atom\", GROUP=\"input\", \
-             MODE=\"0660\", TAG+=\"uaccess\""
+             ATTRS{idProduct}==\"c099|c539|c548\", TAG+=\"uaccess\""
         ));
         assert!(text.contains(
             "KERNEL==\"event*\", SUBSYSTEM==\"input\", ATTRS{id/vendor}==\"046d\", \
-             ATTRS{id/product}==\"c099|c539|c548\", OWNER=\"atom\", GROUP=\"input\", \
-             MODE=\"0660\", TAG+=\"uaccess\""
+             ATTRS{id/product}==\"c099|c539|c548\", ENV{ID_INPUT_MOUSE}==\"1\", TAG+=\"uaccess\""
         ));
         assert!(text.contains(
-            "KERNEL==\"uinput\", SUBSYSTEM==\"misc\", GROUP=\"input\", MODE=\"0660\", TAG+=\"uaccess\""
+            "KERNEL==\"uinput\", SUBSYSTEM==\"misc\", TAG+=\"uaccess\", OPTIONS+=\"static_node=uinput\""
         ));
+        assert!(!text.contains("GROUP="));
+        assert!(!text.contains("MODE="));
+        assert!(!text.contains("OWNER="));
         // No catch-all hidraw/input rule without VID/PID matching.
-        assert!(!text.contains("KERNEL==\"hidraw*\", SUBSYSTEM==\"hidraw\", OWNER="));
-        assert!(!text.contains("KERNEL==\"event*\", SUBSYSTEM==\"input\", OWNER="));
+        assert!(!text.contains("KERNEL==\"hidraw*\", SUBSYSTEM==\"hidraw\", TAG+=\"uaccess\""));
+        assert!(!text.contains("KERNEL==\"event*\", SUBSYSTEM==\"input\", ENV{ID_INPUT_MOUSE}==\"1\", TAG+=\"uaccess\""));
     }
 
     #[test]
