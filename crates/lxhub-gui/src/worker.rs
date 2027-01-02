@@ -506,9 +506,10 @@ impl Worker {
                 zone,
                 kind,
                 rgb,
+                brightness,
                 period_ms,
             } => self.with_session(Some("Lighting applied"), |session| {
-                session.apply_lighting(zone, kind, rgb, period_ms)
+                session.apply_lighting(zone, kind, rgb, brightness, period_ms)
             }),
             Command::SetSmartShift { mode, threshold } => self
                 .with_session(Some("SmartShift updated"), |session| {
@@ -1583,6 +1584,8 @@ mod tests {
             audio,
             reprog_controls: Vec::new(),
             reprog_button_sources: std::collections::HashMap::new(),
+            lighting_info: None,
+            lighting_lease: None,
         }
     }
 

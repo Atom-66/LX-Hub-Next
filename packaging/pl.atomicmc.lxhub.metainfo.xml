@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.13.0" date="2027-01-02">
+      <description>
+        <p>Completes RGB lighting and keyboard backlight support: ColorLedEffects (0x8070), RgbEffects (0x8071) and Backlight2 (0x1982) protocol models with per-zone effect discovery from the device, safe handling of unsupported zones and effects without sending invalid HID++ frames, brightness folded into the colour and restored with colour, effect and period after restart from saved per-device configuration, RgbEffects software-control claiming and release on session end, keyboard backlight brightness over Backlight2, localized unsupported-effect states, and end-to-end wire tests covering colour, brightness, effect changes, off/restore restarts and backlight writes.</p>
+      </description>
+    </release>
     <release version="0.12.3" date="2027-01-02">
       <description>
         <p>Fixes mouse button assignment on physical devices: onboard profile directory sectors are now sealed with CRC-16 and a proper terminator, fresh mice are migrated from the read-only factory profile to a writable user profile on the first edit, profile writes verify readback and force a host→onboard mode reload so the mouse applies button tables immediately, format 5 initializes and factory defaults copy real factory bindings (left/right/middle clicks never go dead), and HID++ ReprogControlsV4 (0x1b04) controls, flags, reporting and remapping are supported as a runtime fallback with a new `lxhub controls` diagnostic command.</p>

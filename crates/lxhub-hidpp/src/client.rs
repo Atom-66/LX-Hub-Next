@@ -37,10 +37,12 @@ fn sleep_retry<T: Transport>(transport: &T, delay_ms: u64) -> Result<(), HidppEr
     Ok(())
 }
 
-/// Maps HID++ feature IDs (`0x0000`, `0x2201`, ...) to their feature index.
+/// Maps HID++ feature IDs (`0x0000`, `0x2201`, ...) to their feature index and
+/// (when the root feature reports it) feature version.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FeatureTable {
     entries: BTreeMap<u16, u8>,
+    versions: BTreeMap<u16, u8>,
 }
 
 impl FeatureTable {
@@ -50,6 +52,21 @@ impl FeatureTable {
 
     pub fn insert(&mut self, feature_id: u16, index: u8) {
         self.entries.insert(feature_id, index);
+    }
+
+    /// Records a feature index together with the version the device reported.
+    pub fn insert_version(&mut self, feature_id: u16, index: u8, version: u8) {
+        self.entries.insert(feature_id, index);
+        self.versions.insert(feature_id, version);
+    }
+
+    /// Feature version reported by IRoot.getFeature (0 when unavailable).
+    pub fn version(&self, feature_id: u16) -> u8 {
+        self.versions.get(&feature_id).copied().unwrap_or(0)
+    }
+
+    pub fn set_version(&mut self, feature_id: u16, version: u8) {
+        self.versions.insert(feature_id, version);
     }
 
     pub fn index(&self, feature_id: u16) -> Option<u8> {
@@ -208,17 +225,19 @@ impl<T: Transport> HidppClient<T> {
         })
     }
 
-    /// Queries IRoot (feature index 0) for `feature_id` and caches the result.
+    /// Queries IRoot (feature index 0) for `feature_id` and caches the index
+    /// and version. The reply layout is index, feature type, feature version.
     fn root_get_feature(&mut self, feature_id: u16) -> Result<u8, HidppError> {
-        let reply = self.request(0, 0, &[(feature_id >> 8) as u8, feature_id as u8])?;
-        let index = *reply
-            .params()
+        let reply = self.request(0, 0, &[(feature_id >> 8) as u8, feature_id as u8, 0x00])?;
+        let params = reply.params();
+        let index = *params
             .first()
             .ok_or_else(|| HidppError::InvalidData("IRoot.getFeature reply is empty".into()))?;
         if index == 0 {
             return Err(HidppError::UnsupportedFeature(feature_id));
         }
-        self.features.insert(feature_id, index);
+        let version = params.get(2).copied().unwrap_or(0);
+        self.features.insert_version(feature_id, index, version);
         Ok(index)
     }
 
@@ -251,14 +270,14 @@ impl<T: Transport> HidppClient<T> {
         self.features = table;
 
         let feature_set_index = self.root_get_feature(FEATURE_FEATURE_SET)?;
-        let count_reply = self.request(feature_set_index, 0, &[])?;
+        let count_reply = self.request(feature_set_index, 0, &[0, 0, 0])?;
         let count = *count_reply
             .params()
             .first()
             .ok_or_else(|| HidppError::InvalidData("IFeatureSet.getCount reply is empty".into()))?;
 
         for position in 1..=count {
-            let reply = self.request(feature_set_index, 1, &[position])?;
+            let reply = self.request(feature_set_index, 1, &[position, 0, 0])?;
             let params = reply.params();
             if params.len() < 2 {
                 return Err(HidppError::InvalidData(format!(
@@ -268,6 +287,9 @@ impl<T: Transport> HidppClient<T> {
             let feature_id = u16::from_be_bytes([params[0], params[1]]);
             if feature_id != FEATURE_ROOT && feature_id != u16::MAX {
                 self.features.insert(feature_id, position);
+                if let Some(version) = params.get(3) {
+                    self.features.set_version(feature_id, *version);
+                }
             }
         }
 

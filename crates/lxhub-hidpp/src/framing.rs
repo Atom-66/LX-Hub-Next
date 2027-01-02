@@ -239,6 +239,30 @@ impl Report {
         )
     }
 
+    /// Builds a short (`0x10`) reply echoing this request's routing bytes.
+    pub fn reply_short(&self, params: &[u8]) -> Result<Self, HidppError> {
+        Self::new(
+            ReportId::Short,
+            self.device_index,
+            self.feature_index,
+            self.function_id(),
+            self.software_id(),
+            params,
+        )
+    }
+
+    /// Builds a long (`0x11`) reply echoing this request's routing bytes.
+    pub fn reply_long(&self, params: &[u8]) -> Result<Self, HidppError> {
+        Self::new(
+            ReportId::Long,
+            self.device_index,
+            self.feature_index,
+            self.function_id(),
+            self.software_id(),
+            params,
+        )
+    }
+
     /// Builds the HID++ error reply for this request.
     pub fn error_reply(&self, code: u8) -> Self {
         let mut params = [0u8; LONG_PARAM_LEN];

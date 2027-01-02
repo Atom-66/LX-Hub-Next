@@ -19,6 +19,67 @@ pub const MODE_CYCLE: u8 = 0x03;
 pub const MODE_WAVE: u8 = 0x04;
 pub const MODE_BREATHING: u8 = 0x0A;
 
+/// HID++ `EffectId` wire values used by `ColorLedEffects` (0x8070) and
+/// `RgbEffects` (0x8071). Adapted from OpenLogi's typed effect table.
+pub const EFFECT_ID_DISABLED: u16 = 0;
+pub const EFFECT_ID_FIXED_COLOR: u16 = 1;
+pub const EFFECT_ID_PULSING_BREATHING_LEGACY: u16 = 2;
+pub const EFFECT_ID_CYCLING: u16 = 3;
+pub const EFFECT_ID_COLOR_WAVE: u16 = 4;
+pub const EFFECT_ID_STARLIGHT: u16 = 5;
+pub const EFFECT_ID_LIGHT_ON_PRESS: u16 = 6;
+pub const EFFECT_ID_AUDIO_VISUALIZER: u16 = 7;
+pub const EFFECT_ID_BOOT_UP: u16 = 8;
+pub const EFFECT_ID_DEMO_MODE: u16 = 9;
+pub const EFFECT_ID_PULSING_BREATHING_WAVEFORM: u16 = 10;
+pub const EFFECT_ID_RIPPLE: u16 = 11;
+
+/// Number of effect parameter bytes carried by `setZoneEffect` and
+/// `setRgbClusterEffect` (the 11-byte onboard record without its mode byte).
+pub const EFFECT_PARAM_COUNT: usize = 10;
+
+/// UI effect kind for an advertised HID++ effect ID (`0..=4`), if the effect is
+/// one the lighting UI represents.
+pub fn ui_kind_for_effect_id(effect_id: u16) -> Option<u8> {
+    match effect_id {
+        EFFECT_ID_DISABLED => Some(0),
+        EFFECT_ID_FIXED_COLOR => Some(1),
+        EFFECT_ID_PULSING_BREATHING_LEGACY | EFFECT_ID_PULSING_BREATHING_WAVEFORM => Some(2),
+        EFFECT_ID_CYCLING => Some(3),
+        EFFECT_ID_COLOR_WAVE => Some(4),
+        _ => None,
+    }
+}
+
+/// HID++ effect IDs that can realise a domain [`LightingEffect`], in order of
+/// preference. Empty when the effect has no known wire representation.
+///
+/// `Off` has no preference: a device can either advertise `Disabled` (0) or be
+/// turned off by writing black to its fixed-colour effect.
+pub fn effect_id_candidates(effect: &LightingEffect) -> &'static [u16] {
+    match effect {
+        LightingEffect::Off => &[EFFECT_ID_DISABLED, EFFECT_ID_FIXED_COLOR],
+        LightingEffect::Static(_) => &[EFFECT_ID_FIXED_COLOR],
+        LightingEffect::Breathing { .. } => &[
+            EFFECT_ID_PULSING_BREATHING_WAVEFORM,
+            EFFECT_ID_PULSING_BREATHING_LEGACY,
+        ],
+        LightingEffect::Cycle { .. } => &[EFFECT_ID_CYCLING],
+        LightingEffect::Wave { .. } => &[EFFECT_ID_COLOR_WAVE],
+        LightingEffect::Custom(_) => &[EFFECT_ID_FIXED_COLOR],
+    }
+}
+
+/// Builds the ten effect-specific parameter bytes for `setZoneEffect` /
+/// `setRgbClusterEffect`: the 11-byte onboard LED record minus its leading
+/// mode byte. `FixedColor` uses `[R, G, B, 0, ...]`.
+pub fn effect_params(effect: &LightingEffect) -> [u8; EFFECT_PARAM_COUNT] {
+    let record = encode_effect(effect);
+    let mut out = [0u8; EFFECT_PARAM_COUNT];
+    out.copy_from_slice(&record[1..LED_ENCODED_LEN]);
+    out
+}
+
 /// Encodes a domain lighting effect into the 11-byte onboard LED record.
 ///
 /// `LightingEffect::Custom` carries a per-LED frame buffer that does not fit
@@ -126,6 +187,50 @@ mod tests {
         let wave = encode_effect(&LightingEffect::Wave { period_ms: 0x0BB8 });
         assert_eq!(wave[0], MODE_WAVE);
         assert_eq!(&wave[7..9], &[0x0B, 0xB8]);
+    }
+
+    #[test]
+    fn effect_params_drop_the_mode_byte() {
+        assert_eq!(
+            effect_params(&LightingEffect::Static(RgbColor::new(0x11, 0x22, 0x33))),
+            [0x11, 0x22, 0x33, 0, 0, 0, 0, 0, 0, 0]
+        );
+        let breathing = effect_params(&LightingEffect::Breathing {
+            color: RgbColor::WHITE,
+            period_ms: 0x0FA0,
+        });
+        assert_eq!(&breathing[..6], &[255, 255, 255, 0x0F, 0xA0, 0]);
+        let cycle = effect_params(&LightingEffect::Cycle { period_ms: 0x1234 });
+        assert_eq!(&cycle[5..7], &[0x12, 0x34]);
+        let wave = effect_params(&LightingEffect::Wave { period_ms: 0x0BB8 });
+        assert_eq!(&wave[6..8], &[0x0B, 0xB8]);
+    }
+
+    #[test]
+    fn effect_id_candidates_cover_every_ui_effect() {
+        assert_eq!(effect_id_candidates(&LightingEffect::Off)[0], 0);
+        assert_eq!(
+            effect_id_candidates(&LightingEffect::Static(RgbColor::WHITE)),
+            &[1]
+        );
+        assert_eq!(
+            effect_id_candidates(&LightingEffect::Breathing {
+                color: RgbColor::WHITE,
+                period_ms: 1000
+            }),
+            &[10, 2]
+        );
+        assert_eq!(
+            effect_id_candidates(&LightingEffect::Cycle { period_ms: 1000 }),
+            &[3]
+        );
+        assert_eq!(
+            effect_id_candidates(&LightingEffect::Wave { period_ms: 1000 }),
+            &[4]
+        );
+        assert_eq!(ui_kind_for_effect_id(10), Some(2));
+        assert_eq!(ui_kind_for_effect_id(2), Some(2));
+        assert_eq!(ui_kind_for_effect_id(11), None);
     }
 
     #[test]

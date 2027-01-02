@@ -27,6 +27,7 @@ pub(crate) fn probe_keyboard_capabilities(
     let has_g_keys = device.has_feature(GKey::FEATURE_ID);
     let has_led = device.has_feature(ColorLedEffects::FEATURE_ID);
     let has_rgb_effects = device.has_feature(RgbEffects::FEATURE_ID);
+    let has_backlight = device.has_backlight_control();
 
     let rgb_zones = if has_rgb_effects {
         device.rgb_zone_count().ok().filter(|count| *count > 0)
@@ -57,6 +58,7 @@ pub(crate) fn probe_keyboard_capabilities(
     keyboard.has_per_key_rgb = has_per_key;
     keyboard.has_game_mode = has_game_mode;
     keyboard.g_key_count = g_keys.map(|keys| keys.key_count).unwrap_or(0);
+    keyboard.has_backlight = has_backlight;
 }
 
 /// Probes live keyboard state (Game Mode, G-key states, brightness) into `snapshot`.
@@ -81,8 +83,9 @@ pub(crate) fn apply_keyboard_state(
     } else {
         false
     };
-    let brightness = if has_led {
-        device.led_brightness().unwrap_or(0)
+    let brightness = if has_led || device.has_feature(lxhub_hidpp::features::Backlight::FEATURE_ID)
+    {
+        device.keyboard_brightness().ok().flatten().unwrap_or(0)
     } else {
         0
     };
@@ -139,7 +142,7 @@ pub(crate) fn open_keyboard(
     if let Some(dev) = device.as_mut() {
         apply_keyboard_state(dev, &mut snapshot);
     }
-    Session {
+    let mut session = Session {
         battery_caps: None,
         device,
         snapshot,
@@ -156,5 +159,9 @@ pub(crate) fn open_keyboard(
         audio: None,
         reprog_controls: Vec::new(),
         reprog_button_sources: std::collections::HashMap::new(),
-    }
+        lighting_info: None,
+        lighting_lease: None,
+    };
+    session.init_lighting();
+    session
 }

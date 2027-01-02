@@ -240,6 +240,8 @@ export interface KeyboardView {
   mKeyStates: boolean[];
   layout: string;
   brightness: number;
+  /** Whether the keyboard exposes software-adjustable backlight brightness. */
+  hasBacklight: boolean;
 }
 
 export type DeviceCategoryKind = "mouse" | "headset" | "microphone" | "keyboard";
@@ -248,6 +250,19 @@ export interface BatteryView {
   percent: number | null;
   status: string;
   isCharging: boolean;
+}
+
+/** Per-zone RGB setting and the effects the hardware advertises for it. */
+export interface LightingZoneView {
+  /** UI effect kind: 0 off, 1 static, 2 breathing, 3 cycle, 4 wave. */
+  effect: number;
+  color: Rgb;
+  /** Brightness percentage 0..=100 applied to the colour. */
+  brightness: number;
+  /** Animation period in milliseconds. */
+  period: number;
+  /** Effect kinds this zone advertises. */
+  supportedEffects: number[];
 }
 
 export interface SnapshotView {
@@ -299,6 +314,8 @@ export interface SnapshotView {
   activeProfileSlot: number;
   activeProfileName: string;
   ledZones: number;
+  /** Per-zone lighting state and advertised effects for the connected device. */
+  lighting: LightingZoneView[];
   dpiStages: DpiStageView[];
   rates: RateView[];
   buttons: ButtonView[];

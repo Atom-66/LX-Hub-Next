@@ -4,6 +4,7 @@ use lxhub_core::{LightingEffect, PollingRate, Profile};
 
 use crate::client::{FeatureTable, HidppClient};
 use crate::error::HidppError;
+use crate::features::backlight::{Backlight, BacklightMode};
 use crate::features::battery::{BatteryCapabilities, BatteryStatus, UnifiedBattery};
 use crate::features::color_led::{ColorLedEffects, LedInfo};
 use crate::features::device_name::{DeviceName, DeviceType};
@@ -117,23 +118,54 @@ impl<T: Transport> HidppDevice<T> {
         ColorLedEffects::get_info(&mut self.client)
     }
 
-    pub fn set_zone_effect(
+    pub fn led_zone_info(&mut self, zone: u8) -> Result<crate::features::ZoneInfo, HidppError> {
+        ColorLedEffects::get_zone_info(&mut self.client, zone)
+    }
+
+    pub fn led_zone_effect_info(
         &mut self,
         zone: u8,
-        effect: &LightingEffect,
-        persist: bool,
-    ) -> Result<(), HidppError> {
-        ColorLedEffects::set_zone_effect(&mut self.client, zone, effect, persist)
+        effect_index: u8,
+    ) -> Result<crate::features::ZoneEffectInfo, HidppError> {
+        ColorLedEffects::get_zone_effect_info(&mut self.client, zone, effect_index)
     }
 
-    /// Reads the current LED brightness (0..=100) via feature 0x8070.
-    pub fn led_brightness(&mut self) -> Result<u8, HidppError> {
-        ColorLedEffects::get_brightness(&mut self.client)
+    /// `true` when the device exposes keyboard Backlight2 (0x1982) version 3+
+    /// with a software-selectable manual level.
+    pub fn has_backlight_control(&mut self) -> bool {
+        if !self.has_feature(Backlight::FEATURE_ID) {
+            return false;
+        }
+        Backlight::supports(self.client())
     }
 
-    /// Sets the LED brightness (0..=100) via feature 0x8070.
-    pub fn set_led_brightness(&mut self, brightness: u8) -> Result<(), HidppError> {
-        ColorLedEffects::set_brightness(&mut self.client, brightness)
+    /// Reads keyboard backlight brightness as a 0..=100 percentage from
+    /// Backlight2 (0x1982). Returns `None` when the feature is absent.
+    pub fn keyboard_brightness(&mut self) -> Result<Option<u8>, HidppError> {
+        if !self.has_backlight_control() {
+            return Ok(None);
+        }
+        let info = Backlight::get_info(&mut self.client)?;
+        Ok(Some(crate::features::backlight::level_to_percentage(
+            info.current_level,
+            info.nb_levels,
+        )))
+    }
+
+    /// Writes keyboard backlight brightness (0..=100 %) through Backlight2
+    /// (0x1982): reads the configuration, selects PermanentManual with the
+    /// mapped level and writes every other field back as read.
+    pub fn set_keyboard_brightness(&mut self, percent: u8) -> Result<(), HidppError> {
+        if !self.has_backlight_control() {
+            return Err(HidppError::UnsupportedFeature(Backlight::FEATURE_ID));
+        }
+        let info = Backlight::get_info(&mut self.client)?;
+        let mut config = Backlight::get_config(&mut self.client)?;
+        config.enabled = true;
+        config.mode = BacklightMode::PermanentManual;
+        config.current_level =
+            crate::features::backlight::percentage_to_level(percent.min(100), info.nb_levels);
+        Backlight::set_config(&mut self.client, &config)
     }
 
     /// Reads Game Mode state via feature 0x4522.
@@ -202,25 +234,30 @@ impl<T: Transport> HidppDevice<T> {
         RgbEffects::get_effect_info(&mut self.client, cluster, effect_index)
     }
 
-    /// Writes `effect` to RGB `cluster`, resolving the device effect slot whose
-    /// `effect_id` matches the effect's mode byte.
-    pub fn set_rgb_effect(
+    /// Enumerates the device's RGB zones and each zone's advertised effects.
+    /// Returns `None` when the device exposes neither 0x8070 nor 0x8071.
+    pub fn lighting_info(&mut self) -> Result<Option<crate::lighting::LightingInfo>, HidppError> {
+        crate::lighting::discover_lighting(&mut self.client)
+    }
+
+    /// Applies one lighting effect using a previously discovered layout. Frames
+    /// are only sent to zones/effects the device actually advertises.
+    pub fn apply_lighting_zone(
         &mut self,
-        cluster: u8,
+        info: &crate::lighting::LightingInfo,
+        lease: &mut Option<crate::lighting::RgbControlLease>,
+        zone: u8,
         effect: &LightingEffect,
+    ) -> Result<u16, HidppError> {
+        crate::lighting::apply_zone_effect(&mut self.client, info, lease, zone, effect)
+    }
+
+    /// Returns RGB cluster software control to the firmware.
+    pub fn release_lighting_control(
+        &mut self,
+        lease: &mut Option<crate::lighting::RgbControlLease>,
     ) -> Result<(), HidppError> {
-        let mode = crate::led::encode_effect(effect)[0];
-        let info = RgbEffects::get_cluster_info(&mut self.client, cluster)?;
-        let mut slot = None;
-        for index in 0..info.effect_count {
-            let effect_info = RgbEffects::get_effect_info(&mut self.client, cluster, index)?;
-            if (effect_info.effect_id & 0xFF) as u8 == mode {
-                slot = Some(index);
-                break;
-            }
-        }
-        let slot = slot.unwrap_or(if mode < info.effect_count { mode } else { 0 });
-        RgbEffects::set_cluster_effect(&mut self.client, cluster, slot, effect)
+        crate::lighting::release_rgb_control(&mut self.client, lease)
     }
 
     /// Reads SmartShift mode/threshold, preferring feature 0x2111 when present.

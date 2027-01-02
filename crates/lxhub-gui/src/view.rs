@@ -313,6 +313,8 @@ pub struct KeyboardView {
     pub layout: String,
     /// Current backlight brightness, 0..=100.
     pub brightness: u8,
+    /// Whether the keyboard exposes software-adjustable backlight brightness.
+    pub has_backlight: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -321,6 +323,21 @@ pub struct BatteryView {
     pub percent: Option<u8>,
     pub status: lxhub_core::BatteryStatus,
     pub is_charging: bool,
+}
+
+/// Per-zone RGB setting and the effects the hardware advertises for it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LightingZoneView {
+    /// UI effect kind: 0 off, 1 static, 2 breathing, 3 cycle, 4 wave.
+    pub effect: u8,
+    pub color: lxhub_core::RgbColor,
+    /// Brightness percentage 0..=100 applied to the colour.
+    pub brightness: u8,
+    /// Animation period in milliseconds.
+    pub period: u16,
+    /// Effect kinds this zone advertises (0..=4).
+    pub supported_effects: Vec<u8>,
 }
 
 /// A complete snapshot driving every capability-gated control.
@@ -366,6 +383,7 @@ pub struct SnapshotView {
     pub active_profile_slot: u8,
     pub active_profile_name: String,
     pub led_zones: u8,
+    pub lighting: Vec<LightingZoneView>,
     pub dpi_stages: Vec<DpiStageView>,
     pub rates: Vec<RateView>,
     pub buttons: Vec<ButtonView>,
@@ -807,6 +825,7 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
         active_profile_slot: snapshot.active_profile_slot,
         active_profile_name: profile_name,
         led_zones: caps.rgb_zones,
+        lighting: lighting_view(snapshot, caps.rgb_zones),
         dpi_stages,
         rates,
         buttons,
@@ -818,6 +837,35 @@ fn snapshot_view(snapshot: &DeviceSnapshot) -> SnapshotView {
         audio,
         keyboard,
     }
+}
+
+/// Projects saved per-zone lighting state for the UI, defaulting missing zones
+/// to a static cyan zone with every effect enabled.
+fn lighting_view(snapshot: &DeviceSnapshot, zones: u8) -> Vec<LightingZoneView> {
+    (0..zones)
+        .map(|index| match snapshot.lighting.get(usize::from(index)) {
+            Some(state) => {
+                let setting = state.setting.clamped();
+                LightingZoneView {
+                    effect: setting.effect,
+                    color: setting.color,
+                    brightness: setting.brightness,
+                    period: setting.period_ms,
+                    supported_effects: state.supported_effects.clone(),
+                }
+            }
+            None => {
+                let setting = lxhub_core::ZoneLightingSetting::default_static();
+                LightingZoneView {
+                    effect: setting.effect,
+                    color: setting.color,
+                    brightness: setting.brightness,
+                    period: setting.period_ms,
+                    supported_effects: vec![0, 1, 2, 3, 4],
+                }
+            }
+        })
+        .collect()
 }
 
 /// Projects audio capabilities and live audio state into length-matched bands.
@@ -928,6 +976,7 @@ fn keyboard_view(snapshot: &DeviceSnapshot) -> KeyboardView {
         m_key_states,
         layout: caps.layout.as_str().to_string(),
         brightness: snapshot.keyboard_brightness.min(100),
+        has_backlight: caps.has_backlight,
     }
 }
 
@@ -1610,6 +1659,7 @@ mod tests {
             has_game_mode: true,
             g_key_count: 5,
             layout: lxhub_core::KeyboardLayout::Full,
+            has_backlight: true,
         });
         snapshot.game_mode = true;
         snapshot.g_key_states = vec![true, false];

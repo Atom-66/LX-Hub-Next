@@ -6,7 +6,10 @@ import { api } from "../api";
 import { ColorWheel } from "../components/ColorWheel";
 import { rgbToCss, rgbToHex, scaleBrightness } from "../components/color";
 import { DeviceVisual, VisualPlaceholder } from "../components/DeviceVisual";
-import { defaultZoneSettings } from "../components/lighting";
+import {
+  defaultZoneSettings,
+  supportedEffectsFor,
+} from "../components/lighting";
 import {
   Card,
   cn,
@@ -94,14 +97,16 @@ function MouseLightingPage() {
     for (let index = 0; index < settings.length; index += 1) {
       const setting = settings[index];
       if (!setting) continue;
-      const zoneColor = scaleBrightness(setting.color, setting.brightness);
+      const supported = supportedEffectsFor(device?.lighting, index);
+      if (!supported.includes(setting.effect)) continue;
       const ok = await callOk(
         api.applyLighting(
           index,
           setting.effect,
-          zoneColor.r,
-          zoneColor.g,
-          zoneColor.b,
+          setting.color.r,
+          setting.color.g,
+          setting.color.b,
+          setting.brightness,
           setting.period,
         ),
       );
@@ -134,6 +139,7 @@ function MouseLightingPage() {
 
   const selected = Math.min(ledZone, zoneCount - 1);
   const selectedSetting = settings[selected];
+  const supportedEffects = supportedEffectsFor(device?.lighting, selected);
   const scaled = scaleBrightness(color, brightness);
   const scaledHex = rgbToHex(scaled);
   const scaledCss = rgbToCss(scaled);
@@ -241,16 +247,20 @@ function MouseLightingPage() {
           <div className="grid grid-cols-2 gap-1.5">
             {EFFECTS.map((entry) => {
               const active = entry.kind === effect;
+              const available = supportedEffects.includes(entry.kind);
               return (
                 <button
                   key={entry.kind}
                   type="button"
+                  disabled={!available}
+                  title={available ? undefined : t("Not supported by this zone")}
                   onClick={() => dispatch({ type: "effect", payload: entry.kind })}
                   className={cn(
                     "flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors",
                     active
                       ? "border-accent/70 bg-accent/15 text-accent"
                       : "border-line bg-panel/50 text-inkMuted hover:border-lineStrong hover:text-ink",
+                    !available && "cursor-not-allowed opacity-35 hover:border-line hover:text-inkMuted",
                   )}
                 >
                   {effectIcon(entry.kind)}

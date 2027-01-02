@@ -6,6 +6,70 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.13.0] - 2027-01-02
+
+### Added
+
+- **ColorLedEffects (0x8070), RgbEffects (0x8071) and Backlight2 (0x1982)
+  protocol models adapted from OpenLogi's typed wire layouts.** The HID++
+  layer now decodes per-cluster effect tables (including waveform effects with
+  duration/intensity/waveform parameters and colour clusters with location and
+  persistence info), RGB software-control state (`get/setSoftwareControl`,
+  per-cluster control and event flags), keyboard backlight configuration
+  (levels, options, current level, OOB durations, mode/effect enums, permanent
+  vs temporary writes) and the client records root-reported feature versions
+  so version-gated features such as Backlight2 (v3) are only used when the
+  device advertises them.
+- **RGB lighting engine with hardware-advertised effects and safe fallbacks.**
+  On connect LX-Hub-Next discovers each device's real zones and effect slots,
+  claims `RgbEffects` software control only for the active session (preserving
+  other control flags), emits only effect modes the device advertises, maps
+  requested modes to the device's effect table (FixedColor, PulsingBreathing,
+  Cycling, Wave/PulsingBreathingWaveform, Disabled with FixedColor-black
+  fallback), folds brightness into the RGB colour, and releases software
+  control when the session ends. Unsupported effects or out-of-range zones are
+  rejected before any HID++ frame is sent, and 0x8070 writes use
+  `setZoneEffect` with volatile persistence; per-key static RGB (0x8081) keys
+  are skipped rather than written for sentinel zone IDs.
+- **Per-device lighting persistence and restore after restart.** Zone effect,
+  colour, brightness and animation period are saved per device model
+  (`$XDG_CONFIG_HOME/lx-hub/lighting.json`, atomic write, versioned schema) when
+  Save is pressed (via the real session or the demo backend), restored into the
+  UI on startup and re-applied to hardware for devices with RGB zones; an
+  `Off` state persists and is re-applied on restart without losing the saved
+  colour for re-enabling.
+- **Keyboard backlight brightness over HID++ 0x1982** (replacing the previous
+  misuse of 0x8070 NV-config functions) with level/percentage mapping, option
+  preservation, and capability gating so the keyboard UI hides the brightness
+  control when the device does not advertise software brightness.
+- **UI support for advertised effects and restored state:** effect buttons that
+  the selected zone's hardware does not support are disabled with a localized
+  tooltip, the lighting store seeds zone editors from the snapshot (restart
+  restore), and the keyboard lighting page saves unscaled colour + brightness
+  and shows the 0x1982 backlight card only when supported.
+- End-to-end PTY wire tests for 0x8071, 0x8070 and 0x1982 covering colour,
+  brightness folding, mode changes, period bytes, unsupported-effect and
+  out-of-range-zone no-op errors, software-control claim/release, brightness
+  writes and off/restore cycles across simulated app restarts, plus frontend
+  tests for snapshot restoration and supported-effect fallback.
+
+### Changed
+
+- `apply_lighting` now takes brightness separately and applies it to the colour
+  in one place, stores the unscaled colour in saved settings, clamps effect
+  kinds to 0–4 and brightness to 0–100, and reports errors for absent zones and
+  unsupported effects.
+- Demo mode persists and restores lighting settings and handles keyboard
+  brightness commands so the UI workflow can be tested without hardware.
+
+### Fixed
+
+- Mouse and keyboard lighting no longer emits invalid effect indices (fixed
+  effect IDs are resolved through the device's advertised table instead of
+  assumed slots), no longer uses 0x8070 NV-config functions for brightness, and
+  reports unsupported zone/mode requests instead of failing silently or
+  sending malformed frames.
+
 ## [0.12.3] - 2027-01-02
 
 ### Fixed

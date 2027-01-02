@@ -11,6 +11,7 @@ pub mod framing;
 #[cfg(target_os = "linux")]
 pub mod hidraw;
 pub mod led;
+pub mod lighting;
 pub mod matcher;
 pub mod profiles;
 pub mod transport;

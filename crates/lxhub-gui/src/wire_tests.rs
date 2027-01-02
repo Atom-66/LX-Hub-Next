@@ -25,8 +25,6 @@ use lxhub_hidpp::profiles;
 
 use crate::session::Session;
 
-const ONBOARD_INDEX: u8 = 2;
-const REPROG_INDEX: u8 = 3;
 const SECTOR_SIZE: u16 = 255;
 
 #[derive(Debug, Clone)]
@@ -60,6 +58,58 @@ struct EmuState {
     sector_writes: Vec<u16>,
     reprog_writes: Vec<[u8; 16]>,
     reprog_enabled: bool,
+    // RGB effects (0x8071)
+    rgb_enabled: bool,
+    rgb_clusters: u8,
+    rgb_effects: Vec<u16>,
+    rgb_sw_control: u8,
+    rgb_sw_events: u8,
+    rgb_writes: Vec<[u8; 16]>,
+    rgb_sw_writes: Vec<[u8; 16]>,
+    // ColorLedEffects (0x8070)
+    led_enabled: bool,
+    led_zones: u8,
+    led_effects: Vec<u16>,
+    led_writes: Vec<[u8; 16]>,
+    // Backlight2 (0x1982)
+    backlight_enabled: bool,
+    backlight_levels: u8,
+    backlight_level: u8,
+    backlight_config_writes: Vec<[u8; 16]>,
+}
+
+impl EmuState {
+    /// `(feature index, feature id, version)` advertised by this emulator.
+    /// Feature indices are contiguous positions, as IFeatureSet reports them.
+    fn features(&self) -> Vec<(u8, u16, u8)> {
+        let mut entries: Vec<(u8, u16, u8)> = Vec::new();
+        let mut push = |id: u16, version: u8| {
+            let index = entries.len() as u8 + 1;
+            entries.push((index, id, version));
+        };
+        push(0x0001, 0);
+        push(0x8100, 0);
+        if self.reprog_enabled {
+            push(0x1b04, 0);
+        }
+        if self.rgb_enabled {
+            push(0x8071, 0);
+        }
+        if self.led_enabled {
+            push(0x8070, 1);
+        }
+        if self.backlight_enabled {
+            push(0x1982, 3);
+        }
+        entries
+    }
+
+    fn feature_index(&self, feature_id: u16) -> Option<u8> {
+        self.features()
+            .into_iter()
+            .find(|(_, id, _)| *id == feature_id)
+            .map(|(index, _, _)| index)
+    }
 }
 
 struct Staging {
@@ -185,38 +235,204 @@ fn handle_request(
     request: &Report,
 ) -> Result<Vec<u8>, u8> {
     let params = request.params();
-    match request.feature_index {
-        0 => match request.function_id() {
+    let onboard_index = state.feature_index(0x8100).unwrap_or(0);
+    let reprog_index = state.feature_index(0x1b04);
+    let rgb_index = state.feature_index(0x8071);
+    let led_index = state.feature_index(0x8070);
+    let backlight_index = state.feature_index(0x1982);
+    if request.feature_index == 0 {
+        match request.function_id() {
             // IRoot.getFeature
             0 => {
                 let feature = u16::from_be_bytes([params[0], params[1]]);
-                let index = match feature {
-                    0x0001 => 1,
-                    0x8100 => ONBOARD_INDEX,
-                    0x1b04 if state.reprog_enabled => REPROG_INDEX,
-                    _ => 0,
-                };
-                Ok(vec![index])
+                let entry = state
+                    .features()
+                    .into_iter()
+                    .find(|(_, id, _)| *id == feature);
+                let (index, _, version) = entry.unwrap_or((0, 0, 0));
+                return Ok(vec![index, 0, version]);
             }
-            _ => Err(2),
-        },
-        1 => match request.function_id() {
+            _ => return Err(2),
+        }
+    }
+    if request.feature_index == 1 {
+        return match request.function_id() {
             // IFeatureSet.getCount
-            0 => {
-                let count = if state.reprog_enabled { 3 } else { 2 };
-                Ok(vec![count])
+            0 => Ok(vec![state.features().len() as u8]),
+            // IFeatureSet.getFeatureID (1-based); reply carries id, type, version.
+            1 => {
+                let entries = state.features();
+                let position = usize::from(params[0]);
+                if position == 0 || position > entries.len() {
+                    return Ok(vec![0xFF, 0xFF, 0]);
+                }
+                let (_, id, version) = entries[position - 1];
+                Ok(vec![(id >> 8) as u8, id as u8, 0, version])
             }
-            // IFeatureSet.getFeatureID (1-based)
-            1 => match params[0] {
-                1 => Ok(vec![0x00, 0x01]),
-                2 => Ok(vec![0x81, 0x00]),
-                3 if state.reprog_enabled => Ok(vec![0x1b, 0x04]),
-                _ => Ok(vec![0xFF, 0xFF]),
-            },
             _ => Err(2),
-        },
-        ONBOARD_INDEX => handle_onboard(state, staging, request, params),
-        REPROG_INDEX if state.reprog_enabled => handle_reprog(state, request, params),
+        };
+    }
+    if request.feature_index == onboard_index {
+        return handle_onboard(state, staging, request, params);
+    }
+    if Some(request.feature_index) == reprog_index {
+        return handle_reprog(state, request, params);
+    }
+    if Some(request.feature_index) == rgb_index {
+        return handle_rgb(state, request, params);
+    }
+    if Some(request.feature_index) == led_index {
+        return handle_led(state, request, params);
+    }
+    if Some(request.feature_index) == backlight_index {
+        return handle_backlight(state, request, params);
+    }
+    Err(2)
+}
+
+fn handle_rgb(state: &mut EmuState, request: &Report, params: &[u8]) -> Result<Vec<u8>, u8> {
+    match request.function_id() {
+        // 0 getInfo (device / cluster / effect)
+        0 => {
+            if params[0] == 0xFF && params[1] == 0xFF {
+                // device info: [FF, FF, clusters, nv_hi, nv_lo, ext_hi, ext_lo, multicluster]
+                return Ok(vec![0xFF, 0xFF, state.rgb_clusters, 0, 1, 0, 0x21, 0]);
+            }
+            if params[1] == 0xFF {
+                let cluster = params[0];
+                if cluster >= state.rgb_clusters {
+                    return Err(2);
+                }
+                // cluster info: [cluster, 0, loc_hi, loc_lo, effects, persist, eff_persist, multiled]
+                return Ok(vec![
+                    cluster,
+                    0,
+                    0,
+                    1,
+                    state.rgb_effects.len() as u8,
+                    1,
+                    1,
+                    0,
+                ]);
+            }
+            let cluster = params[0];
+            let effect_index = params[1];
+            if cluster >= state.rgb_clusters || usize::from(effect_index) >= state.rgb_effects.len()
+            {
+                return Err(2);
+            }
+            let id = state.rgb_effects[usize::from(effect_index)];
+            Ok(vec![
+                cluster,
+                effect_index,
+                (id >> 8) as u8,
+                id as u8,
+                0,
+                0,
+                0x03,
+                0xE8,
+            ])
+        }
+        // 1 setRgbClusterEffect
+        1 => {
+            let mut raw = [0u8; 16];
+            raw.copy_from_slice(&params[..16]);
+            let cluster = raw[0];
+            let effect_index = raw[1];
+            if cluster >= state.rgb_clusters || usize::from(effect_index) >= state.rgb_effects.len()
+            {
+                return Err(2);
+            }
+            if state.rgb_sw_control & 1 == 0 {
+                return Err(5); // not allowed without ALL_CLUSTERS software control
+            }
+            if raw[12] & 1 == 0 {
+                return Err(2); // no persistence selected
+            }
+            state.rgb_writes.push(raw);
+            Ok(vec![])
+        }
+        // 5 get/set software control
+        5 => {
+            if params[0] == 0 {
+                Ok(vec![0, state.rgb_sw_control, state.rgb_sw_events])
+            } else {
+                let mut raw = [0u8; 16];
+                raw[..3].copy_from_slice(&params[..3]);
+                state.rgb_sw_writes.push(raw);
+                state.rgb_sw_control = params[1];
+                state.rgb_sw_events = params[2];
+                Ok(vec![])
+            }
+        }
+        _ => Err(2),
+    }
+}
+
+fn handle_led(state: &mut EmuState, request: &Report, params: &[u8]) -> Result<Vec<u8>, u8> {
+    match request.function_id() {
+        0 => Ok(vec![state.led_zones, 0, 1, 0, 0x15]),
+        1 => {
+            let zone = params[0];
+            if zone >= state.led_zones {
+                return Err(2);
+            }
+            Ok(vec![zone, 0, 1, state.led_effects.len() as u8, 1])
+        }
+        2 => {
+            let zone = params[0];
+            let effect_index = params[1];
+            if zone >= state.led_zones || usize::from(effect_index) >= state.led_effects.len() {
+                return Err(2);
+            }
+            let id = state.led_effects[usize::from(effect_index)];
+            Ok(vec![
+                zone,
+                effect_index,
+                (id >> 8) as u8,
+                id as u8,
+                0,
+                0,
+                0x03,
+                0xE8,
+            ])
+        }
+        3 => {
+            let mut raw = [0u8; 16];
+            raw.copy_from_slice(&params[..16]);
+            let zone = raw[0];
+            let effect_index = raw[1];
+            if zone >= state.led_zones || usize::from(effect_index) >= state.led_effects.len() {
+                return Err(2);
+            }
+            state.led_writes.push(raw);
+            Ok(vec![])
+        }
+        _ => Err(2),
+    }
+}
+
+fn handle_backlight(state: &mut EmuState, request: &Report, params: &[u8]) -> Result<Vec<u8>, u8> {
+    match request.function_id() {
+        0 => {
+            let mut row = [0u8; 16];
+            row[0] = 1;
+            row[1] = (3 << 3) | 1; // PermanentManual, wow enabled
+            row[2] = ((1u16 << 11 | 1u16 << 13) >> 8) as u8; // auto + permanent manual supported
+            row[3] = 0x01;
+            row[5] = state.backlight_level;
+            row[6..14].copy_from_slice(&[1, 0, 2, 0, 3, 0, 5, 4]);
+            Ok(row.to_vec())
+        }
+        1 => {
+            let mut raw = [0u8; 16];
+            raw.copy_from_slice(&params[..16]);
+            state.backlight_level = raw[3];
+            state.backlight_config_writes.push(raw);
+            Ok(vec![])
+        }
+        2 => Ok(vec![state.backlight_levels, state.backlight_level, 5, 0]),
+        3 => Ok(vec![]),
         _ => Err(2),
     }
 }
@@ -469,6 +685,21 @@ fn blank_state(format: u8, reprog_enabled: bool) -> EmuState {
         sector_writes: Vec::new(),
         reprog_writes: Vec::new(),
         reprog_enabled,
+        rgb_enabled: false,
+        rgb_clusters: 0,
+        rgb_effects: Vec::new(),
+        rgb_sw_control: 0,
+        rgb_sw_events: 0,
+        rgb_writes: Vec::new(),
+        rgb_sw_writes: Vec::new(),
+        led_enabled: false,
+        led_zones: 0,
+        led_effects: Vec::new(),
+        led_writes: Vec::new(),
+        backlight_enabled: false,
+        backlight_levels: 0,
+        backlight_level: 0,
+        backlight_config_writes: Vec::new(),
     };
     let factory = formatted_profile(format, &factory_profile());
     state.sectors.insert(0x0101, factory);
@@ -535,6 +766,13 @@ fn open_session(device: &mut PtyDevice) -> Session {
         .expect("session opens over pty HID++ transport");
     device.close_extra_slave();
     session
+}
+
+/// Opens a session but keeps the extra PTY slave alive so the emulator thread
+/// survives the session being dropped and re-opened (app restart simulation).
+fn reopen_session(device: &mut PtyDevice) -> Session {
+    Session::open(device.path.to_str().expect("utf8 pty path"), None)
+        .expect("session reopens over pty HID++ transport")
 }
 
 #[test]
@@ -741,4 +979,295 @@ fn boundary_08_reprog_controls_enumerate_and_remap_without_onboard_write() {
         assert_eq!(&raw[3..5], &[0x00, 0xe5]);
     }
     drop(session);
+}
+
+/// Serializes tests that redirect `LXHUB_CONFIG_DIR` to a temp directory.
+fn with_lighting_config<T>(f: impl FnOnce() -> T) -> T {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Mutex, OnceLock};
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+    let _guard = LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+    let dir = std::env::temp_dir().join(format!(
+        "lxhub-lighting-wire-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::SeqCst)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let previous = std::env::var_os("LXHUB_CONFIG_DIR");
+    // SAFETY: serialized by LOCK; no other test reads this variable concurrently.
+    unsafe {
+        std::env::set_var("LXHUB_CONFIG_DIR", &dir);
+    }
+    let result = f();
+    unsafe {
+        match previous {
+            Some(value) => std::env::set_var("LXHUB_CONFIG_DIR", value),
+            None => std::env::remove_var("LXHUB_CONFIG_DIR"),
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
+#[test]
+fn rgb_effects_lighting_applies_validates_and_restores_after_restart() {
+    with_lighting_config(|| {
+        let mut state = blank_state(5, false);
+        state.rgb_enabled = true;
+        state.rgb_clusters = 1;
+        state.rgb_effects = vec![1, 10, 3]; // FixedColor, PulsingBreathingWaveform, Cycling
+        state.rgb_sw_control = 0x82; // another flag set, ALL_CLUSTERS clear
+        state.rgb_sw_events = 0x01;
+        let mut device = PtyDevice::new(state, 5, false);
+        let mut session = reopen_session(&mut device);
+
+        assert_eq!(session.snapshot.capabilities.rgb_zones, 1);
+        assert_eq!(session.snapshot.lighting.len(), 1);
+        assert_eq!(
+            session.snapshot.lighting[0].supported_effects,
+            vec![0, 1, 2, 3]
+        );
+        assert_eq!(session.snapshot.lighting[0].setting.effect, 1);
+        {
+            let st = device.state();
+            assert!(
+                st.rgb_writes.is_empty(),
+                "open without saved config writes no effect"
+            );
+            assert!(
+                st.rgb_sw_writes.is_empty(),
+                "open without saved config makes no claim"
+            );
+        }
+
+        // Static colour with 50% brightness: backend folds brightness into RGB.
+        session.apply_lighting(0, 1, (34, 211, 238), 50, 0).unwrap();
+        {
+            let st = device.state();
+            assert_eq!(st.rgb_writes.len(), 1);
+            let raw = st.rgb_writes[0];
+            assert_eq!(raw[0], 0);
+            assert_eq!(raw[1], 0, "FixedColor slot");
+            assert_eq!(&raw[2..5], &[17, 106, 119], "brightness-scaled colour");
+            assert_eq!(raw[12], 1, "volatile persistence, full power");
+            assert_eq!(st.rgb_sw_writes.len(), 1, "claim sent once");
+            assert_eq!(
+                &st.rgb_sw_writes[0][..3],
+                &[1, 0x83, 0x01],
+                "ALL_CLUSTERS added"
+            );
+        }
+        assert_eq!(session.snapshot.lighting[0].setting.brightness, 50);
+        assert_eq!(
+            session.snapshot.lighting[0].setting.color.r, 34,
+            "unscaled colour stored"
+        );
+
+        // Mode change to breathing uses the advertised id-10 slot and keeps control.
+        session
+            .apply_lighting(0, 2, (10, 20, 30), 100, 2000)
+            .unwrap();
+        {
+            let st = device.state();
+            assert_eq!(st.rgb_writes.len(), 2);
+            let raw = st.rgb_writes[1];
+            assert_eq!(raw[1], 1, "breathing slot");
+            assert_eq!(&raw[2..5], &[10, 20, 30]);
+            assert_eq!(&raw[5..7], &[0x07, 0xD0], "2000 ms period");
+            assert_eq!(st.rgb_sw_writes.len(), 1, "control lease reused");
+        }
+
+        // Mode change to cycle.
+        session
+            .apply_lighting(0, 3, (10, 20, 30), 100, 1500)
+            .unwrap();
+        {
+            let st = device.state();
+            assert_eq!(st.rgb_writes.len(), 3);
+            let raw = *st.rgb_writes.last().unwrap();
+            assert_eq!(raw[1], 2, "cycling slot");
+            assert_eq!(&raw[7..9], &[0x05, 0xDC], "1500 ms period");
+        }
+
+        // Unsupported wave effect and out-of-range zone send nothing.
+        {
+            let st = device.state();
+            let writes = st.rgb_writes.len();
+            let claims = st.rgb_sw_writes.len();
+            drop(st);
+            let err = session
+                .apply_lighting(0, 4, (10, 20, 30), 100, 1500)
+                .unwrap_err();
+            assert!(err.contains("not supported"), "{err}");
+            let err = session
+                .apply_lighting(1, 1, (10, 20, 30), 100, 0)
+                .unwrap_err();
+            assert!(err.contains("not present"), "{err}");
+            let st = device.state();
+            assert_eq!(st.rgb_writes.len(), writes);
+            assert_eq!(st.rgb_sw_writes.len(), claims);
+        }
+
+        // Off falls back to black FixedColor because Disabled is not advertised.
+        session.apply_lighting(0, 0, (9, 9, 9), 100, 0).unwrap();
+        let off_writes = {
+            let st = device.state();
+            let raw = *st.rgb_writes.last().unwrap();
+            assert_eq!(raw[1], 0, "fixed-colour slot");
+            assert_eq!(&raw[2..5], &[0, 0, 0], "black");
+            st.rgb_writes.len()
+        };
+        assert_eq!(session.snapshot.lighting[0].setting.effect, 0);
+
+        // Dropping the session hands control back to the firmware.
+        drop(session);
+        {
+            let st = device.state();
+            assert_eq!(
+                st.rgb_sw_control, 0x82,
+                "ALL_CLUSTERS cleared, other flags kept"
+            );
+            let last = st.rgb_sw_writes.last().unwrap();
+            assert_eq!(&last[..3], &[1, 0x82, 0x01]);
+        }
+
+        // App restart: saved OFF state is shown and re-applied to the device.
+        let mut session = reopen_session(&mut device);
+        assert_eq!(session.snapshot.lighting[0].setting.effect, 0);
+        assert_eq!(
+            session.snapshot.lighting[0].setting.color,
+            lxhub_core::RgbColor::new(9, 9, 9)
+        );
+        {
+            let st = device.state();
+            assert_eq!(
+                st.rgb_writes.len(),
+                off_writes + 1,
+                "off re-applied on restart"
+            );
+            let raw = *st.rgb_writes.last().unwrap();
+            assert_eq!(raw[1], 0);
+            assert_eq!(&raw[2..5], &[0, 0, 0]);
+            assert_eq!(st.rgb_sw_control & 1, 1, "control re-claimed for the write");
+        }
+
+        // Restore a colour, restart again: state and scaled hardware colour return.
+        session.apply_lighting(0, 1, (200, 0, 0), 80, 0).unwrap();
+        drop(session);
+        let session = reopen_session(&mut device);
+        assert_eq!(session.snapshot.lighting[0].setting.effect, 1);
+        assert_eq!(session.snapshot.lighting[0].setting.brightness, 80);
+        assert_eq!(session.snapshot.lighting[0].setting.color.r, 200);
+        {
+            let st = device.state();
+            let raw = *st.rgb_writes.last().unwrap();
+            assert_eq!(raw[1], 0);
+            assert_eq!(
+                &raw[2..5],
+                &[160, 0, 0],
+                "restored colour scaled by brightness"
+            );
+        }
+        drop(session);
+        assert_eq!(device.state().rgb_sw_control, 0x82);
+    });
+}
+
+#[test]
+fn color_led_lighting_and_backlight_are_safe_and_persist() {
+    with_lighting_config(|| {
+        let mut state = blank_state(5, false);
+        state.led_enabled = true;
+        state.led_zones = 1;
+        state.led_effects = vec![0, 1, 10, 3]; // Disabled, FixedColor, BreathingWaveform, Cycling
+        state.backlight_enabled = true;
+        state.backlight_levels = 4;
+        state.backlight_level = 2;
+        let mut device = PtyDevice::new(state, 5, false);
+        let mut session = reopen_session(&mut device);
+
+        assert_eq!(session.snapshot.capabilities.rgb_zones, 1);
+        assert_eq!(
+            session.snapshot.lighting[0].supported_effects,
+            vec![0, 1, 2, 3]
+        );
+
+        // setZoneEffect carries zone, effect index, 10 params and persistence.
+        session.apply_lighting(0, 1, (1, 2, 3), 100, 0).unwrap();
+        {
+            let st = device.state();
+            assert_eq!(st.led_writes.len(), 1);
+            let raw = st.led_writes[0];
+            assert_eq!(raw[0], 0);
+            assert_eq!(raw[1], 1, "FixedColor slot");
+            assert_eq!(&raw[2..5], &[1, 2, 3]);
+            assert_eq!(raw[12], 0, "volatile persistence");
+            assert!(
+                st.rgb_sw_writes.is_empty(),
+                "0x8070 writes need no 0x8071 claim"
+            );
+        }
+
+        session.apply_lighting(0, 2, (4, 5, 6), 100, 1200).unwrap();
+        {
+            let st = device.state();
+            let raw = *st.led_writes.last().unwrap();
+            assert_eq!(raw[1], 2, "breathing slot");
+            assert_eq!(&raw[5..7], &[0x04, 0xB0], "1200 ms period");
+        }
+
+        let writes_before = device.state().led_writes.len();
+        let err = session
+            .apply_lighting(0, 4, (1, 2, 3), 100, 1000)
+            .unwrap_err();
+        assert!(err.contains("not supported"), "{err}");
+        assert_eq!(
+            device.state().led_writes.len(),
+            writes_before,
+            "no wave frame sent"
+        );
+
+        // Off uses the advertised Disabled effect (index 0) with zero params.
+        session.apply_lighting(0, 0, (0, 0, 0), 100, 0).unwrap();
+        {
+            let st = device.state();
+            let raw = *st.led_writes.last().unwrap();
+            assert_eq!(raw[1], 0);
+            assert_eq!(&raw[2..5], &[0, 0, 0]);
+        }
+        drop(session);
+
+        // Restart restores the saved off state on the 0x8070 path.
+        let session = reopen_session(&mut device);
+        assert_eq!(session.snapshot.lighting[0].setting.effect, 0);
+        let restored = device.state().led_writes.len();
+        assert_eq!(
+            restored,
+            writes_before + 2,
+            "off applied once and re-applied on reopen"
+        );
+
+        // Backlight brightness writes PermanentManual + mapped level via 0x1982.
+        let mut session = session;
+        session.set_keyboard_brightness(50).unwrap();
+        assert_eq!(session.snapshot.keyboard_brightness, 50);
+        {
+            let st = device.state();
+            let raw = *st.backlight_config_writes.last().unwrap();
+            assert_eq!(raw[0], 1, "backlight enabled");
+            assert_eq!(
+                raw[1],
+                (3 << 3) | 1,
+                "PermanentManual + preserved option bit"
+            );
+            assert_eq!(raw[2], 0xFF, "effect left unchanged");
+            assert_eq!(raw[3], 2, "50% of 4 levels -> level 2");
+        }
+        session.set_keyboard_brightness(100).unwrap();
+        assert_eq!(device.state().backlight_level, 3);
+        session.set_keyboard_brightness(0).unwrap();
+        assert_eq!(device.state().backlight_level, 0);
+    });
 }

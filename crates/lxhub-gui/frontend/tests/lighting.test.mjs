@@ -2,13 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  ALL_EFFECT_KINDS,
   DEFAULT_ZONE_SETTING,
   UNLIT_COLOR,
   defaultZoneSettings,
   hsv,
   isAnimatedEffect,
   rgbCss,
+  supportedEffectsFor,
   zoneLight,
+  zoneSettingsFromSnapshot,
 } from "../src/components/lighting.ts";
 
 test("default zone settings produce one independent static zone per RGB zone", () => {
@@ -73,4 +76,31 @@ test("hsv and css helpers clamp to the RGB range", () => {
   assert.deepEqual(hsv(120, 1, 1), { r: 0, g: 255, b: 0 });
   assert.deepEqual(hsv(240, 1, 1), { r: 0, g: 0, b: 255 });
   assert.equal(rgbCss({ r: 300, g: -5, b: 12.6 }), "rgb(255, 0, 13)");
+});
+
+test("snapshot lighting restores saved zone settings after restart", () => {
+  const lighting = [
+    { effect: 4, color: { r: 10, g: 20, b: 30 }, brightness: 60, period: 1500, supportedEffects: [0, 1, 4] },
+    { effect: 0, color: { r: 1, g: 2, b: 3 }, brightness: 100, period: 4000, supportedEffects: [0, 1] },
+  ];
+  const zones = zoneSettingsFromSnapshot(2, lighting);
+  assert.deepEqual(zones, [
+    { effect: 4, color: { r: 10, g: 20, b: 30 }, brightness: 60, period: 1500 },
+    { effect: 0, color: { r: 1, g: 2, b: 3 }, brightness: 100, period: 4000 },
+  ]);
+  // Mismatched counts or missing data fall back to defaults.
+  assert.equal(zoneSettingsFromSnapshot(3, lighting), null);
+  assert.equal(zoneSettingsFromSnapshot(2, []), null);
+  assert.equal(zoneSettingsFromSnapshot(2, undefined), null);
+  // Returned colour objects are independent copies.
+  zones[0].color.r = 255;
+  assert.equal(lighting[0].color.r, 10);
+});
+
+test("supported effects come from the zone advertisement with safe fallback", () => {
+  const lighting = [{ supportedEffects: [0, 1, 2] }, { supportedEffects: [] }];
+  assert.deepEqual(supportedEffectsFor(lighting, 0), [0, 1, 2]);
+  assert.deepEqual(supportedEffectsFor(lighting, 1), ALL_EFFECT_KINDS);
+  assert.deepEqual(supportedEffectsFor(lighting, 5), ALL_EFFECT_KINDS);
+  assert.deepEqual(supportedEffectsFor(undefined, 0), ALL_EFFECT_KINDS);
 });

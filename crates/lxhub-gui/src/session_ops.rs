@@ -15,7 +15,6 @@ use lxhub_hidpp::features::reprog_controls::{
     CID_PREVIOUS_TRACK, CID_RIGHT, CID_TILT_LEFT, CID_TILT_RIGHT, CID_VOLUME_DOWN, CID_VOLUME_UP,
     CidReportingChange, ControlId,
 };
-use lxhub_hidpp::features::rgb_effects::RgbEffects;
 use lxhub_hidpp::features::smart_shift::{SmartShiftMode, SmartShiftState};
 use lxhub_hidpp::profiles::manage;
 use lxhub_hidpp::{HidppDevice, HidrawTransport};
@@ -629,42 +628,6 @@ impl Session {
         Ok(())
     }
 
-    pub fn apply_lighting(
-        &mut self,
-        zone: u8,
-        kind: u8,
-        rgb: (u8, u8, u8),
-        period_ms: u16,
-    ) -> Result<(), String> {
-        let color = RgbColor::new(rgb.0, rgb.1, rgb.2);
-        let period = period_ms.max(100);
-        let effect = match kind {
-            0 => LightingEffect::Off,
-            1 => LightingEffect::Static(color),
-            2 => LightingEffect::Breathing {
-                color,
-                period_ms: period,
-            },
-            3 => LightingEffect::Cycle { period_ms: period },
-            4 => LightingEffect::Wave { period_ms: period },
-            other => return Err(format!("unknown lighting effect {other}")),
-        };
-        if self
-            .device
-            .as_ref()
-            .is_some_and(|dev| dev.has_feature(RgbEffects::FEATURE_ID))
-        {
-            self.hidpp()?
-                .set_rgb_effect(zone, &effect)
-                .map_err(|err| err.to_string())?;
-        } else {
-            self.hidpp()?
-                .set_zone_effect(zone, &effect, true)
-                .map_err(|err| err.to_string())?;
-        }
-        Ok(())
-    }
-
     /// Writes one per-zone static color frame used by live lighting automation.
     pub fn apply_live_frame(&mut self, colors: &[RgbColor]) -> Result<(), String> {
         if !self.snapshot.capabilities.supports_rgb() {
@@ -678,7 +641,7 @@ impl Session {
             ));
         }
         for (zone, color) in colors.iter().enumerate() {
-            self.apply_lighting(zone as u8, 1, (color.r, color.g, color.b), 0)?;
+            self.apply_live_effect(zone as u8, &LightingEffect::Static(*color))?;
         }
         Ok(())
     }
@@ -690,7 +653,13 @@ impl Session {
         }
         let zones = self.snapshot.capabilities.rgb_zones;
         for zone in 0..zones {
-            self.apply_lighting(zone, 0, (0, 0, 0), 0)?;
+            if let Err(err) = self.apply_live_effect(zone, &LightingEffect::Off) {
+                // A zone that does not advertise an off/black effect is skipped
+                // safely; other zones still turn off.
+                if !err.contains("not supported") && !err.contains("not present") {
+                    return Err(err);
+                }
+            }
         }
         Ok(())
     }
@@ -771,8 +740,12 @@ impl Session {
             return Err("this keyboard has no lighting controller".into());
         }
         let clamped = brightness.min(100);
-        self.hidpp()?
-            .set_led_brightness(clamped)
+        let device = self.hidpp()?;
+        if !device.has_backlight_control() {
+            return Err("this keyboard has no adjustable backlight".into());
+        }
+        device
+            .set_keyboard_brightness(clamped)
             .map_err(|err| err.to_string())?;
         self.snapshot.keyboard_brightness = clamped;
         Ok(())
@@ -835,6 +808,8 @@ mod tests {
             audio: None,
             reprog_controls: Vec::new(),
             reprog_button_sources: std::collections::HashMap::new(),
+            lighting_info: None,
+            lighting_lease: None,
         }
     }
 

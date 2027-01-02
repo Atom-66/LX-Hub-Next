@@ -61,6 +61,10 @@ pub struct Session {
     pub reprog_controls: Vec<ReprogControlState>,
     /// Physical source CID selected for a `(layer, button)` remap through 0x1b04.
     pub(crate) reprog_button_sources: HashMap<(u8, u8), ControlId>,
+    /// Discovered RGB zones and advertised effects (0x8070/0x8071).
+    pub(crate) lighting_info: Option<lxhub_hidpp::lighting::LightingInfo>,
+    /// Held `RgbEffects` software-control claim, restored when the session ends.
+    pub(crate) lighting_lease: Option<lxhub_hidpp::lighting::RgbControlLease>,
 }
 
 impl Session {
@@ -348,7 +352,7 @@ impl Session {
             }
         }
 
-        Ok(Self {
+        let mut session = Self {
             battery_caps: None,
             device,
             snapshot,
@@ -365,7 +369,11 @@ impl Session {
             audio: None,
             reprog_controls,
             reprog_button_sources: HashMap::new(),
-        })
+            lighting_info: None,
+            lighting_lease: None,
+        };
+        session.init_lighting();
+        Ok(session)
     }
 }
 

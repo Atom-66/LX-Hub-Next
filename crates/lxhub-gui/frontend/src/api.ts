@@ -91,8 +91,9 @@ export const api = {
     r: number,
     g: number,
     b: number,
+    brightness: number,
     periodMs: number,
-  ) => invoke<void>("apply_lighting", { zone, kind, r, g, b, periodMs }),
+  ) => invoke<void>("apply_lighting", { zone, kind, r, g, b, brightness, periodMs }),
 
   /** Sets SmartShift mode (0 adaptive, 1 free-spin, 2 ratchet) and torque threshold (0..=50). */
   setSmartShift: (mode: number, threshold: number) =>

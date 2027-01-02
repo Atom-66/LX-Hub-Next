@@ -44,6 +44,9 @@ pub struct KeyboardCapabilities {
     /// Physical layout family (full-size vs tenkeyless).
     #[serde(default)]
     pub layout: KeyboardLayout,
+    /// Whether Backlight2 (0x1982 v3+) exposes a software-selected level.
+    #[serde(default)]
+    pub has_backlight: bool,
 }
 
 impl KeyboardCapabilities {
@@ -95,6 +98,7 @@ mod tests {
             has_game_mode: true,
             g_key_count: 5,
             layout: KeyboardLayout::Tkl,
+            has_backlight: false,
         };
         let json = serde_json::to_string(&caps).unwrap();
         let back: KeyboardCapabilities = serde_json::from_str(&json).unwrap();

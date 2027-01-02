@@ -5,6 +5,7 @@
 
 use lxhub_core::{
     ButtonAssignment, DeviceCapabilities, DpiLevel, KeyboardBinding, PollingRate, Profile,
+    ZoneLightingSetting,
 };
 use lxhub_devices::{ButtonDef, ButtonSpotDef, Visual};
 
@@ -70,10 +71,12 @@ pub enum Command {
     /// Restore profiles from a JSON backup at the given path.
     Restore(String),
     /// Push a lighting effect to one RGB zone (kind: 0 off, 1 static, 2 breathing, 3 cycle, 4 wave).
+    /// `rgb` is the unscaled colour; `brightness` (0..=100) is folded in by the backend.
     ApplyLighting {
         zone: u8,
         kind: u8,
         rgb: (u8, u8, u8),
+        brightness: u8,
         period_ms: u16,
     },
     /// Set the SmartShift wheel mode (0 adaptive, 1 free-spin, 2 ratchet) and threshold (0..=50).
@@ -315,8 +318,20 @@ pub struct DeviceSnapshot {
     pub m_key_states: Vec<bool>,
     /// Current keyboard backlight brightness, 0..=100.
     pub keyboard_brightness: u8,
-    /// Reprogrammable controls (0x1b04) advertised by the device.
+    /// Reprog controls (0x1b04) advertised by the device.
     pub reprog_controls: Vec<ReprogControlSummary>,
+    /// Per-zone RGB lighting state restored from the saved configuration and
+    /// each zone's advertised effect kinds.
+    pub lighting: Vec<LightingZoneState>,
+}
+
+/// Saved RGB state of one zone plus the effects the hardware advertises.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LightingZoneState {
+    pub setting: ZoneLightingSetting,
+    /// UI effect kinds (0 off, 1 static, 2 breathing, 3 cycle, 4 wave) the
+    /// device reports for this zone.
+    pub supported_effects: Vec<u8>,
 }
 
 /// One 0x1b04 control row and its reporting state, for diagnostics.
@@ -396,6 +411,7 @@ impl Default for DeviceSnapshot {
             m_key_states: Vec::new(),
             keyboard_brightness: 0,
             reprog_controls: Vec::new(),
+            lighting: Vec::new(),
         }
     }
 }
@@ -421,6 +437,7 @@ mod tests {
         assert_eq!(snap.m_key_count, 0);
         assert!(snap.m_key_states.is_empty());
         assert_eq!(snap.keyboard_brightness, 0);
+        assert!(snap.lighting.is_empty());
     }
 
     #[test]

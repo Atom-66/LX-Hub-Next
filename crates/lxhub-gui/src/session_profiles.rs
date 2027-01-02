@@ -471,6 +471,8 @@ mod tests {
             audio: None,
             reprog_controls: Vec::new(),
             reprog_button_sources: std::collections::HashMap::new(),
+            lighting_info: None,
+            lighting_lease: None,
         }
     }
 

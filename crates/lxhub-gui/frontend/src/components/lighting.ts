@@ -38,6 +38,44 @@ export function defaultZoneSettings(count: number): ZoneSetting[] {
   }));
 }
 
+/** All effect kinds the UI can offer (0 off .. 4 wave). */
+export const ALL_EFFECT_KINDS = [EFFECT_OFF, EFFECT_STATIC, EFFECT_BREATHING, EFFECT_CYCLE, EFFECT_WAVE];
+
+/**
+ * Converts the backend snapshot lighting array into store zone settings when
+ * it matches the connected device's zone count. Returns null when the snapshot
+ * does not carry usable lighting state.
+ */
+export function zoneSettingsFromSnapshot(
+  zones: number,
+  lighting:
+    | Array<{
+        effect: number;
+        color: Rgb;
+        brightness: number;
+        period: number;
+      }>
+    | undefined,
+): ZoneSetting[] | null {
+  if (!lighting || lighting.length === 0 || lighting.length !== zones) return null;
+  return lighting.map((zone) => ({
+    effect: Math.min(4, Math.max(0, Math.trunc(zone.effect))),
+    color: { ...zone.color },
+    brightness: Math.min(100, Math.max(0, Math.trunc(zone.brightness))),
+    period: Math.max(100, Math.trunc(zone.period)),
+  }));
+}
+
+/** Effect kinds advertised for one zone (all kinds when unknown). */
+export function supportedEffectsFor(
+  lighting: Array<{ supportedEffects: number[] }> | undefined,
+  zone: number,
+): number[] {
+  const entry = lighting?.[zone];
+  if (!entry || entry.supportedEffects.length === 0) return ALL_EFFECT_KINDS;
+  return entry.supportedEffects;
+}
+
 function clampChannel(value: number): number {
   return Math.round(Math.min(255, Math.max(0, value)));
 }

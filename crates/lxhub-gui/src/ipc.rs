@@ -408,13 +408,16 @@ pub async fn restore_profiles(path: String, state: State<'_, WorkerChannel>) -> 
 }
 
 /// Push a lighting effect to one RGB zone (kind: 0 off, 1 static, 2 breathing, 3 cycle, 4 wave).
+/// `r`/`g`/`b` are the unscaled colour; `brightness` (0..=100) is applied by the backend.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn apply_lighting(
     zone: u8,
     kind: u8,
     r: u8,
     g: u8,
     b: u8,
+    brightness: u8,
     period_ms: u16,
     state: State<'_, WorkerChannel>,
 ) -> Result<(), String> {
@@ -422,6 +425,7 @@ pub async fn apply_lighting(
         zone,
         kind: kind.min(4),
         rgb: (r, g, b),
+        brightness: brightness.min(100),
         period_ms,
     })
 }

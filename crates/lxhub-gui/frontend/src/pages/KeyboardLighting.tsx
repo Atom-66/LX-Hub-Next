@@ -16,6 +16,7 @@ import { api } from "../api";
 import { ColorWheel } from "../components/ColorWheel";
 import { DeviceVisual } from "../components/DeviceVisual";
 import type { ZoneSetting } from "../components/lighting";
+import { supportedEffectsFor } from "../components/lighting";
 import { rgbToCss, rgbToHex, scaleBrightness } from "../components/color";
 import {
   Button,
@@ -184,15 +185,15 @@ export function KeyboardLighting() {
     }
     if (zoneDirty && zoneAvailable) {
       const period = effect >= 2 ? breathingPeriod : 0;
-      const zoneScaled = scaleBrightness(color, brightness);
       if (
         !(await callOk(
           api.applyLighting(
             ledZone,
             effect,
-            zoneScaled.r,
-            zoneScaled.g,
-            zoneScaled.b,
+            color.r,
+            color.g,
+            color.b,
+            brightness,
             period,
           ),
         ))
@@ -246,6 +247,7 @@ export function KeyboardLighting() {
     value: index,
     label: t("Zone {number}", { number: index + 1 }),
   }));
+  const supportedEffects = supportedEffectsFor(device.lighting, ledZone);
   const visual = device.visual;
   const hasPhoto = visual.status !== "needs_asset" && !!visual.photoUrl;
   const previewZoneCount = Math.max(visual.zones.length, device.ledZones, device.rgbZones, 1);
@@ -292,12 +294,12 @@ export function KeyboardLighting() {
           </Card>
         ) : null}
 
-        {zoneMode ? (
+        {zoneMode && keyboard.hasBacklight ? (
           <Card>
             <SectionTitle
               icon={<Gauge size={16} />}
               title={t("Backlight")}
-              subtitle={t("Written to the keyboard through HID++ 0x8070.")}
+              subtitle={t("Written to the keyboard through HID++ 0x1982.")}
             />
             <div className="flex items-center justify-between text-[11px] text-inkMuted">
               <span>{t("Brightness")}</span>
@@ -335,16 +337,20 @@ export function KeyboardLighting() {
             <div className="grid grid-cols-2 gap-1.5">
               {EFFECTS.map((entry) => {
                 const active = entry.kind === effect;
+                const available = supportedEffects.includes(entry.kind);
                 return (
                   <button
                     key={entry.kind}
                     type="button"
+                    disabled={!available}
+                    title={available ? undefined : t("Not supported by this zone")}
                     onClick={() => dispatch({ type: "effect", payload: entry.kind })}
                     className={cn(
                       "flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors",
                       active
                         ? "border-accent/70 bg-accent/15 text-accent"
                         : "border-line bg-panel/50 text-inkMuted hover:border-lineStrong hover:text-ink",
+                      !available && "cursor-not-allowed opacity-35 hover:border-line hover:text-inkMuted",
                     )}
                   >
                     {effectIcon(entry.kind)}

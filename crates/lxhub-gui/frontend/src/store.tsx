@@ -11,7 +11,11 @@ import {
 import type { UnlistenFn } from "@tauri-apps/api/event";
 
 import { api } from "./api";
-import { defaultZoneSettings, type ZoneSetting } from "./components/lighting";
+import {
+  defaultZoneSettings,
+  zoneSettingsFromSnapshot,
+  type ZoneSetting,
+} from "./components/lighting";
 import { defaultTab, isMouseCategory, supportsLighting, visibleTabs } from "./navigation";
 import { readDesktopNotifications } from "./preferences";
 import type {
@@ -137,13 +141,14 @@ function patchSelectedZone(state: AppState, patch: Partial<ZoneSetting>): AppSta
 function applySnapshot(state: AppState, snapshot: SnapshotView): AppState {
   const deviceChanged = state.device?.modelId !== snapshot.modelId || state.device?.path !== snapshot.path;
   const zoneCount = snapshot.ledZones;
+  const snapshotZones = zoneSettingsFromSnapshot(zoneCount, snapshot.lighting);
   const zoneSettings =
     deviceChanged || state.zoneSettings.length !== zoneCount
-      ? defaultZoneSettings(zoneCount)
+      ? (snapshotZones ?? defaultZoneSettings(zoneCount))
       : state.zoneSettings;
   const savedZoneSettings =
     deviceChanged || state.savedZoneSettings.length !== zoneCount
-      ? defaultZoneSettings(zoneCount)
+      ? (snapshotZones ?? defaultZoneSettings(zoneCount))
       : state.savedZoneSettings;
   let next: AppState = {
     ...state,

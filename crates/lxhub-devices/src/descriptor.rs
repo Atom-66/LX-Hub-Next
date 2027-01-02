@@ -744,6 +744,7 @@ mod tests {
                 has_game_mode: true,
                 g_key_count: 5,
                 layout: lxhub_core::KeyboardLayout::Full,
+                ..KeyboardCapabilities::default()
             }),
         }
     }

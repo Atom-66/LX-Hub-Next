@@ -1,6 +1,7 @@
 //! HID++ feature handlers. Each feature lives in its own module and exposes
 //! associated functions operating on a [`crate::client::HidppClient`].
 
+pub mod backlight;
 pub mod battery;
 pub mod color_led;
 pub mod device_name;
@@ -17,8 +18,12 @@ pub mod reprog_controls;
 pub mod rgb_effects;
 pub mod smart_shift;
 
+pub use backlight::{Backlight, BacklightConfig, BacklightInfo, BacklightMode};
 pub use battery::{BatteryCapabilities, BatteryLevel, BatteryStatus, ChargeState, UnifiedBattery};
-pub use color_led::{ColorLedEffects, LedInfo, ZoneEffectInfo, ZoneInfo};
+pub use color_led::{
+    ColorLedEffects, EffectSettings, LedInfo, Persistence as LedPersistence, SwControl,
+    ZoneEffectInfo, ZoneInfo,
+};
 pub use device_name::{DeviceName, DeviceType};
 pub use dpi::{AdjustableDpi, SensorDpi};
 pub use fw_version::{DeviceFwVersion, FirmwareInfo, FirmwareKind};

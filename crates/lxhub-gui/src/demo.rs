@@ -29,9 +29,7 @@ use crate::audio_events::AudioEventWatcher;
 use crate::macro_bindings::{MacroBindingEntry, MacroBindingStore, apply_macro_bindings};
 use crate::macro_service::{MacroCommand, MacroSender, MacroTrigger};
 use crate::messages::{Command, DeviceEntry, DeviceSnapshot, Event};
-use crate::worker::{
-    AUDIO_EVENT_DEBOUNCE, AUDIO_POLL_EVENT_DRIVEN, AUDIO_POLL_FALLBACK, Emitter,
-};
+use crate::worker::{AUDIO_EVENT_DEBOUNCE, AUDIO_POLL_EVENT_DRIVEN, AUDIO_POLL_FALLBACK, Emitter};
 
 /// Retry delay before respawning a lost `pactl subscribe` helper in the demo.
 const AUDIO_WATCHER_RETRY: Duration = Duration::from_secs(30);
@@ -308,6 +306,10 @@ impl DemoWorker {
             capabilities.has_smartshift = false;
             capabilities.onboard_profiles = 5;
         }
+        if let Some(keyboard) = capabilities.keyboard.as_mut() {
+            // Demo keyboards expose the HID++ Backlight2 (0x1982) brightness surface.
+            keyboard.has_backlight = capabilities.rgb_zones > 0;
+        }
         let max_profiles = capabilities.onboard_profiles.max(1);
         let connection = match descriptor.as_ref() {
             Some(d) if !d.wireless_pids.is_empty() || !d.receiver_pids.is_empty() => {
@@ -330,8 +332,7 @@ impl DemoWorker {
             && let Some((saved, saved_active)) = load_demo_profiles(&path, &model_id)
         {
             profiles = saved;
-            active = saved_active
-                .min(profiles.len().saturating_sub(1) as u8);
+            active = saved_active.min(profiles.len().saturating_sub(1) as u8);
         }
         let binding_store = MacroBindingStore::load_default();
         for profile in &mut profiles {
@@ -352,12 +353,20 @@ impl DemoWorker {
         } else {
             DEMO_PATH.to_string()
         };
-        let devices = model_entries(&registry, &model_ids, multi, &demo_path, &model_id, &model_name, &photo_url);
+        let devices = model_entries(
+            &registry,
+            &model_ids,
+            multi,
+            &demo_path,
+            &model_id,
+            &model_name,
+            &photo_url,
+        );
         if multi {
             debug_assert!(devices.iter().any(|entry| entry.path == demo_path));
         }
 
-        let snapshot = DeviceSnapshot {
+        let mut snapshot = DeviceSnapshot {
             path: demo_path,
             device_name: format!("{model_name} (demo)"),
             model_id: model_id.clone(),
@@ -384,6 +393,18 @@ impl DemoWorker {
             keyboard_brightness: 100,
             ..DeviceSnapshot::default()
         };
+        if capabilities.rgb_zones > 0 {
+            let saved = crate::lighting_store::load_for(&model_id);
+            snapshot.lighting = (0..capabilities.rgb_zones)
+                .map(|index| crate::messages::LightingZoneState {
+                    setting: saved
+                        .get(usize::from(index))
+                        .map(|setting| setting.clamped())
+                        .unwrap_or_else(lxhub_core::ZoneLightingSetting::default_static),
+                    supported_effects: vec![0, 1, 2, 3, 4],
+                })
+                .collect();
+        }
 
         let audio = descriptor
             .as_ref()
@@ -484,10 +505,8 @@ impl DemoWorker {
     }
 
     fn sync_macro_triggers(&mut self) {
-        let triggers = macro_triggers_from_bindings(
-            &self.snapshot.buttons,
-            &self.snapshot.gshift_buttons,
-        );
+        let triggers =
+            macro_triggers_from_bindings(&self.snapshot.buttons, &self.snapshot.gshift_buttons);
         if triggers == self.last_macro_triggers {
             return;
         }
@@ -950,18 +969,58 @@ impl DemoWorker {
                 self.snapshot.wheel_inverted = inverted;
                 self.emit(Event::Snapshot(self.snapshot.clone()));
             }
-            Command::ApplyLighting { zone, .. } => {
-                if self.snapshot.capabilities.rgb_zones == 0 {
+            Command::SetKeyboardBrightness(brightness) => {
+                self.snapshot.keyboard_brightness = brightness.min(100);
+                self.emit(Event::Snapshot(self.snapshot.clone()));
+            }
+            Command::ApplyLighting {
+                zone,
+                kind,
+                rgb,
+                brightness,
+                period_ms,
+            } => {
+                let zones = self.snapshot.capabilities.rgb_zones;
+                if zones == 0 {
                     self.toast("this model has no RGB lighting", true);
-                } else if zone >= self.snapshot.capabilities.rgb_zones {
+                } else if zone >= zones {
                     self.toast(
                         format!("zone {} is not present on this model", zone + 1),
                         true,
                     );
                 } else {
-                    // Lighting is applied immediately on the virtual device; the UI keeps
-                    // its own managed colour/effect selection, so a short confirmation is enough.
-                    self.toast("Lighting applied to demo device", false);
+                    let setting = lxhub_core::ZoneLightingSetting::new(
+                        kind.min(4),
+                        lxhub_core::RgbColor::new(rgb.0, rgb.1, rgb.2),
+                        brightness.min(100),
+                        period_ms,
+                    )
+                    .clamped();
+                    if self.snapshot.lighting.len() != usize::from(zones) {
+                        self.snapshot.lighting = (0..zones)
+                            .map(|_| crate::messages::LightingZoneState {
+                                setting: lxhub_core::ZoneLightingSetting::default_static(),
+                                supported_effects: vec![0, 1, 2, 3, 4],
+                            })
+                            .collect();
+                    }
+                    let index = usize::from(zone);
+                    self.snapshot.lighting[index].setting = setting;
+                    let settings: Vec<lxhub_core::ZoneLightingSetting> = self
+                        .snapshot
+                        .lighting
+                        .iter()
+                        .map(|state| state.setting)
+                        .collect();
+                    if let Err(err) = crate::lighting_store::save_for(&self.model_id, &settings) {
+                        self.toast(
+                            format!("lighting applied, but saving settings failed: {err}"),
+                            true,
+                        );
+                    } else {
+                        self.emit(Event::Snapshot(self.snapshot.clone()));
+                        self.toast("Lighting applied to demo device", false);
+                    }
                 }
             }
             Command::RefreshAudio => {
@@ -979,60 +1038,62 @@ impl DemoWorker {
                 }),
                 |audio| audio.set_eq_enabled(enabled),
             ),
-            Command::SetEqBand { band, gain_db } => self.with_audio(None, |audio| {
-                audio.set_eq_band(band, gain_db).map(|_| ())
-            }),
+            Command::SetEqBand { band, gain_db } => {
+                self.with_audio(None, |audio| audio.set_eq_band(band, gain_db).map(|_| ()))
+            }
             Command::SetEqPreamp {
                 preamp_db,
                 auto_preamp,
             } => self.with_audio(None, |audio| audio.set_eq_preamp(preamp_db, auto_preamp)),
-            Command::ApplyEqPreset(name) => self.with_audio(Some("Equalizer preset applied"), |audio| {
-                audio.apply_preset(&name)
-            }),
-            Command::SaveEqProfile { name, bands } => {
-                self.with_audio(Some("EQ profile saved"), |audio| {
+            Command::ApplyEqPreset(name) => self
+                .with_audio(Some("Equalizer preset applied"), |audio| {
+                    audio.apply_preset(&name)
+                }),
+            Command::SaveEqProfile { name, bands } => self
+                .with_audio(Some("EQ profile saved"), |audio| {
                     audio.save_eq_profile(&name, &bands).map(|_| ())
-                })
-            }
-            Command::UpdateEqProfile { id, name, bands } => {
-                self.with_audio(Some("EQ profile updated"), |audio| {
+                }),
+            Command::UpdateEqProfile { id, name, bands } => self
+                .with_audio(Some("EQ profile updated"), |audio| {
                     audio.update_eq_profile(&id, &name, &bands)
-                })
-            }
-            Command::DeleteEqProfile { id } => self.with_audio(Some("EQ profile deleted"), |audio| {
-                audio.delete_eq_profile(&id)
-            }),
-            Command::ApplyEqProfile { id } => self.with_audio(Some("EQ profile applied"), |audio| {
-                audio.apply_eq_profile(&id)
-            }),
+                }),
+            Command::DeleteEqProfile { id } => self
+                .with_audio(Some("EQ profile deleted"), |audio| {
+                    audio.delete_eq_profile(&id)
+                }),
+            Command::ApplyEqProfile { id } => self
+                .with_audio(Some("EQ profile applied"), |audio| {
+                    audio.apply_eq_profile(&id)
+                }),
             Command::ResetEqProfile { id } => self.with_audio(Some("EQ profile reset"), |audio| {
                 audio.reset_eq_profile(&id)
             }),
-            Command::RestoreDefaultEqProfiles => {
-                self.with_audio(Some("Default EQ profiles restored"), |audio| {
+            Command::RestoreDefaultEqProfiles => self
+                .with_audio(Some("Default EQ profiles restored"), |audio| {
                     audio.restore_default_eq_profiles()
-                })
-            }
-            Command::SetMicGain(percent) => self.with_audio(Some("Microphone gain updated"), |audio| {
-                audio.set_mic_gain(percent)
-            }),
-            Command::SetMicMute(muted) => self.with_audio(Some("Microphone state updated"), |audio| {
-                audio.set_mic_mute(muted)
-            }),
-            Command::SetOutputVolume(percent) => {
-                self.with_audio(Some("Playback volume updated"), |audio| {
+                }),
+            Command::SetMicGain(percent) => self
+                .with_audio(Some("Microphone gain updated"), |audio| {
+                    audio.set_mic_gain(percent)
+                }),
+            Command::SetMicMute(muted) => self
+                .with_audio(Some("Microphone state updated"), |audio| {
+                    audio.set_mic_mute(muted)
+                }),
+            Command::SetOutputVolume(percent) => self
+                .with_audio(Some("Playback volume updated"), |audio| {
                     audio.set_output_volume(percent)
-                })
-            }
-            Command::SetOutputMute(muted) => self.with_audio(Some("Playback state updated"), |audio| {
-                audio.set_output_mute(muted)
-            }),
+                }),
+            Command::SetOutputMute(muted) => self
+                .with_audio(Some("Playback state updated"), |audio| {
+                    audio.set_output_mute(muted)
+                }),
             Command::SetSurround(enabled) => self.with_audio(Some("Surround updated"), |audio| {
                 audio.set_surround(enabled)
             }),
-            Command::RefreshAudioNodes => {
-                self.with_audio(Some("Audio nodes refreshed"), |audio| audio.refresh_audio_nodes())
-            }
+            Command::RefreshAudioNodes => self.with_audio(Some("Audio nodes refreshed"), |audio| {
+                audio.refresh_audio_nodes()
+            }),
             Command::SelectAudioNode { kind, node_name } => {
                 self.with_audio(Some("Audio routing updated"), |audio| {
                     let kind = AudioNodeKind::from_str(&kind)
@@ -1040,9 +1101,9 @@ impl DemoWorker {
                     audio.select_audio_node(kind, &node_name)
                 })
             }
-            Command::ReloadEqGraph => {
-                self.with_audio(Some("Equalizer graph reloaded"), |audio| audio.reload_eq_graph())
-            }
+            Command::ReloadEqGraph => self.with_audio(Some("Equalizer graph reloaded"), |audio| {
+                audio.reload_eq_graph()
+            }),
             Command::SetSidetone(level) => {
                 if self.audio.is_some()
                     && self
@@ -1401,10 +1462,7 @@ mod tests {
         ));
         profile.gshift_buttons.push(ButtonAssignment::new(
             5,
-            ButtonAction::Keyboard(KeyboardBinding::new(
-                KeyModifiers::NONE,
-                Key::Raw(0x58),
-            )),
+            ButtonAction::Keyboard(KeyboardBinding::new(KeyModifiers::NONE, Key::Raw(0x58))),
         ));
         save_demo_profiles(&path, "g502x-plus", 0, &[profile.clone()]).unwrap();
         let (loaded, active) = load_demo_profiles(&path, "g502x-plus").expect("saved profiles");
