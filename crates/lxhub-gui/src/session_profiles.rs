@@ -146,8 +146,6 @@ impl Session {
         if !self.snapshot.has_onboard_profiles {
             return Err("this device exposes no onboard profile memory".into());
         }
-        let format = self.profile_format;
-        let size = self.sector_size;
         let count = self.profile_count;
         let range = self.snapshot.capabilities.dpi;
         let directory = self.directory.clone();
@@ -156,39 +154,41 @@ impl Session {
             .clone()
             .filter(|profile| !profile.dpi_levels.is_empty())
             .unwrap_or_else(|| manage::default_profile(0, range));
-        let (next, slot) = {
-            let device = self.hidpp()?;
-            manage::create_profile_from(
-                device.client_mut(),
-                format,
-                size,
-                count,
-                &directory,
-                range,
-                name,
-                &template,
-            )
-            .map_err(|err| err.to_string())?
+        let (next, slot) = manage::allocatable_directory(&directory, count)
+            .map_err(|err| err.to_string())?;
+        let sector = next[slot].sector_id;
+        let mut profile = if template.dpi_levels.is_empty() {
+            manage::default_profile(slot as u8, range)
+        } else {
+            template
         };
+        profile.index = slot as u8;
+        let trimmed = name.trim();
+        profile.name = if trimmed.is_empty() {
+            String::new()
+        } else {
+            trimmed.to_string()
+        };
+        self.write_profiles_and_directory_verified(
+            &[(sector, profile)],
+            &next,
+            "profile creation",
+        )?;
         self.apply_directory(next);
-        self.activate_profile(slot)
+        self.activate_profile(slot as u8)
     }
 
     /// Disables the profile in `slot`, switching to a remaining slot if it was active.
     pub fn delete_profile(&mut self, slot: u8) -> Result<(), String> {
-        self.ensure_writable("profile deletion")?;
+        let runtime = self.capture_runtime_dpi();
+        self.prepare_writable_profile("profile deletion", runtime)?;
         if !self.snapshot.has_onboard_profiles {
             return Err("this device exposes no onboard profile memory".into());
         }
         let index = usize::from(slot);
-        let size = self.sector_size;
         let directory = self.directory.clone();
         let next = manage::disabled_directory(&directory, index).map_err(|err| err.to_string())?;
-        {
-            let device = self.hidpp()?;
-            manage::write_directory(device.client_mut(), &next, size)
-                .map_err(|err| err.to_string())?;
-        }
+        self.write_directory_verified(&next, "profile deletion")?;
         self.apply_directory(next);
         if usize::from(self.snapshot.active_profile_slot) == index {
             let current = self.snapshot.active_profile_slot;
@@ -201,26 +201,44 @@ impl Session {
 
     /// Copies the enabled profile at `source` into the enabled `target` slot.
     pub fn copy_profile(&mut self, source: u8, target: u8) -> Result<(), String> {
-        self.ensure_writable("profile copy")?;
+        let runtime = self.capture_runtime_dpi();
+        self.prepare_writable_profile("profile copy", runtime)?;
         if !self.snapshot.has_onboard_profiles {
             return Err("this device exposes no onboard profile memory".into());
         }
+        if source == target {
+            return Err("source and target profile slots must be different".into());
+        }
+        let directory = self.directory.clone();
+        let source_entry = directory
+            .get(usize::from(source))
+            .copied()
+            .ok_or_else(|| format!("profile slot {source} does not exist"))?;
+        if !source_entry.enabled {
+            return Err(format!("profile slot {source} is disabled"));
+        }
+        let target_entry = directory
+            .get(usize::from(target))
+            .copied()
+            .ok_or_else(|| format!("profile slot {target} does not exist"))?;
+        if !target_entry.enabled {
+            return Err(format!("profile slot {target} is disabled"));
+        }
         let format = self.profile_format;
         let size = self.sector_size;
-        let directory = self.directory.clone();
-        let copied = {
-            let device = self.hidpp()?;
-            manage::copy_profile(
-                device.client_mut(),
-                format,
-                size,
-                &directory,
-                usize::from(source),
-                usize::from(target),
-            )
-            .map_err(|err| err.to_string())?
-        };
-        if usize::from(self.snapshot.active_profile_slot) == usize::from(target) {
+        let mut copied = self
+            .hidpp()?
+            .read_profile(format, source_entry.sector_id, size)
+            .map_err(|err| {
+                format!(
+                    "failed to read source profile (format {format}, sector 0x{:04x}, profile slot {}): {err}",
+                    source_entry.sector_id,
+                    source.saturating_add(1)
+                )
+            })?;
+        copied.index = target;
+        self.write_profile_verified(target_entry.sector_id, &copied, target, "profile copy")?;
+        if self.snapshot.active_profile_slot == target {
             self.activate_profile(target)?;
         } else {
             self.profiles
@@ -259,12 +277,13 @@ impl Session {
 
     /// Imports a native or compatible `.g502profile` file into an enabled slot.
     pub fn import_profile(&mut self, slot: u8, path: &str) -> Result<Vec<String>, String> {
-        self.ensure_writable("profile import")?;
+        let runtime = self.capture_runtime_dpi();
+        self.prepare_writable_profile("profile import", runtime)?;
         if !self.snapshot.has_onboard_profiles {
             return Err("this device exposes no onboard profile memory".into());
         }
         let index = usize::from(slot);
-        let entry = self.directory.get(index).ok_or("unknown profile slot")?;
+        let entry = *self.directory.get(index).ok_or("unknown profile slot")?;
         if !entry.enabled {
             return Err("this profile slot is disabled".into());
         }
@@ -305,11 +324,7 @@ impl Session {
         levels::normalize_markers(&mut profile);
         profile.index = slot;
         let sector = entry.sector_id;
-        let format = self.profile_format;
-        let size = self.sector_size;
-        self.hidpp()?
-            .write_profile(format, sector, size, &profile)
-            .map_err(|err| err.to_string())?;
+        self.write_profile_verified(sector, &profile, slot, "profile import")?;
         if usize::from(self.snapshot.active_profile_slot) == index {
             self.activate_profile(slot)?;
         } else {
@@ -359,7 +374,7 @@ impl Session {
             .get(index)
             .filter(|entry| entry.enabled)
             .map(|entry| entry.sector_id);
-        let template = factory_sector
+        let mut template = factory_sector
             .and_then(|sector| {
                 self.hidpp().ok().and_then(|device| {
                     device
@@ -368,19 +383,31 @@ impl Session {
                 })
             })
             .unwrap_or_else(|| manage::default_profile(slot, range));
-        let (next, _) = {
-            let device = self.hidpp()?;
-            manage::initialize_slot_with_profile(
-                device.client_mut(),
-                format,
-                size,
-                count,
-                &directory,
-                index,
-                template,
-            )
-            .map_err(|err| err.to_string())?
-        };
+        let mut next = directory.clone();
+        if index == next.len() {
+            let capacity = usize::from(count.max(1));
+            if next.len() >= capacity {
+                return Err(format!(
+                    "all {capacity} onboard profile slots are already in use"
+                ));
+            }
+            let sector = manage::next_free_sector(&next, count).ok_or_else(|| {
+                "no free onboard sector for a new profile".to_string()
+            })?;
+            next.push(ProfileDirectoryEntry {
+                sector_id: sector,
+                enabled: true,
+            });
+        } else {
+            next[index].enabled = true;
+        }
+        template.index = slot;
+        let sector = next[index].sector_id;
+        self.write_profiles_and_directory_verified(
+            &[(sector, template)],
+            &next,
+            "profile initialization",
+        )?;
         self.apply_directory(next);
         if usize::from(self.snapshot.active_profile_slot) == index {
             self.activate_profile(slot)?;
@@ -419,18 +446,20 @@ impl Session {
             template.index = slot as u8;
             templates.push(template);
         }
-        let next = {
-            let device = self.hidpp()?;
-            manage::restore_profile_set(
-                device.client_mut(),
-                format,
-                size,
-                count,
-                &directory,
-                &templates,
-            )
-            .map_err(|err| err.to_string())?
-        };
+        let next = manage::restored_directory(&directory, count).map_err(|err| err.to_string())?;
+        let writes: Vec<(u16, Profile)> = next
+            .iter()
+            .enumerate()
+            .map(|(slot, entry)| {
+                let mut profile = templates
+                    .get(slot)
+                    .cloned()
+                    .unwrap_or_else(|| manage::default_profile(slot as u8, range));
+                profile.index = slot as u8;
+                (entry.sector_id, profile)
+            })
+            .collect();
+        self.write_profiles_and_directory_verified(&writes, &next, "profile restore")?;
         self.apply_directory(next);
         self.profiles.clear();
         self.activate_profile(0)
@@ -471,8 +500,9 @@ mod tests {
             sectors: vec![1, 2, 3, 4, 5],
             directory: directory(&[true, true, true, true, true]),
             factory_directory: Vec::new(),
+            user_directory_present: true,
             active_sector: Some(1),
-            active_profile: None,
+            active_profile: Some(profile_with(&[800], 0)),
             active_read_only: false,
             profiles: Vec::new(),
             audio: None,

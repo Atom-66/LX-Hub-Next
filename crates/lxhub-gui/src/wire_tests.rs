@@ -114,6 +114,9 @@ struct EmuState {
     // Fault injection for write/verification regression tests.
     write_end_error: Option<u8>,
     mutate_sector_binding: Option<(usize, [u8; 4])>,
+    /// One-shot fault injected into one sector after a successful flash write
+    /// (the emulator recomputes the CRC so verification sees the changed data).
+    mutate_sector_once: Option<(u16, usize, Vec<u8>)>,
     // PerKeyIllumination 0x8081
     per_key_v2_enabled: bool,
     per_key_zones: Vec<u8>,
@@ -989,6 +992,16 @@ fn handle_onboard(
                 append_crc16(&mut body);
                 data = body;
             }
+            if let Some((sector, offset, bytes)) = state.mutate_sector_once.clone()
+                && staging.sector == sector
+                && offset + bytes.len() <= data.len().saturating_sub(2)
+            {
+                state.mutate_sector_once = None;
+                data[offset..offset + bytes.len()].copy_from_slice(&bytes);
+                let mut body = data[..data.len() - 2].to_vec();
+                append_crc16(&mut body);
+                data = body;
+            }
             state.sectors.insert(staging.sector, data);
             state.sector_writes.push(staging.sector);
             Ok(vec![])
@@ -1227,6 +1240,7 @@ fn blank_state(format: u8, reprog_enabled: bool) -> EmuState {
         dpi_index_error: false,
         write_end_error: None,
         mutate_sector_binding: None,
+        mutate_sector_once: None,
         per_key_v2_enabled: false,
         per_key_zones: Vec::new(),
         per_key_writes: Vec::new(),
@@ -1296,6 +1310,76 @@ fn blank_state(format: u8, reprog_enabled: bool) -> EmuState {
         ];
     }
     state
+}
+
+fn write_directory_sector(state: &mut EmuState, sector: u16, entries: &[(u16, bool)]) {
+    let mut dir = Vec::new();
+    for (sector_id, enabled) in entries {
+        dir.extend_from_slice(&sector_id.to_be_bytes());
+        dir.push(u8::from(*enabled));
+        dir.push(0);
+    }
+    dir.extend_from_slice(&[0xFF, 0xFF, 0x00, 0x00]);
+    dir.resize(usize::from(SECTOR_SIZE) - 2, 0xFF);
+    append_crc16(&mut dir);
+    state.sectors.insert(sector, dir);
+}
+
+fn seed_factory_profiles(state: &mut EmuState, format: u8, slots: usize) {
+    let mut entries = Vec::new();
+    for slot in 0..slots {
+        let mut profile = factory_profile();
+        profile.index = slot as u8;
+        profile.name = format!("Factory {}", slot + 1);
+        profile.dpi_levels = vec![
+            DpiLevel::uniform(800 + slot as u16 * 400),
+            DpiLevel::uniform(1600 + slot as u16 * 400),
+        ];
+        profile.active_dpi = 0;
+        let sector = 0x0101 + slot as u16;
+        state
+            .sectors
+            .insert(sector, formatted_profile(format, &profile));
+        entries.push((sector, true));
+    }
+    write_directory_sector(state, 0x0100, &entries);
+}
+
+fn install_user_profiles(state: &mut EmuState, format: u8, specs: &[(u16, bool, Option<Profile>)]) {
+    let mut entries = Vec::new();
+    for (sector, enabled, profile) in specs {
+        entries.push((*sector, *enabled));
+        if let Some(profile) = profile {
+            state
+                .sectors
+                .insert(*sector, formatted_profile(format, profile));
+        }
+    }
+    write_directory_sector(state, 0x0000, &entries);
+}
+
+fn existing_user_mouse_state(format: u8) -> EmuState {
+    let mut state = blank_state(format, false);
+    seed_factory_profiles(&mut state, format, 5);
+    let mut specs = Vec::new();
+    for slot in 0..5u8 {
+        let mut profile = factory_profile();
+        profile.index = slot;
+        profile.name = format!("User {}", slot + 1);
+        profile.dpi_levels = vec![DpiLevel::uniform(800), DpiLevel::uniform(1600)];
+        profile.active_dpi = 0;
+        profile.polling_rate = PollingRate::Hz1000;
+        specs.push((slot as u16 + 1, true, Some(profile)));
+    }
+    install_user_profiles(&mut state, format, &specs);
+    state.current = (0, 1);
+    state
+}
+
+fn existing_user_mouse(format: u8) -> (PtyDevice, Session) {
+    let mut device = PtyDevice::new(existing_user_mouse_state(format), format, false);
+    let session = open_session(&mut device);
+    (device, session)
 }
 
 fn open_session(device: &mut PtyDevice) -> Session {
@@ -3771,6 +3855,446 @@ fn brightness_control_0x8040_drives_lighting_and_persists_across_restart() {
         let err = session.set_hardware_brightness(60).unwrap_err();
         assert!(err.contains("did not stick"), "{err}");
         assert_eq!(session.snapshot.hardware_brightness, 40);
+        drop(session);
+    });
+}
+
+#[test]
+fn fresh_mouse_migration_preserves_all_five_factory_slots_for_formats_4_and_5() {
+    with_lighting_config(|| {
+        for format in [4u8, 5u8] {
+            let mut state = blank_state(format, false);
+            seed_factory_profiles(&mut state, format, 5);
+            let mut device = PtyDevice::new(state, format, false);
+            let mut session = open_session(&mut device);
+
+            assert!(session.active_read_only, "fresh mouse starts on ROM profiles");
+            assert_eq!(session.snapshot.active_profile_name, "Factory 1");
+            let shortcut =
+                KeyboardBinding::new(KeyModifiers::NONE, Key::Raw(0x59));
+            session
+                .assign_keybind(4, 0, shortcut)
+                .expect("first edit migrates every factory slot");
+
+            {
+                let st = device.state();
+                let dir_raw = st.sectors.get(&0x0000).expect("user directory written");
+                let entries = profiles::manage::parse_valid_directory(dir_raw, 5)
+                    .expect("sealed directory CRC, terminator and entries are valid");
+                assert_eq!(entries.len(), 5, "format {format}: no factory slot lost");
+                assert!(entries.iter().all(|entry| entry.enabled));
+                assert_eq!(
+                    entries
+                        .iter()
+                        .map(|entry| entry.sector_id)
+                        .collect::<Vec<_>>(),
+                    vec![1, 2, 3, 4, 5]
+                );
+                assert!(verify_crc16(dir_raw).is_ok());
+                assert_eq!(&dir_raw[20..24], &[0xFF, 0xFF, 0x00, 0x00]);
+                for slot in 0..5u8 {
+                    let sector = u16::from(slot) + 1;
+                    let raw = st.sectors.get(&sector).expect("user slot written");
+                    let profile = profiles::decode_profile(format, raw)
+                        .expect("migrated profile decodes with CRC");
+                    assert_eq!(profile.name, format!("Factory {}", slot + 1));
+                    assert_eq!(
+                        profile.dpi_levels.first().map(|level| level.x),
+                        Some(800 + u16::from(slot) * 400)
+                    );
+                    let button4 = profile
+                        .buttons
+                        .iter()
+                        .find(|assignment| assignment.button == 4)
+                        .map(|assignment| assignment.action.clone());
+                    if slot == 0 {
+                        assert_eq!(
+                            button4,
+                            Some(ButtonAction::Keyboard(shortcut)),
+                            "edited active slot stores the new binding"
+                        );
+                    } else {
+                        assert_eq!(button4, Some(ButtonAction::Mouse(MouseAction::Back)));
+                    }
+                }
+            }
+            assert!(!session.active_read_only);
+            assert!(session.user_directory_present);
+            assert_eq!(session.directory.len(), 5);
+            assert_eq!(session.snapshot.buttons.len(), 11);
+            drop(session);
+        }
+    });
+}
+
+#[test]
+fn existing_user_directory_survives_editing_with_rom_profile_selected() {
+    with_lighting_config(|| {
+        for format in [4u8, 5u8] {
+            let mut state = blank_state(format, false);
+            seed_factory_profiles(&mut state, format, 5);
+            let mut specs = Vec::new();
+            for slot in 0..5u8 {
+                let mut profile = factory_profile();
+                profile.index = slot;
+                profile.name = format!("User {}", slot + 1);
+                profile.dpi_levels =
+                    vec![DpiLevel::uniform(900 + u16::from(slot) * 100)];
+                profile.active_dpi = 0;
+                specs.push((u16::from(slot) + 1, true, Some(profile)));
+            }
+            install_user_profiles(&mut state, format, &specs);
+            // Device actively runs the read-only ROM profile bank 1 number 2.
+            state.current = (1, 2);
+            let mut device = PtyDevice::new(state, format, false);
+            let mut session = open_session(&mut device);
+
+            assert!(session.active_read_only);
+            assert_eq!(session.snapshot.active_profile_slot, 1);
+            assert_eq!(session.snapshot.active_profile_name, "Factory 2");
+            assert_eq!(session.directory.len(), 5);
+
+            session
+                .assign_action(4, 0, "mouse.back")
+                .expect("editing a selected ROM profile must migrate without losing entries");
+
+            {
+                let st = device.state();
+                let dir_raw = st.sectors.get(&0x0000).expect("directory");
+                let entries = profiles::manage::parse_valid_directory(dir_raw, 5)
+                    .expect("user directory stays sealed and valid");
+                assert_eq!(entries.len(), 5, "format {format}: no entry removed");
+                assert!(entries.iter().all(|entry| entry.enabled));
+                assert_eq!(
+                    entries
+                        .iter()
+                        .map(|entry| entry.sector_id)
+                        .collect::<Vec<_>>(),
+                    vec![1, 2, 3, 4, 5]
+                );
+                for slot in 0..5u8 {
+                    let raw = st
+                        .sectors
+                        .get(&(u16::from(slot) + 1))
+                        .expect("slot sector");
+                    let profile = profiles::decode_profile(format, raw).unwrap();
+                    if slot == 1 {
+                        assert_eq!(profile.name, "Factory 2");
+                        assert_eq!(
+                            profile
+                                .buttons
+                                .iter()
+                                .find(|assignment| assignment.button == 4)
+                                .map(|assignment| assignment.action.clone()),
+                            Some(ButtonAction::Mouse(MouseAction::Back))
+                        );
+                    } else {
+                        assert_eq!(
+                            profile.name,
+                            format!("User {}", slot + 1),
+                            "other user profiles preserved"
+                        );
+                        assert_eq!(
+                            profile.dpi_levels.first().map(|level| level.x),
+                            Some(900 + u16::from(slot) * 100)
+                        );
+                    }
+                }
+            }
+            assert!(!session.active_read_only);
+            assert_eq!(session.snapshot.active_profile_slot, 1);
+            drop(session);
+        }
+    });
+}
+
+#[test]
+fn existing_user_directory_migration_uses_first_free_slot_and_keeps_entries() {
+    with_lighting_config(|| {
+        let format = 5u8;
+        let mut state = blank_state(format, false);
+        seed_factory_profiles(&mut state, format, 5);
+        let mut specs = Vec::new();
+        for slot in 0..5u8 {
+            let enabled = slot != 1;
+            let profile = if enabled {
+                let mut profile = factory_profile();
+                profile.index = slot;
+                profile.name = format!("Keep {}", slot + 1);
+                profile.dpi_levels = vec![DpiLevel::uniform(1200 + u16::from(slot) * 100)];
+                Some(profile)
+            } else {
+                None
+            };
+            specs.push((u16::from(slot) + 1, enabled, profile));
+        }
+        install_user_profiles(&mut state, format, &specs);
+        state.current = (1, 1); // ROM slot 0 selected
+        let mut device = PtyDevice::new(state, format, false);
+        let mut session = open_session(&mut device);
+        assert!(session.active_read_only);
+
+        session
+            .assign_action(4, 0, "mouse.back")
+            .expect("migration writes into the free slot");
+
+        let st = device.state();
+        let entries =
+            profiles::manage::parse_valid_directory(st.sectors.get(&0x0000).unwrap(), 5).unwrap();
+        assert_eq!(entries.len(), 5);
+        assert!(entries[1].enabled, "first free slot enabled for migrated copy");
+        assert_eq!(session.snapshot.active_profile_slot, 1);
+        for slot in [0u8, 2, 3, 4] {
+            let profile = profiles::decode_profile(
+                format,
+                st.sectors.get(&(u16::from(slot) + 1)).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(profile.name, format!("Keep {}", slot + 1));
+        }
+    });
+}
+
+#[test]
+fn profile_readback_mismatch_reports_field_and_rolls_back_dpi_name_and_button() {
+    with_lighting_config(|| {
+        // Forced DPI mismatch: firmware stores 800 instead of the requested 1200.
+        let (device, mut session) = existing_user_mouse(4);
+        let before_sector = device.state().sectors.get(&1).cloned().unwrap();
+        let before_directory = device.state().sectors.get(&0x0000).cloned().unwrap();
+        let before_snapshot = session.snapshot.clone();
+        let before_profile = session.active_profile.clone().unwrap();
+        device.state().mutate_sector_once = Some((1, 3, vec![0x20, 0x03]));
+        let err = session
+            .edit_stage_dpi(0, 1200)
+            .expect_err("DPI readback mismatch must fail");
+        assert!(err.contains("did not store"), "{err}");
+        assert!(err.contains("format 4"), "{err}");
+        assert!(err.contains("sector 0x0001"), "{err}");
+        assert!(err.contains("profile slot 1"), "{err}");
+        assert!(err.contains("field dpi stages"), "{err}");
+        assert!(err.contains("1200"), "{err}");
+        assert!(err.contains("800"), "{err}");
+        assert!(err.contains("previous sector restored"), "{err}");
+        assert_eq!(session.snapshot.dpi_stages, before_snapshot.dpi_stages);
+        assert_eq!(session.snapshot.current_dpi, before_snapshot.current_dpi);
+        assert_eq!(session.snapshot.active_stage, before_snapshot.active_stage);
+        assert_eq!(session.active_profile, Some(before_profile));
+        let st = device.state();
+        assert_eq!(st.sectors.get(&1), Some(&before_sector));
+        assert_eq!(st.sectors.get(&0x0000), Some(&before_directory));
+        drop(st);
+        drop(session);
+
+        // Forced name mismatch: stored UTF-16 name differs from the requested one.
+        let (device, mut session) = existing_user_mouse(4);
+        let before_sector = device.state().sectors.get(&1).cloned().unwrap();
+        let before_snapshot = session.snapshot.clone();
+        device.state().mutate_sector_once = Some((1, 160, vec![0x58, 0x00]));
+        let err = session
+            .edit_stage_dpi(0, 1200)
+            .expect_err("name readback mismatch must fail");
+        assert!(err.contains("field name"), "{err}");
+        assert!(err.contains("\"User 1\""), "{err}");
+        assert!(err.contains("\"Xser 1\""), "{err}");
+        assert_eq!(session.snapshot.dpi_stages, before_snapshot.dpi_stages);
+        assert_eq!(session.snapshot.active_profile_name, before_snapshot.active_profile_name);
+        let st = device.state();
+        assert_eq!(st.sectors.get(&1), Some(&before_sector));
+        drop(st);
+        drop(session);
+
+        // Forced button mismatch: firmware disables button 4 instead of storing Back.
+        let (device, mut session) = existing_user_mouse(4);
+        let before_sector = device.state().sectors.get(&1).cloned().unwrap();
+        let before_snapshot = session.snapshot.clone();
+        let before_profile = session.active_profile.clone().unwrap();
+        device.state().mutate_sector_once = Some((1, 44, vec![0xFF, 0xFF, 0xFF, 0xFF]));
+        let err = session
+            .assign_action(4, 0, "mouse.back")
+            .expect_err("button readback mismatch must fail");
+        assert!(err.contains("field buttons"), "{err}");
+        assert!(err.contains("button 4 (Primary)"), "{err}");
+        assert!(err.contains("Disabled/unreadable"), "{err}");
+        assert_eq!(session.snapshot.buttons, before_snapshot.buttons);
+        assert_eq!(session.active_profile, Some(before_profile));
+        let st = device.state();
+        assert_eq!(st.sectors.get(&1), Some(&before_sector));
+        drop(st);
+        drop(session);
+
+        // Forced polling-rate mismatch: firmware stores 500 Hz instead of 1000 Hz.
+        let (device, mut session) = existing_user_mouse(4);
+        let before_sector = device.state().sectors.get(&1).cloned().unwrap();
+        let before_snapshot = session.snapshot.clone();
+        device.state().mutate_sector_once = Some((1, 0, vec![0x02]));
+        let err = session
+            .edit_stage_dpi(0, 1200)
+            .expect_err("polling rate readback mismatch must fail");
+        assert!(err.contains("field polling rate"), "{err}");
+        assert!(err.contains("expected 1000 Hz"), "{err}");
+        assert!(err.contains("mouse stored 500 Hz"), "{err}");
+        assert_eq!(session.snapshot.dpi_stages, before_snapshot.dpi_stages);
+        assert_eq!(device.state().sectors.get(&1), Some(&before_sector));
+        drop(session);
+
+        // Forced lighting mismatch: stored LED record differs from the requested effect.
+        let (device, mut session) = existing_user_mouse(4);
+        let before_sector = device.state().sectors.get(&1).cloned().unwrap();
+        let before_snapshot = session.snapshot.clone();
+        device.state().mutate_sector_once = Some((1, 208, vec![0x01, 0x10, 0x20, 0x30]));
+        let err = session
+            .edit_stage_dpi(0, 1200)
+            .expect_err("lighting readback mismatch must fail");
+        assert!(err.contains("field lighting"), "{err}");
+        assert!(err.contains("expected ["), "{err}");
+        assert!(err.contains("mouse stored ["), "{err}");
+        assert_eq!(session.snapshot.dpi_stages, before_snapshot.dpi_stages);
+        assert_eq!(device.state().sectors.get(&1), Some(&before_sector));
+        drop(session);
+    });
+}
+
+#[test]
+fn directory_readback_mismatch_reports_entry_and_restores_previous_directory() {
+    with_lighting_config(|| {
+        let (device, mut session) = existing_user_mouse(4);
+        let before_directory = device.state().sectors.get(&0x0000).cloned().unwrap();
+        let before_session_directory = session.directory.clone();
+        let before_snapshot = session.snapshot.clone();
+        // Corrupt the first directory entry's sector ID after the flash write;
+        // the emulator recomputes CRC so entry validation catches the change.
+        device
+            .state()
+            .mutate_sector_once = Some((0, 0, vec![0x00, 0x09]));
+        let err = session
+            .delete_profile(1)
+            .expect_err("directory readback mismatch must fail");
+        assert!(
+            err.contains("did not store the requested profile directory"),
+            "{err}"
+        );
+        assert!(err.contains("sector 0x0000"), "{err}");
+        assert!(err.contains("field directory entry 0"), "{err}");
+        assert!(err.contains("expected sector 0x0001"), "{err}");
+        assert!(err.contains("previous sector restored"), "{err}");
+        assert_eq!(session.directory, before_session_directory);
+        assert_eq!(session.snapshot.active_profile_slot, before_snapshot.active_profile_slot);
+        assert_eq!(device.state().sectors.get(&0x0000), Some(&before_directory));
+    });
+}
+
+#[test]
+fn delete_copy_and_import_work_on_a_fresh_mouse_without_losing_slots() {
+    with_lighting_config(|| {
+        // Delete on a fresh mouse: migration creates all five slots, then slot 2 is disabled.
+        let mut state = blank_state(4, false);
+        seed_factory_profiles(&mut state, 4, 5);
+        let mut device = PtyDevice::new(state, 4, false);
+        let mut session = open_session(&mut device);
+        session
+            .delete_profile(1)
+            .expect("delete works on a fresh mouse");
+        {
+            let st = device.state();
+            let entries =
+                profiles::manage::parse_valid_directory(st.sectors.get(&0x0000).unwrap(), 5)
+                    .expect("directory remains valid after delete");
+            assert_eq!(entries.len(), 5);
+            assert!(!entries[1].enabled);
+            assert!(entries[0].enabled && entries[2].enabled && entries[3].enabled && entries[4].enabled);
+            for slot in [0u8, 2, 3, 4] {
+                let profile = profiles::decode_profile(
+                    4,
+                    st.sectors.get(&(u16::from(slot) + 1)).unwrap(),
+                )
+                .unwrap();
+                assert_eq!(profile.name, format!("Factory {}", slot + 1));
+            }
+        }
+        assert!(!session.active_read_only);
+        drop(session);
+
+        // Copy on a fresh mouse.
+        let mut state = blank_state(5, false);
+        seed_factory_profiles(&mut state, 5, 5);
+        let mut device = PtyDevice::new(state, 5, false);
+        let mut session = open_session(&mut device);
+        session
+            .copy_profile(0, 2)
+            .expect("copy works on a fresh mouse");
+        {
+            let st = device.state();
+            let source = profiles::decode_profile(5, st.sectors.get(&1).unwrap()).unwrap();
+            let target = profiles::decode_profile(5, st.sectors.get(&3).unwrap()).unwrap();
+            assert_eq!(target.name, source.name);
+            assert_eq!(target.dpi_levels, source.dpi_levels);
+            assert_eq!(target.buttons, source.buttons);
+            let entries =
+                profiles::manage::parse_valid_directory(st.sectors.get(&0x0000).unwrap(), 5)
+                    .unwrap();
+            assert_eq!(entries.len(), 5);
+            assert!(entries.iter().all(|entry| entry.enabled));
+        }
+        drop(session);
+
+        // Import on a fresh mouse into slot 2.
+        let mut state = blank_state(5, false);
+        seed_factory_profiles(&mut state, 5, 5);
+        let mut device = PtyDevice::new(state, 5, false);
+        let mut session = open_session(&mut device);
+        session.snapshot.capabilities.polling_rates = PollingRate::ALL.to_vec();
+        let imported = Profile {
+            index: 0,
+            name: "Imported".into(),
+            dpi_levels: vec![DpiLevel::uniform(1200), DpiLevel::uniform(2400)],
+            active_dpi: 0,
+            polling_rate: PollingRate::Hz500,
+            buttons: vec![
+                lxhub_core::ButtonAssignment::new(1, ButtonAction::Mouse(MouseAction::Left)),
+                lxhub_core::ButtonAssignment::new(2, ButtonAction::Mouse(MouseAction::Right)),
+                lxhub_core::ButtonAssignment::new(3, ButtonAction::Mouse(MouseAction::Middle)),
+                lxhub_core::ButtonAssignment::new(4, ButtonAction::Mouse(MouseAction::Back)),
+            ],
+            gshift_buttons: Vec::new(),
+            lighting: Default::default(),
+        };
+        let path = std::env::temp_dir().join(format!(
+            "lxhub-wire-import-{}.json",
+            std::process::id()
+        ));
+        let text = crate::profile_io::export_native(&imported).unwrap();
+        std::fs::write(&path, text).unwrap();
+        let path_str = path.to_string_lossy().into_owned();
+        let notes = session
+            .import_profile(1, &path_str)
+            .expect("import works on a fresh mouse");
+        let _ = std::fs::remove_file(&path);
+        assert!(notes.is_empty(), "{notes:?}");
+        {
+            let st = device.state();
+            let stored = profiles::decode_profile(5, st.sectors.get(&2).unwrap()).unwrap();
+            assert_eq!(stored.name, "Imported");
+            assert_eq!(
+                stored.dpi_levels.iter().map(|level| level.x).collect::<Vec<_>>(),
+                vec![1200, 2400]
+            );
+            assert_eq!(stored.polling_rate, PollingRate::Hz500);
+            assert_eq!(
+                stored
+                    .buttons
+                    .iter()
+                    .find(|assignment| assignment.button == 4)
+                    .map(|assignment| assignment.action.clone()),
+                Some(ButtonAction::Mouse(MouseAction::Back))
+            );
+            let entries =
+                profiles::manage::parse_valid_directory(st.sectors.get(&0x0000).unwrap(), 5)
+                    .unwrap();
+            assert_eq!(entries.len(), 5);
+            let untouched = profiles::decode_profile(5, st.sectors.get(&1).unwrap()).unwrap();
+            assert_eq!(untouched.name, "Factory 1");
+        }
         drop(session);
     });
 }

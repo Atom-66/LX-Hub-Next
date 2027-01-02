@@ -5,9 +5,11 @@ use lxhub_core::{
     ButtonAction, ButtonAssignment, KeyboardBinding, LightingEffect, MouseAction, PollingRate,
     Profile, RgbColor,
 };
+use lxhub_hidpp::crc16::verify_crc16;
 use lxhub_hidpp::features::hi_res_wheel::HiResWheelMode;
 use lxhub_hidpp::features::onboard::{
-    CurrentProfile, OnboardOperatingMode, OnboardProfiles, ProfileDirectoryEntry,
+    CurrentProfile, OnboardOperatingMode, OnboardProfiles, PROFILE_DIRECTORY_SECTOR,
+    ProfileDirectoryEntry, parse_profile_directory,
 };
 use lxhub_hidpp::features::reprog_controls::{
     CID_BACK, CID_BACK_GENERIC, CID_BACK_MULTIPLATFORM, CID_BACK_MULTIPLATFORM_ALT, CID_FORWARD,
@@ -16,6 +18,7 @@ use lxhub_hidpp::features::reprog_controls::{
     ReportingChange, ControlNumber,
 };
 use lxhub_hidpp::features::smart_shift::{SmartShiftMode, SmartShiftState};
+use lxhub_hidpp::led::encode_effect;
 use lxhub_hidpp::profiles::manage;
 use lxhub_hidpp::{HidppDevice, HidrawTransport};
 
@@ -377,13 +380,497 @@ impl Session {
         Ok(())
     }
 
-    /// Seeds a writable user profile from the loaded factory profile and writes
-    /// a sealed directory, so the first button edit on a fresh mouse (or one
-    /// whose directory was never written) succeeds instead of refusing writes.
-    ///
-    /// The captured runtime DPI is kept in the active slot before the profile
-    /// is written and restored after the reload, so the migration itself never
-    /// changes sensitivity.
+    fn read_valid_sector_raw(&mut self, sector: u16) -> Option<Vec<u8>> {
+        let size = self.sector_size;
+        let device = self.hidpp().ok()?;
+        let raw = OnboardProfiles::read_sector(device.client_mut(), sector, size).ok()?;
+        verify_crc16(&raw).is_ok().then_some(raw)
+    }
+
+    fn restore_valid_sector(
+        &mut self,
+        sector: u16,
+        previous: Option<&[u8]>,
+    ) -> Option<Result<(), String>> {
+        let raw = previous?;
+        let result = (|| -> Result<(), String> {
+            let device = self.hidpp()?;
+            OnboardProfiles::write_sector(device.client_mut(), sector, raw)
+                .map_err(|err| err.to_string())
+        })();
+        Some(result)
+    }
+
+    fn restore_note(result: Option<Result<(), String>>) -> String {
+        match result {
+            Some(Ok(())) => " (previous sector restored)".into(),
+            Some(Err(err)) => format!(" (restoring previous sector failed: {err})"),
+            None => String::new(),
+        }
+    }
+
+    /// Writes one profile sector and verifies the full read-back: CRC, buttons,
+    /// DPI stages, name, polling rate and lighting. On any mismatch the previous
+    /// valid sector is written back and the error names the exact field,
+    /// format, sector, slot and HID++ error.
+    pub(crate) fn write_profile_verified(
+        &mut self,
+        sector: u16,
+        profile: &Profile,
+        slot: u8,
+        action: &str,
+    ) -> Result<(), String> {
+        if sector == PROFILE_DIRECTORY_SECTOR {
+            return Err(format!(
+                "refusing to write a profile into the directory sector 0x0000 ({action})"
+            ));
+        }
+        let format = self.profile_format;
+        let size = self.sector_size;
+        if !lxhub_hidpp::profiles::supports_write(format) {
+            return Err(format!(
+                "this mouse uses read-only onboard profile format {format}; {action} was not written"
+            ));
+        }
+        let context = format!(
+            "{action}, format {format}, sector 0x{sector:04x}, profile slot {}",
+            slot.saturating_add(1)
+        );
+        let encoded = lxhub_hidpp::profiles::encode_profile(format, profile, size).map_err(|err| {
+            format!("failed to encode onboard profile ({context}): {err}")
+        })?;
+        let previous = self.read_valid_sector_raw(sector);
+        let write = {
+            let device = self.hidpp()?;
+            OnboardProfiles::write_sector(device.client_mut(), sector, &encoded)
+        };
+        if let Err(err) = write {
+            let restore = self.restore_valid_sector(sector, previous.as_deref());
+            return Err(format!(
+                "failed to write onboard profile ({context}): {err}{}",
+                Self::restore_note(restore)
+            ));
+        }
+        let readback = {
+            let device = self.hidpp()?;
+            OnboardProfiles::read_sector(device.client_mut(), sector, size)
+        };
+        let raw = match readback {
+            Ok(raw) => raw,
+            Err(err) => {
+                let restore = self.restore_valid_sector(sector, previous.as_deref());
+                return Err(format!(
+                    "onboard profile readback failed ({context}): {err}{}",
+                    Self::restore_note(restore)
+                ));
+            }
+        };
+        let stored = match lxhub_hidpp::profiles::decode_profile(format, &raw) {
+            Ok(profile) => profile,
+            Err(err) => {
+                let restore = self.restore_valid_sector(sector, previous.as_deref());
+                let field = if matches!(err, lxhub_hidpp::HidppError::Crc { .. }) {
+                    "field profile CRC"
+                } else if err.to_string().contains("polling interval") {
+                    "field polling rate"
+                } else {
+                    "field profile decode"
+                };
+                return Err(format!(
+                    "onboard profile readback decode failed ({context}): {field}: {err}{}",
+                    Self::restore_note(restore)
+                ));
+            }
+        };
+        let mismatches = Self::profile_mismatches(profile, &stored, &raw);
+        if !mismatches.is_empty() {
+            let restore = self.restore_valid_sector(sector, previous.as_deref());
+            let message = format!(
+                "the mouse did not store the requested profile fields ({context}): {}{}",
+                mismatches.join("; "),
+                Self::restore_note(restore)
+            );
+            eprintln!("LX-Hub-Next: {message}");
+            return Err(message);
+        }
+        Ok(())
+    }
+
+    fn directory_mismatches(
+        expected: &[ProfileDirectoryEntry],
+        raw: &[u8],
+        profile_count: u8,
+        sector_size: u16,
+    ) -> Vec<String> {
+        let mut mismatches = Vec::new();
+        if raw.len() != usize::from(sector_size) {
+            mismatches.push(format!(
+                "field directory sector size expected {sector_size}, mouse stored {}",
+                raw.len()
+            ));
+        }
+        if let Err(err) = verify_crc16(raw) {
+            mismatches.push(format!("field directory CRC: {err}"));
+            return mismatches;
+        }
+        let stored = parse_profile_directory(raw);
+        let terminator = stored.len() * 4;
+        let terminator_bytes = raw.get(terminator..terminator + 4);
+        if terminator_bytes != Some(&[0xFF, 0xFF, 0x00, 0x00]) {
+            mismatches.push(format!(
+                "field directory terminator expected ff ff 00 00 at offset {terminator}, mouse stored {}",
+                terminator_bytes
+                    .map(Self::hex_bytes)
+                    .unwrap_or_else(|| "end of sector".into())
+            ));
+        }
+        if stored != expected {
+            mismatches.push(format!(
+                "field directory entry count expected {}, mouse stored {}",
+                expected.len(),
+                stored.len()
+            ));
+            let count = expected.len().max(stored.len());
+            for index in 0..count {
+                match (expected.get(index), stored.get(index)) {
+                    (Some(want), Some(got)) if want == got => {}
+                    (Some(want), Some(got)) => mismatches.push(format!(
+                        "field directory entry {index} expected sector 0x{:04x} enabled {}, mouse stored sector 0x{:04x} enabled {}",
+                        want.sector_id, want.enabled, got.sector_id, got.enabled
+                    )),
+                    (Some(want), None) => mismatches.push(format!(
+                        "field directory entry {index} expected sector 0x{:04x} enabled {}, mouse stored <missing>",
+                        want.sector_id, want.enabled
+                    )),
+                    (None, Some(got)) => mismatches.push(format!(
+                        "field directory entry {index} expected <missing>, mouse stored sector 0x{:04x} enabled {}",
+                        got.sector_id, got.enabled
+                    )),
+                    (None, None) => {}
+                }
+            }
+        }
+        if let Err(err) = manage::validate_directory(&stored, profile_count) {
+            mismatches.push(format!("field directory entries invalid: {err}"));
+        }
+        mismatches
+    }
+
+    /// Writes the sealed profile directory and verifies the read-back: CRC-16,
+    /// `ffff 0000` terminator, entries and allowed sectors. A mismatch restores
+    /// the previous valid directory when one existed.
+    pub(crate) fn write_directory_verified(
+        &mut self,
+        entries: &[ProfileDirectoryEntry],
+        action: &str,
+    ) -> Result<(), String> {
+        let format = self.profile_format;
+        let size = self.sector_size;
+        manage::validate_directory(entries, self.profile_count).map_err(|err| {
+            format!(
+                "refusing to write invalid profile directory ({action}, format {format}, sector 0x0000): {err}"
+            )
+        })?;
+        let previous = self.read_valid_sector_raw(PROFILE_DIRECTORY_SECTOR);
+        let write = {
+            let device = self.hidpp()?;
+            manage::write_directory(device.client_mut(), entries, size)
+        };
+        if let Err(err) = write {
+            let restore = self.restore_valid_sector(PROFILE_DIRECTORY_SECTOR, previous.as_deref());
+            return Err(format!(
+                "failed to write profile directory ({action}, format {format}, sector 0x0000): {err}{}",
+                Self::restore_note(restore)
+            ));
+        }
+        let readback = {
+            let device = self.hidpp()?;
+            OnboardProfiles::read_sector(device.client_mut(), PROFILE_DIRECTORY_SECTOR, size)
+        };
+        let raw = match readback {
+            Ok(raw) => raw,
+            Err(err) => {
+                let restore =
+                    self.restore_valid_sector(PROFILE_DIRECTORY_SECTOR, previous.as_deref());
+                return Err(format!(
+                    "profile directory readback failed ({action}, format {format}, sector 0x0000): {err}{}",
+                    Self::restore_note(restore)
+                ));
+            }
+        };
+        let mismatches =
+            Self::directory_mismatches(entries, &raw, self.profile_count, size);
+        if !mismatches.is_empty() {
+            let restore = self.restore_valid_sector(PROFILE_DIRECTORY_SECTOR, previous.as_deref());
+            let message = format!(
+                "the mouse did not store the requested profile directory ({action}, format {format}, sector 0x0000): {}{}",
+                mismatches.join("; "),
+                Self::restore_note(restore)
+            );
+            eprintln!("LX-Hub-Next: {message}");
+            return Err(message);
+        }
+        Ok(())
+    }
+
+    fn restore_transaction_backups(
+        &mut self,
+        backups: &[(u16, Option<Vec<u8>>)],
+    ) -> Vec<String> {
+        let mut failures = Vec::new();
+        let mut restored_any = false;
+        for (sector, previous) in backups.iter().rev() {
+            if let Some(raw) = previous {
+                let result = (|| -> Result<(), String> {
+                    let device = self.hidpp()?;
+                    OnboardProfiles::write_sector(device.client_mut(), *sector, raw)
+                        .map_err(|err| err.to_string())
+                })();
+                match result {
+                    Ok(()) => restored_any = true,
+                    Err(err) => failures.push(format!("sector 0x{sector:04x}: {err}")),
+                }
+            }
+        }
+        if !failures.is_empty() {
+            vec![format!(
+                "restoring previous sectors failed ({})",
+                failures.join("; ")
+            )]
+        } else if restored_any {
+            vec!["previous sectors restored".into()]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Transactional profile + directory write: every profile sector is written
+    /// and verified first, then the sealed directory is written and verified.
+    /// Any failure restores the previously valid profile sectors and directory.
+    pub(crate) fn write_profiles_and_directory_verified(
+        &mut self,
+        writes: &[(u16, Profile)],
+        entries: &[ProfileDirectoryEntry],
+        action: &str,
+    ) -> Result<(), String> {
+        let format = self.profile_format;
+        let size = self.sector_size;
+        manage::validate_directory(entries, self.profile_count).map_err(|err| {
+            format!(
+                "refusing to write invalid profile directory ({action}, format {format}, sector 0x0000): {err}"
+            )
+        })?;
+        for (sector, profile) in writes {
+            lxhub_hidpp::profiles::encode_profile(format, profile, size).map_err(|err| {
+                format!(
+                    "failed to encode onboard profile ({action}, format {format}, sector 0x{sector:04x}): {err}"
+                )
+            })?;
+        }
+        let backups: Vec<(u16, Option<Vec<u8>>)> = writes
+            .iter()
+            .map(|(sector, _)| (*sector, self.read_valid_sector_raw(*sector)))
+            .collect();
+        for (sector, profile) in writes {
+            let slot = entries
+                .iter()
+                .position(|entry| entry.sector_id == *sector)
+                .map(|index| index as u8)
+                .unwrap_or(profile.index);
+            if let Err(err) = self.write_profile_verified(*sector, profile, slot, action) {
+                let notes = self.restore_transaction_backups(&backups);
+                return Err(if notes.is_empty() {
+                    err
+                } else {
+                    format!("{err} ({})", notes.join("; "))
+                });
+            }
+        }
+        if let Err(err) = self.write_directory_verified(entries, action) {
+            let notes = self.restore_transaction_backups(&backups);
+            return Err(if notes.is_empty() {
+                err
+            } else {
+                format!("{err} ({})", notes.join("; "))
+            });
+        }
+        Ok(())
+    }
+
+    fn install_migrated_state(
+        &mut self,
+        entries: Vec<ProfileDirectoryEntry>,
+        slot: usize,
+        sector: u16,
+        profile: Profile,
+        runtime: RuntimeDpi,
+    ) -> Result<(), String> {
+        self.sectors = entries.iter().map(|entry| entry.sector_id).collect();
+        self.directory = entries;
+        self.active_sector = Some(sector);
+        self.active_profile = Some(profile.clone());
+        self.active_read_only = false;
+        self.user_directory_present = true;
+        self.reload_onboard_profile_at(slot as u8)?;
+        self.snapshot.active_profile_slot = slot as u8;
+        self.snapshot.active_profile_name = profile_name(&profile, slot as u8);
+        self.snapshot.buttons = profile.buttons.clone();
+        self.snapshot.gshift_buttons = profile.gshift_buttons.clone();
+        self.snapshot.dpi_stages = profile.dpi_levels.clone();
+        self.snapshot.active_stage = profile.active_dpi;
+        self.restore_runtime_dpi(&profile, runtime)?;
+        Ok(())
+    }
+
+    fn migrate_into_existing_directory(
+        &mut self,
+        mut source: Profile,
+        preferred_slot: usize,
+        format: u8,
+        size: u16,
+        runtime: RuntimeDpi,
+    ) -> Result<(), String> {
+        let mut entries = self.directory.clone();
+        let capacity = usize::from(self.profile_count.max(1));
+        if manage::validate_directory(&entries, self.profile_count).is_err()
+            || entries.is_empty()
+        {
+            return Err(
+                "the device reported an invalid user profile directory; refusing to overwrite it"
+                    .into(),
+            );
+        }
+        let mut target_slot = entries.iter().position(|entry| !entry.enabled);
+        if let Some(index) = target_slot {
+            entries[index].enabled = true;
+        }
+        if target_slot.is_none() {
+            let mut unreadable = None;
+            for (index, entry) in entries.iter().enumerate() {
+                if !entry.enabled {
+                    continue;
+                }
+                let readable = self
+                    .hidpp()
+                    .ok()
+                    .and_then(|device| {
+                        device
+                            .read_profile(format, entry.sector_id, size)
+                            .ok()
+                    })
+                    .is_some();
+                if !readable {
+                    unreadable = Some(index);
+                    break;
+                }
+            }
+            if let Some(index) = unreadable {
+                entries[index].enabled = true;
+                target_slot = Some(index);
+            }
+        }
+        if target_slot.is_none() && entries.len() < capacity {
+            let sector = manage::next_free_sector(&entries, self.profile_count).ok_or_else(|| {
+                "no free onboard sector for migrated profile".to_string()
+            })?;
+            entries.push(ProfileDirectoryEntry {
+                sector_id: sector,
+                enabled: true,
+            });
+            target_slot = Some(entries.len() - 1);
+        }
+        let target_slot = target_slot.unwrap_or_else(|| {
+            preferred_slot.min(entries.len().saturating_sub(1))
+        });
+        entries[target_slot].enabled = true;
+        let sector = entries[target_slot].sector_id;
+        source.index = target_slot as u8;
+        if source.name.trim().is_empty() {
+            source.name = format!("Profile {}", target_slot + 1);
+        }
+        self.preserve_live_dpi_in_profile(&mut source, runtime);
+        self.write_profiles_and_directory_verified(
+            &[(sector, source.clone())],
+            &entries,
+            "profile migration",
+        )?;
+        self.install_migrated_state(entries, target_slot, sector, source, runtime)
+    }
+
+    fn migrate_fresh_directory(
+        &mut self,
+        base_profile: Profile,
+        active_slot: usize,
+        runtime: RuntimeDpi,
+    ) -> Result<(), String> {
+        let format = self.profile_format;
+        let size = self.sector_size;
+        let capacity = usize::from(self.profile_count.max(1));
+        let range = self.snapshot.capabilities.dpi;
+        let factory_dir = self.factory_directory.clone();
+        let factory_len = factory_dir.len().min(capacity);
+        let target_len = if factory_len > 0 {
+            factory_len
+        } else {
+            capacity
+        }
+        .max(active_slot + 1)
+        .min(capacity);
+        let mut entries = Vec::with_capacity(target_len);
+        for slot in 0..target_len {
+            let enabled = factory_dir
+                .get(slot)
+                .map(|entry| entry.enabled)
+                .unwrap_or(true)
+                || slot == active_slot;
+            entries.push(ProfileDirectoryEntry {
+                sector_id: (slot as u16) + 1,
+                enabled,
+            });
+        }
+        let mut writes: Vec<(u16, Profile)> = Vec::new();
+        for (slot, entry) in entries.iter().enumerate() {
+            if !entry.enabled {
+                continue;
+            }
+            let mut profile = if slot == active_slot {
+                base_profile.clone()
+            } else if let Some(factory_entry) = factory_dir.get(slot).filter(|entry| entry.enabled)
+            {
+                self.hidpp()
+                    .ok()
+                    .and_then(|device| {
+                        device
+                            .read_profile_checked(format, factory_entry.sector_id, size, false)
+                            .ok()
+                    })
+                    .unwrap_or_else(|| manage::default_profile(slot as u8, range))
+            } else {
+                manage::default_profile(slot as u8, range)
+            };
+            profile.index = slot as u8;
+            if profile.name.trim().is_empty() {
+                profile.name = format!("Profile {}", slot + 1);
+            }
+            if slot == active_slot {
+                self.preserve_live_dpi_in_profile(&mut profile, runtime);
+            }
+            writes.push((entry.sector_id, profile));
+        }
+        self.write_profiles_and_directory_verified(&writes, &entries, "profile migration")?;
+        let sector = entries[active_slot].sector_id;
+        let profile = writes
+            .iter()
+            .find(|(entry_sector, _)| *entry_sector == sector)
+            .map(|(_, profile)| profile.clone())
+            .ok_or_else(|| "migrated active profile was not written".to_string())?;
+        self.install_migrated_state(entries, active_slot, sector, profile, runtime)
+    }
+
+    /// Seeds a writable user profile catalog from the loaded factory profile(s)
+    /// and writes a sealed directory, so the first edit on a fresh mouse (or a
+    /// mouse running a read-only ROM profile) succeeds without discarding the
+    /// existing user profiles.
     fn migrate_profile_to_writable(&mut self, runtime: RuntimeDpi) -> Result<(), String> {
         if !self.snapshot.has_onboard_profiles {
             return Err("this device exposes no onboard profile memory".into());
@@ -395,49 +882,18 @@ impl Session {
                 "this mouse uses read-only onboard profile format {format}; profile edits were not written"
             ));
         }
-        let mut profile = match self.active_profile.clone() {
-            Some(profile) => profile,
-            None => {
-                let range = self.snapshot.capabilities.dpi;
-                manage::default_profile(0, range)
-            }
-        };
-        profile.index = 0;
-        if profile.name.trim().is_empty() {
-            profile.name = "Profile 1".into();
+        let capacity = usize::from(self.profile_count.max(1));
+        let active_slot = usize::from(self.snapshot.active_profile_slot).min(capacity - 1);
+        let range = self.snapshot.capabilities.dpi;
+        let source = self
+            .active_profile
+            .clone()
+            .unwrap_or_else(|| manage::default_profile(active_slot as u8, range));
+        if self.user_directory_present && !self.directory.is_empty() {
+            self.migrate_into_existing_directory(source, active_slot, format, size, runtime)
+        } else {
+            self.migrate_fresh_directory(source, active_slot, runtime)
         }
-        self.preserve_live_dpi_in_profile(&mut profile, runtime);
-        let sector = 1u16;
-        let entries = vec![ProfileDirectoryEntry {
-            sector_id: sector,
-            enabled: true,
-        }];
-        {
-            let device = self.hidpp()?;
-            device
-                .write_profile(format, sector, size, &profile)
-                .map_err(|err| {
-                    format!(
-                        "failed to write user profile (format {format}, sector 0x{sector:04x}): {err}"
-                    )
-                })?;
-            manage::write_directory(device.client_mut(), &entries, size).map_err(|err| {
-                format!("failed to write profile directory (sector 0x0000): {err}")
-            })?;
-        }
-        self.directory = entries;
-        self.sectors = vec![sector];
-        self.active_sector = Some(sector);
-        self.active_profile = Some(profile.clone());
-        self.active_read_only = false;
-        self.snapshot.active_profile_slot = 0;
-        self.snapshot.active_profile_name = profile_name(&profile, 0);
-        self.snapshot.buttons = profile.buttons.clone();
-        self.snapshot.gshift_buttons = profile.gshift_buttons.clone();
-        self.snapshot.dpi_stages = profile.dpi_levels.clone();
-        self.reload_onboard_profile_at(0)?;
-        self.restore_runtime_dpi(&profile, runtime)?;
-        Ok(())
     }
 
     /// Ensures the session has a writable onboard profile, migrating from a
@@ -544,8 +1000,90 @@ impl Session {
         mismatches
     }
 
-    /// Writes the active profile, verifies the device stored the button tables,
-    /// and reloads the onboard profile so the hardware applies them immediately.
+    fn hex_bytes(bytes: &[u8]) -> String {
+        bytes
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Onboard profile storage is 24 UTF-16 code units long; truncate the
+    /// expected name the same way the encoder does before comparing.
+    fn canonical_profile_name(name: &str) -> String {
+        let units: Vec<u16> = name.encode_utf16().take(24).collect();
+        String::from_utf16_lossy(&units)
+    }
+
+    fn canonical_active_stage(profile: &Profile) -> usize {
+        let last = profile.dpi_levels.len().saturating_sub(1);
+        profile
+            .dpi_levels
+            .iter()
+            .position(|level| level.is_default)
+            .unwrap_or_else(|| usize::from(profile.active_dpi).min(last))
+    }
+
+    /// Compares every readable profile field stored in onboard memory with the
+    /// requested profile. Each mismatch names the exact field and both values.
+    fn profile_mismatches(requested: &Profile, stored: &Profile, raw_sector: &[u8]) -> Vec<String> {
+        let mut mismatches = Vec::new();
+        let buttons = Self::binding_mismatches(requested, stored, raw_sector);
+        if !buttons.is_empty() {
+            mismatches.push(format!("field buttons: {}", buttons.join("; ")));
+        }
+
+        let expected_name = Self::canonical_profile_name(&requested.name);
+        if stored.name != expected_name {
+            mismatches.push(format!(
+                "field name expected {:?}, mouse stored {:?}",
+                expected_name, stored.name
+            ));
+        }
+
+        let expected_levels: Vec<u16> = requested.dpi_levels.iter().map(|level| level.x).collect();
+        let stored_levels: Vec<u16> = stored.dpi_levels.iter().map(|level| level.x).collect();
+        if expected_levels != stored_levels {
+            mismatches.push(format!(
+                "field dpi stages expected {:?}, mouse stored {:?}",
+                expected_levels, stored_levels
+            ));
+        }
+        if !requested.dpi_levels.is_empty() {
+            let expected_stage = Self::canonical_active_stage(requested);
+            let stored_stage = usize::from(stored.active_dpi);
+            if expected_stage != stored_stage {
+                mismatches.push(format!(
+                    "field active dpi stage expected {expected_stage}, mouse stored {stored_stage}"
+                ));
+            }
+        }
+
+        if requested.polling_rate != stored.polling_rate {
+            mismatches.push(format!(
+                "field polling rate expected {} Hz, mouse stored {} Hz",
+                requested.polling_rate.as_hz(),
+                stored.polling_rate.as_hz()
+            ));
+        }
+
+        let expected_lighting = encode_effect(&requested.lighting.effect);
+        let stored_lighting = raw_sector
+            .get(208..219)
+            .and_then(|slice| <[u8; 11]>::try_from(slice).ok())
+            .unwrap_or_else(|| encode_effect(&stored.lighting.effect));
+        if expected_lighting != stored_lighting {
+            mismatches.push(format!(
+                "field lighting expected [{}], mouse stored [{}]",
+                Self::hex_bytes(&expected_lighting),
+                Self::hex_bytes(&stored_lighting)
+            ));
+        }
+        mismatches
+    }
+
+    /// Writes the active profile, verifies the complete stored profile by
+    /// read-back, and reloads the onboard profile so the hardware applies it.
     pub(crate) fn write_active_profile_and_reload(
         &mut self,
         profile: &Profile,
@@ -553,90 +1091,8 @@ impl Session {
         let sector = self
             .active_sector
             .ok_or("active profile has no onboard sector")?;
-        let format = self.profile_format;
-        let size = self.sector_size;
         let slot = self.snapshot.active_profile_slot;
-        {
-            let device = self.hidpp()?;
-            device
-                .write_profile(format, sector, size, profile)
-                .map_err(|err| {
-                    format!(
-                        "failed to write onboard profile (format {format}, sector 0x{sector:04x}, profile slot {}): {err}",
-                        slot.saturating_add(1)
-                    )
-                })?;
-            let raw = OnboardProfiles::read_sector(device.client_mut(), sector, size).map_err(
-                |err| {
-                    format!(
-                        "onboard profile readback failed (format {format}, sector 0x{sector:04x}): {err}"
-                    )
-                },
-            )?;
-            let readback = lxhub_hidpp::profiles::decode_profile(format, &raw).map_err(|err| {
-                format!(
-                    "onboard profile readback decode failed (format {format}, sector 0x{sector:04x}): {err}"
-                )
-            })?;
-            let mismatches = Self::binding_mismatches(profile, &readback, &raw);
-            let expected_sector = lxhub_hidpp::profiles::encode_profile(format, profile, size)
-                .map_err(|err| {
-                    format!(
-                        "onboard profile encode failed before readback (format {format}, sector 0x{sector:04x}): {err}"
-                    )
-                })?;
-            let dpi_bytes_requested = expected_sector.get(1..13).unwrap_or(&[]);
-            let dpi_bytes_stored = raw.get(1..13).unwrap_or(&[]);
-            let dpi_mismatch = (dpi_bytes_requested != dpi_bytes_stored).then(|| {
-                let slot_of = |bytes: &[u8]| usize::from(bytes.first().copied().unwrap_or(0xFF));
-                format!(
-                    "DPI table mismatch: requested default_slot={} stages[{}] bytes {}, mouse stored default_slot={} stages[{}] bytes {}",
-                    slot_of(dpi_bytes_requested),
-                    profile
-                        .dpi_levels
-                        .iter()
-                        .map(|level| level.x.to_string())
-                        .collect::<Vec<_>>()
-                        .join("/"),
-                    lxhub_hidpp::diag::hex(dpi_bytes_requested),
-                    slot_of(dpi_bytes_stored),
-                    readback
-                        .dpi_levels
-                        .iter()
-                        .map(|level| level.x.to_string())
-                        .collect::<Vec<_>>()
-                        .join("/"),
-                    lxhub_hidpp::diag::hex(dpi_bytes_stored)
-                )
-            });
-            if !mismatches.is_empty() || dpi_mismatch.is_some() {
-                let mut problems = mismatches;
-                if let Some(problem) = dpi_mismatch {
-                    problems.push(problem);
-                }
-                let message = format!(
-                    "the mouse did not store the requested profile fields (format {format}, sector 0x{sector:04x}, profile slot {}): {}",
-                    slot.saturating_add(1),
-                    problems.join("; ")
-                );
-                eprintln!("LX-Hub-Next: {message}");
-                return Err(message);
-            }
-            lxhub_hidpp::diag::debug_line(
-                "0x8100",
-                &format!(
-                    "profile write verified: format={format} sector=0x{sector:04x} slot={} default_dpi_slot={} dpi_stages={:?} raw_dpi_bytes={}",
-                    slot.saturating_add(1),
-                    usize::from(raw.get(1).copied().unwrap_or(0xFF)),
-                    readback
-                        .dpi_levels
-                        .iter()
-                        .map(|level| level.x)
-                        .collect::<Vec<_>>(),
-                    lxhub_hidpp::diag::hex(raw.get(1..13).unwrap_or(&[]))
-                ),
-            );
-        }
+        self.write_profile_verified(sector, profile, slot, "profile save")?;
         self.reload_onboard_profile_at(slot)?;
         Ok(())
     }
@@ -765,17 +1221,20 @@ impl Session {
         let runtime = self.capture_runtime_dpi();
         self.prepare_writable_profile("DPI stage", runtime)?;
         let dpi = self.round_to_supported_dpi(dpi);
-        let profile = self
-            .active_profile
-            .as_mut()
-            .ok_or("no active profile is loaded")?;
-        let level = profile
-            .dpi_levels
-            .get_mut(usize::from(stage))
-            .ok_or("invalid DPI stage")?;
-        level.x = dpi;
-        level.y = dpi;
-        let to_write = profile.clone();
+        let to_write = {
+            let profile = self
+                .active_profile
+                .as_ref()
+                .ok_or("no active profile is loaded")?;
+            let mut next = profile.clone();
+            let level = next
+                .dpi_levels
+                .get_mut(usize::from(stage))
+                .ok_or("invalid DPI stage")?;
+            level.x = dpi;
+            level.y = dpi;
+            next
+        };
         lxhub_hidpp::diag::debug_line(
             "dpi",
             &format!(
@@ -792,8 +1251,8 @@ impl Session {
             ),
         );
         self.write_active_profile_and_reload(&to_write)?;
-        self.active_profile = Some(to_write.clone());
         let _ = self.sync_runtime_dpi(&to_write, runtime)?;
+        self.active_profile = Some(to_write);
         Ok(())
     }
 
@@ -1158,7 +1617,8 @@ impl Session {
     }
 
     pub fn activate_profile(&mut self, slot: u8) -> Result<(), String> {
-        self.ensure_writable("profile switch")?;
+        let runtime = self.capture_runtime_dpi();
+        self.prepare_writable_profile("profile switch", runtime)?;
         if self
             .directory
             .get(usize::from(slot))
@@ -1508,6 +1968,7 @@ mod tests {
             sectors: Vec::new(),
             directory: Vec::new(),
             factory_directory: Vec::new(),
+            user_directory_present: false,
             active_sector: None,
             active_profile: None,
             active_read_only: false,

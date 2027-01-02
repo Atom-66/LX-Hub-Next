@@ -59,7 +59,8 @@ pub fn write_backup(session: &mut Session, path: &str) -> Result<String, String>
 
 /// Writes profiles from a JSON backup back into their original sectors.
 pub fn restore_backup(session: &mut Session, path: &str) -> Result<String, String> {
-    session.ensure_writable("backup restore")?;
+    let runtime = session.capture_runtime_dpi();
+    session.prepare_writable_profile("backup restore", runtime)?;
     let raw = fs::read_to_string(path).map_err(|err| format!("failed to read {path}: {err}"))?;
     let file: BackupFile =
         serde_json::from_str(&raw).map_err(|err| format!("invalid backup file: {err}"))?;
@@ -84,11 +85,12 @@ pub fn restore_backup(session: &mut Session, path: &str) -> Result<String, Strin
         if entry.sector_id == 0 {
             continue;
         }
-        let encoded =
-            profiles::encode_profile(session.profile_format, &entry.profile, session.sector_size)
-                .map_err(|err| format!("failed to encode profile {}: {err}", entry.profile.index))?;
-        OnboardProfiles::write_sector(session.hidpp()?.client_mut(), entry.sector_id, &encoded)
-            .map_err(|err| format!("failed to write sector 0x{:04x}: {err}", entry.sector_id))?;
+        session.write_profile_verified(
+            entry.sector_id,
+            &entry.profile,
+            entry.profile.index,
+            "backup restore",
+        )?;
         written += 1;
     }
     Ok(format!("Restored {written} profile(s) from {path}"))

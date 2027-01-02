@@ -1905,6 +1905,7 @@ mod tests {
             sectors: Vec::new(),
             directory: Vec::new(),
             factory_directory: Vec::new(),
+            user_directory_present: false,
             active_sector: None,
             active_profile: None,
             active_read_only: false,

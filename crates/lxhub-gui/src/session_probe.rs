@@ -3,7 +3,6 @@
 
 use lxhub_core::{DeviceCapabilities, Profile};
 use lxhub_devices::MouseDescriptor;
-use lxhub_hidpp::crc16::verify_crc16;
 use lxhub_hidpp::features::hi_res_wheel::{HiResWheel, HiResWheelMode};
 use lxhub_hidpp::features::onboard::{
     CurrentProfile, FACTORY_DIRECTORY_SECTOR, PROFILE_DIRECTORY_END, PROFILE_DIRECTORY_SECTOR,
@@ -11,7 +10,7 @@ use lxhub_hidpp::features::onboard::{
 };
 use lxhub_hidpp::features::smart_shift::{SmartShift, SmartShiftEnhanced, SmartShiftState};
 use lxhub_hidpp::profiles;
-use lxhub_hidpp::profiles::manage::fallback_directory;
+use lxhub_hidpp::profiles::manage::{fallback_directory, parse_valid_directory};
 use lxhub_hidpp::{HidppDevice, HidrawTransport};
 
 /// Whether the device advertises SmartShift (0x2110) or SmartShiftEnhanced
@@ -88,6 +87,8 @@ pub(crate) struct ResolvedProfiles {
     pub sectors: Vec<u16>,
     /// Read-only factory (ROM) profile directory from sector `0x0100`.
     pub factory_directory: Vec<ProfileDirectoryEntry>,
+    /// `true` when sector `0x0000` held a valid CRC-sealed user directory.
+    pub user_directory_valid: bool,
     pub active_slot: u8,
     pub active_sector: Option<u16>,
     pub active_profile: Option<Profile>,
@@ -105,15 +106,11 @@ fn usable_entries(data: &[u8]) -> Vec<ProfileDirectoryEntry> {
         .collect()
 }
 
-/// Parses a user directory only when its CRC matches and it lists entries.
-/// A never-written (blank/erased) directory fails the CRC and returns `None`.
-fn user_directory(raw: Option<&[u8]>) -> Option<Vec<ProfileDirectoryEntry>> {
+/// Parses a user directory only when its CRC, terminator and entries are
+/// coherent. A never-written (blank/erased) or corrupt directory returns `None`.
+fn user_directory(raw: Option<&[u8]>, profile_count: u8) -> Option<Vec<ProfileDirectoryEntry>> {
     let raw = raw?;
-    if verify_crc16(raw).is_err() {
-        return None;
-    }
-    let entries = usable_entries(raw);
-    (!entries.is_empty()).then_some(entries)
+    parse_valid_directory(raw, profile_count).ok()
 }
 
 fn factory_directory(raw: Option<&[u8]>) -> Vec<ProfileDirectoryEntry> {
@@ -151,7 +148,8 @@ pub(crate) fn resolve_profiles(
     current: CurrentProfile,
     mut read_sector: impl FnMut(u16) -> Option<Vec<u8>>,
 ) -> ResolvedProfiles {
-    let user = user_directory(read_sector(PROFILE_DIRECTORY_SECTOR).as_deref());
+    let user = user_directory(read_sector(PROFILE_DIRECTORY_SECTOR).as_deref(), profile_count);
+    let user_directory_valid = user.is_some();
     let factory = factory_directory(read_sector(FACTORY_DIRECTORY_SECTOR).as_deref());
     let directory = user
         .clone()
@@ -206,6 +204,7 @@ pub(crate) fn resolve_profiles(
             directory,
             sectors,
             factory_directory: factory,
+            user_directory_valid,
             active_slot: slot,
             active_sector: Some(sector),
             active_profile: Some(profile),
@@ -215,6 +214,7 @@ pub(crate) fn resolve_profiles(
             directory,
             sectors,
             factory_directory: factory,
+            user_directory_valid,
             active_slot: preferred.min(u8::MAX as usize) as u8,
             active_sector: None,
             active_profile: None,

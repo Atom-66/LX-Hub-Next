@@ -6,6 +6,48 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.19.1] - 2027-01-02
+
+### Fixed
+
+- **Onboard profile migration no longer discards the user catalog** —
+  `migrate_profile_to_writable` always wrote a single-entry directory
+  (`{sector 1, enabled}`). Editing DPI or a button while a ROM profile was
+  active, or while the active user sector was unreadable, erased every other
+  profile entry; on a factory-fresh mouse only one slot survived. Migration now
+  keeps a valid user directory intact and writes the ROM copy into the first
+  free (or unreadable) slot, or into the active slot only when all slots are
+  full. On a fresh mouse every available factory slot is copied into the user
+  sectors with a sealed CRC-16 directory, so all slots remain available.
+- **Old `ensure_writable` gate blocked profile operations on a fresh mouse** —
+  delete, copy, import and activation now go through `prepare_writable_profile`
+  (with the captured runtime DPI), so they migrate automatically instead of
+  failing with "read-only factory profile".
+- **Full readback verification for every onboard write** — profile writes now
+  read the sector back and compare buttons, the complete DPI ladder and active
+  stage, profile name, polling rate and lighting record (plus CRC). Directory
+  writes read sector `0x0000` back and validate CRC-16, the `ffff 0000`
+  terminator, entry count/values, allowed sectors, duplicate sectors and the
+  enabled-profile invariant. Errors name the exact field, format, sector, slot
+  and HID++ error; the snapshot is not updated and the previous valid sector or
+  directory is restored when verification fails.
+- **Transactional profile + directory writes** — create, init, restore and
+  migration write all profile sectors first, verify each one, then write and
+  verify the directory; any failure restores the previously valid sectors and
+  directory. `manage.rs` now rejects invalid directories before encoding or
+  writing them.
+
+### Tests
+
+- Unit tests for directory validation (duplicate/out-of-range/reserved sectors,
+  disabled-only directories, CRC and terminator checks, builder rejection).
+- PTY wire tests: fresh format-4 and format-5 mice with five factory slots keep
+  every slot after the first edit; an existing user directory with a selected
+  ROM profile (bank 1) keeps all entries; migration prefers the first free slot;
+  forced DPI/name/button/polling-rate/lighting/directory readback mismatches
+  return detailed errors without changing the snapshot or directory and restore
+  the previous sector; delete, copy and import work on a fresh mouse.
+
 ## [0.19.0] - 2027-01-02
 
 ### Added

@@ -29,29 +29,129 @@ pub fn fallback_directory(profile_count: u8) -> Vec<ProfileDirectoryEntry> {
         .collect()
 }
 
+/// Validates a user profile directory before it is encoded or written.
+///
+/// A sealed directory must reference only profile sectors inside
+/// `1..=profile_count`, list each sector at most once, contain at least one
+/// enabled profile and never exceed `profile_count` entries. Rejecting bad
+/// directories before a flash write prevents firmware from silently falling
+/// back to the factory profiles and losing the user catalog.
+pub fn validate_directory(
+    entries: &[ProfileDirectoryEntry],
+    profile_count: u8,
+) -> Result<(), HidppError> {
+    let capacity = usize::from(profile_count);
+    if capacity == 0 {
+        return Err(HidppError::InvalidData(
+            "profile directory cannot be validated without profile slots".into(),
+        ));
+    }
+    if entries.is_empty() {
+        return Err(HidppError::InvalidData(
+            "profile directory has no entries".into(),
+        ));
+    }
+    if entries.len() > capacity {
+        return Err(HidppError::InvalidData(format!(
+            "profile directory has {} entries but the device has {capacity} profile slots",
+            entries.len()
+        )));
+    }
+    validate_directory_structure(entries)?;
+    let mut enabled = 0usize;
+    for (index, entry) in entries.iter().enumerate() {
+        if entry.sector_id > u16::from(profile_count) {
+            return Err(HidppError::InvalidData(format!(
+                "profile directory entry {index} uses sector 0x{:04x}, allowed sectors are 0x0001..=0x{:04x}",
+                entry.sector_id, profile_count
+            )));
+        }
+        if entry.enabled {
+            enabled += 1;
+        }
+    }
+    if enabled == 0 {
+        return Err(HidppError::InvalidData(
+            "profile directory must keep at least one enabled profile".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Structural checks that do not need the device's profile count.
+fn validate_directory_structure(entries: &[ProfileDirectoryEntry]) -> Result<(), HidppError> {
+    if entries.is_empty() {
+        return Err(HidppError::InvalidData(
+            "profile directory has no entries".into(),
+        ));
+    }
+    let mut seen: Vec<u16> = Vec::with_capacity(entries.len());
+    let mut any_enabled = false;
+    for (index, entry) in entries.iter().enumerate() {
+        if entry.sector_id == PROFILE_DIRECTORY_SECTOR
+            || entry.sector_id == PROFILE_DIRECTORY_END
+        {
+            return Err(HidppError::InvalidData(format!(
+                "profile directory entry {index} uses reserved sector 0x{:04x}",
+                entry.sector_id
+            )));
+        }
+        if seen.contains(&entry.sector_id) {
+            return Err(HidppError::InvalidData(format!(
+                "profile directory entry {index} duplicates sector 0x{:04x}",
+                entry.sector_id
+            )));
+        }
+        seen.push(entry.sector_id);
+        any_enabled |= entry.enabled;
+    }
+    if !any_enabled {
+        return Err(HidppError::InvalidData(
+            "profile directory must keep at least one enabled profile".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Parses and fully validates a directory sector: CRC-16, the `ffff 0000`
+/// terminator and every entry against `profile_count`.
+pub fn parse_valid_directory(
+    raw: &[u8],
+    profile_count: u8,
+) -> Result<Vec<ProfileDirectoryEntry>, HidppError> {
+    verify_crc16(raw)?;
+    let entries = parse_profile_directory(raw);
+    let terminator = entries.len() * 4;
+    let terminator_bytes = raw.get(terminator..terminator + 4);
+    if terminator_bytes != Some(&[0xFF, 0xFF, 0x00, 0x00]) {
+        return Err(HidppError::InvalidData(format!(
+            "profile directory terminator is missing at offset {terminator} (expected ff ff 00 00, got {})",
+            terminator_bytes
+                .map(|bytes| bytes
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<Vec<_>>()
+                    .join(" "))
+                .unwrap_or_else(|| "end of sector".into())
+        )));
+    }
+    validate_directory(&entries, profile_count)?;
+    Ok(entries)
+}
+
 /// Reads the profile directory from sector `0x0000`, falling back to
-/// [`fallback_directory`] when the memory is erased.
+/// [`fallback_directory`] when the memory is erased or the sealed directory
+/// fails CRC, terminator or entry validation.
 pub fn read_directory<T: Transport>(
     client: &mut HidppClient<T>,
     sector_size: u16,
     profile_count: u8,
 ) -> Result<Vec<ProfileDirectoryEntry>, HidppError> {
     let raw = OnboardProfiles::read_sector(client, PROFILE_DIRECTORY_SECTOR, sector_size)?;
-    let entries: Vec<ProfileDirectoryEntry> = if verify_crc16(&raw).is_ok() {
-        parse_profile_directory(&raw)
-            .into_iter()
-            .filter(|entry| {
-                entry.sector_id != PROFILE_DIRECTORY_SECTOR
-                    && entry.sector_id != PROFILE_DIRECTORY_END
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    if entries.is_empty() {
-        return Ok(fallback_directory(profile_count));
+    if let Ok(entries) = parse_valid_directory(&raw, profile_count) {
+        return Ok(entries);
     }
-    Ok(entries)
+    Ok(fallback_directory(profile_count))
 }
 
 /// Serialises directory `entries` into a full sealed sector image: 4-byte
@@ -62,6 +162,7 @@ pub fn encode_directory(
     entries: &[ProfileDirectoryEntry],
     sector_size: u16,
 ) -> Result<Vec<u8>, HidppError> {
+    validate_directory_structure(entries)?;
     let size = usize::from(sector_size);
     let needed = entries.len() * 4 + 4 + 2;
     if needed > size {
@@ -507,5 +608,86 @@ mod tests {
         assert!(written.len() >= 2);
         let directory = written.last().unwrap();
         assert_eq!(directory.len(), 16);
+    }
+
+    #[test]
+    fn directory_validation_rejects_duplicates_out_of_range_and_disabled_only() {
+        let duplicate = vec![
+            ProfileDirectoryEntry {
+                sector_id: 1,
+                enabled: true,
+            },
+            ProfileDirectoryEntry {
+                sector_id: 1,
+                enabled: false,
+            },
+        ];
+        assert!(validate_directory(&duplicate, 5).is_err());
+
+        let out_of_range = vec![ProfileDirectoryEntry {
+            sector_id: 6,
+            enabled: true,
+        }];
+        let err = validate_directory(&out_of_range, 5).unwrap_err().to_string();
+        assert!(err.contains("allowed sectors"), "{err}");
+
+        let reserved = vec![ProfileDirectoryEntry {
+            sector_id: 0,
+            enabled: true,
+        }];
+        assert!(encode_directory(&reserved, 255).is_err());
+
+        let disabled = vec![ProfileDirectoryEntry {
+            sector_id: 1,
+            enabled: false,
+        }];
+        let err = validate_directory(&disabled, 5).unwrap_err().to_string();
+        assert!(err.contains("at least one enabled"), "{err}");
+        assert!(encode_directory(&disabled, 255).is_err());
+
+        let too_many: Vec<_> = (1..=6)
+            .map(|sector_id| ProfileDirectoryEntry {
+                sector_id,
+                enabled: true,
+            })
+            .collect();
+        assert!(validate_directory(&too_many, 5).is_err());
+    }
+
+    #[test]
+    fn parse_valid_directory_checks_crc_terminator_and_entries() {
+        let entries = vec![
+            ProfileDirectoryEntry {
+                sector_id: 1,
+                enabled: true,
+            },
+            ProfileDirectoryEntry {
+                sector_id: 3,
+                enabled: false,
+            },
+        ];
+        let encoded = encode_directory(&entries, 255).unwrap();
+        assert_eq!(parse_valid_directory(&encoded, 5).unwrap(), entries);
+
+        // Flipping a payload byte must fail the CRC check.
+        let mut bad_crc = encoded.clone();
+        bad_crc[0] ^= 0xFF;
+        let err = parse_valid_directory(&bad_crc, 5).unwrap_err().to_string();
+        assert!(err.contains("CRC"), "{err}");
+
+        // Correct CRC but a malformed terminator must be rejected.
+        let mut bad_terminator = encoded[..253].to_vec();
+        bad_terminator[8..12].copy_from_slice(&[0xFF, 0xFF, 0x12, 0x34]);
+        let crc = crate::crc16::crc16_ccitt_false(&bad_terminator);
+        bad_terminator.extend_from_slice(&crc.to_be_bytes());
+        let err = parse_valid_directory(&bad_terminator, 5)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("terminator"), "{err}");
+
+        // A directory entry outside 1..=profile_count is refused.
+        let encoded = encode_directory(&entries, 255).unwrap();
+        let err = parse_valid_directory(&encoded, 2).unwrap_err().to_string();
+        assert!(err.contains("allowed sectors"), "{err}");
     }
 }

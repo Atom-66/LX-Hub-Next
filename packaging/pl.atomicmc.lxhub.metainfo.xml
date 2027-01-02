@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.19.1" date="2027-01-02">
+      <description>
+        <p>Onboard profile correctness and data-safety release: migration no longer discards the user profile catalog (a valid directory is preserved and the ROM copy goes to the first free slot, while a fresh mouse receives every available factory slot); delete, copy, import and activation work on a fresh mouse; every onboard profile and directory write is confirmed by full readback (buttons, DPI ladder/stage, name, polling rate, lighting, CRC, terminator and entries) with detailed field errors, snapshot protection and rollback of the previous valid sector/directory on failure; directory validation rejects reserved, duplicate, out-of-range and disabled-only entries before writing.</p>
+      </description>
+    </release>
     <release version="0.19.0" date="2027-01-02">
       <description>
         <p>RGB and backlight protocol hardening: the 0x8071 software-control lease now records the 0x0003 unit ID so releasing control after a device swap on a receiver slot never clears the new device, verifies the setSwControl echo and rolls back failed claims, and paces multi-zone effect writes by 8 ms. Adds HID++ 0x8040 BrightnessControl so devices with hardware brightness apply brightness through the hardware instead of scaling RGB colour (colour scaling remains the fallback). Completes HID++ 0x1982 Backlight2 support with full read-modify-write configuration (Preserving unknown option bits and all fade timers), automatic/manual modes, battery power saving, fade-out timers, version-3 gating, echo/readback verification and a usable brightness control on backlight-only keyboards without RGB zones, plus 0x8071 power-mode/shutdown commands and reapply after reconnect.</p>

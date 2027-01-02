@@ -61,6 +61,9 @@ pub struct Session {
     pub directory: Vec<ProfileDirectoryEntry>,
     /// Read-only factory (ROM) profile directory from sector `0x0100`.
     pub factory_directory: Vec<ProfileDirectoryEntry>,
+    /// `true` when the device had a valid CRC-sealed user directory when the
+    /// session opened (or after a successful migration).
+    pub user_directory_present: bool,
     pub active_sector: Option<u16>,
     pub active_profile: Option<Profile>,
     /// `true` when the active profile is a read-only factory profile: mutation
@@ -335,6 +338,7 @@ impl Session {
         let directory = resolved.directory;
         let sectors = resolved.sectors;
         let factory_directory = resolved.factory_directory;
+        let user_directory_present = resolved.user_directory_valid;
         // Keep the factory profile loaded so a writable user profile can be
         // seeded from it on the first mutation (read-only writes stay gated by
         // `active_read_only` / `ensure_writable`).
@@ -432,6 +436,7 @@ impl Session {
             sectors,
             directory,
             factory_directory,
+            user_directory_present,
             active_sector,
             active_profile,
             active_read_only: read_only,
