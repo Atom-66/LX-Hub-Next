@@ -6,6 +6,21 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.12.1] - 2027-01-02
+
+### Fixed
+
+- Macro deletion toasts are localized in Polish, including the unbound-button
+  count (`Usunięto makro i odpięto je od N przypisań przycisków`) and binding
+  cleanup failures, instead of falling back to English worker messages.
+- Deleting a macro when `~/.config/lx-hub/macro-bindings.json` is unreadable or
+  corrupt now preserves the damaged file as
+  `macro-bindings.json.corrupt-<timestamp>` and writes a clean empty bindings
+  table, so stale button bindings for the deleted macro can never survive a
+  restart. The UI toast reports the backup path.
+- Frontend unit tests can import the device-message translator directly
+  (`allowImportingTsExtensions`).
+
 ## [0.12.0] - 2027-01-02
 
 ### Added

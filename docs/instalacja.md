@@ -107,4 +107,6 @@ makra od razu zapisuje zmianę w `macros.json`, usuwa powiązania z
 na aktywnym profilu, z komunikatem ile przypisań odpięto. Uszkodzone lub
 niekompletne wpisy w obu plikach są wczytywane w trybie tolerancyjnym, oznaczone
 plakietką **Uszkodzone** i nadal można je usunąć — nie blokują interfejsu ani
-zapisu innych makr.
+zapisu innych makr. Jeśli plik `macro-bindings.json` jest całkowicie nieczytelny,
+usunięcie makra odkłada uszkodzoną kopię jako `macro-bindings.json.corrupt-<czas>`
+i zapisuje czystą tabelę przypisań, więc stare powiązania nie wracają po restarcie.

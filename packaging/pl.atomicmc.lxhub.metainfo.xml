@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.12.1" date="2027-01-02">
+      <description>
+        <p>Hardens macro deletion: Polish translations for deletion and binding-cleanup toasts (including the unbound button count), and deleting a macro with an unreadable or corrupt macro-bindings.json now preserves the damaged file as a timestamped .corrupt backup and writes a clean bindings table so stale bindings cannot return after restart.</p>
+      </description>
+    </release>
     <release version="0.12.0" date="2027-01-02">
       <description>
         <p>Adds a consistent manual save workflow across configuration screens: a shared toolbar shows all-saved/unsaved/saved state with Save and Discard changes buttons; staged edits are applied to the device and backend only on Save, with confirmations and dirty-state reset. Unsaved changes prompt to save, discard or cancel when switching tabs, devices, profiles or closing the window. Covers sensitivity, assignments, macros, lighting, profiles, automation, equalizer, microphone, game mode and global settings.</p>

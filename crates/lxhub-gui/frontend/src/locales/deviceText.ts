@@ -1,5 +1,5 @@
-import { devicePolish } from "./devicePl";
-import { translate, type Language } from "./language";
+import { devicePolish } from "./devicePl.ts";
+import { translate, type Language } from "./language.ts";
 
 // Match only known messages from the worker. Captured paths, model names and
 // diagnostic details are inserted verbatim into the translated template.

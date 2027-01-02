@@ -144,6 +144,40 @@ impl MacroBindingStore {
         }
     }
 
+    /// Moves an unreadable/corrupt bindings file aside (preserving its exact
+    /// bytes for recovery) and returns a clean empty store that the caller can
+    /// save. Used when deleting a macro must not leave stale bindings behind
+    /// in a damaged `macro-bindings.json`.
+    pub fn quarantine_corrupt(path: &Path) -> Result<(Self, Option<PathBuf>), String> {
+        let backup = if path.exists() {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_millis())
+                .unwrap_or(0);
+            let file_name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("macro-bindings.json");
+            let mut backup = path.with_file_name(format!("{file_name}.corrupt-{stamp}"));
+            let mut suffix = 1u32;
+            while backup.exists() {
+                backup = path
+                    .with_file_name(format!("{file_name}.corrupt-{stamp}-{suffix}"));
+                suffix += 1;
+            }
+            fs::rename(path, &backup).map_err(|err| {
+                format!(
+                    "Failed to preserve unreadable macro bindings {}: {err}",
+                    path.display()
+                )
+            })?;
+            Some(backup)
+        } else {
+            None
+        };
+        Ok((Self::default(), backup))
+    }
+
     pub fn invalid_entries(&self) -> usize {
         self.invalid_entries
     }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { readLanguage, saveLanguage, translate } from "../src/locales/language.ts";
+import { deviceText } from "../src/locales/deviceText.ts";
 import { polish } from "../src/locales/pl.ts";
 
 function preferences() {
@@ -37,4 +38,23 @@ test("every Polish translation retains its English interpolation fields", () => 
   for (const [english, translated] of Object.entries(polish)) {
     assert.deepEqual(fields(translated), fields(english), english);
   }
+});
+
+test("macro deletion toasts are localized in Polish with counts and errors", () => {
+  assert.equal(deviceText("pl", "Macro deleted"), "Usunięto makro");
+  assert.equal(
+    deviceText("pl", "Macro deleted and unbound from 2 button assignment(s)"),
+    "Usunięto makro i odpięto je od 2 przypisań przycisków",
+  );
+  assert.equal(
+    deviceText(
+      "pl",
+      "Macro bindings could not be fully cleaned: Invalid macro bindings /x/macro-bindings.json: bad json",
+    ),
+    "Nie udało się w pełni wyczyścić przypisań makr: Nieprawidłowe przypisania makr /x/macro-bindings.json: bad json",
+  );
+  assert.equal(
+    deviceText("en", "Macro deleted and unbound from 2 button assignment(s)"),
+    "Macro deleted and unbound from 2 button assignment(s)",
+  );
 });

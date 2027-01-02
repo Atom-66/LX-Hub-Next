@@ -774,6 +774,7 @@ impl MacroRuntime {
         }
         let mut removed_bindings = Vec::new();
         let mut binding_error = None;
+        let mut quarantined_backup = None;
         if let Some(dir) = path.parent() {
             let bindings_path = dir.join("macro-bindings.json");
             match MacroBindingStore::load(&bindings_path) {
@@ -785,7 +786,18 @@ impl MacroRuntime {
                         binding_error = Some(err);
                     }
                 }
-                Err(err) => binding_error = Some(err),
+                Err(err) => match MacroBindingStore::quarantine_corrupt(&bindings_path) {
+                    Ok((store, backup)) => {
+                        if let Err(save_err) = store.save(&bindings_path) {
+                            binding_error = Some(format!("{err}; {save_err}"));
+                        } else {
+                            quarantined_backup = backup;
+                        }
+                    }
+                    Err(quarantine_err) => {
+                        binding_error = Some(format!("{err}; {quarantine_err}"));
+                    }
+                },
             }
         }
         self.macros = candidate;
@@ -807,6 +819,15 @@ impl MacroRuntime {
             )
         };
         self.toast(message, false);
+        if let Some(backup) = quarantined_backup {
+            self.toast(
+                format!(
+                    "Damaged macro bindings were backed up to {path} and reset",
+                    path = backup.display()
+                ),
+                true,
+            );
+        }
         if let Some(err) = binding_error {
             self.toast(format!("Macro bindings could not be fully cleaned: {err}"), true);
         }
@@ -1418,5 +1439,61 @@ mod tests {
             .collect();
         assert!(restarted_ids.contains(&"good".to_string()));
         assert!(!restarted_ids.iter().any(|id| damaged_ids.contains(id)));
+    }
+
+    #[test]
+    fn deleting_macro_with_corrupt_bindings_quarantines_and_resets_file() {
+        let dir = temp_dir("corrupt-bindings");
+        let path = library_path(&dir);
+        let macros = vec![MacroDefinition {
+            id: "bound".into(),
+            name: "Bound".into(),
+            mode: MacroMode::Once,
+            steps: vec![MacroStep::Button {
+                action: MouseAction::Left,
+                delay_ms: 0,
+            }],
+            sequence: None,
+        }];
+        save_library(&path, &macros).unwrap();
+        let lxhub_dir = dir.join("lx-hub");
+        let bindings_path = lxhub_dir.join("macro-bindings.json");
+        let corrupt_bytes = b"{ this is not valid JSON";
+        std::fs::write(&bindings_path, corrupt_bytes).unwrap();
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let mut rt = runtime(&path, events.clone());
+        assert_eq!(rt.state().macros.len(), 1);
+
+        rt.delete_macro("bound");
+        assert!(rt.state().macros.is_empty());
+        assert!(load_library(&path).unwrap().is_empty());
+
+        // A clean bindings table replaces the corrupt file so stale bindings
+        // can never return after a restart.
+        let reset = MacroBindingStore::load(&bindings_path).unwrap();
+        assert!(reset.entries().is_empty());
+        assert_eq!(reset.invalid_entries(), 0);
+
+        let backups: Vec<_> = std::fs::read_dir(&lxhub_dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("macro-bindings.json.corrupt-")
+            })
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(std::fs::read(backups[0].path()).unwrap(), corrupt_bytes);
+
+        // Restart: the deleted macro does not come back and bindings stay clean.
+        let restarted = runtime(&path, Arc::new(Mutex::new(Vec::new())));
+        assert!(restarted.state().macros.is_empty());
+        assert!(MacroBindingStore::load(&bindings_path)
+            .unwrap()
+            .entries()
+            .is_empty());
     }
 }
