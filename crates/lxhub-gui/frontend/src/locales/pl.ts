@@ -577,6 +577,7 @@ export const polish = {
   "Assign a saved macro to any physical button on Primary or G-Shift.": "Przypisz zapisane makro do dowolnego fizycznego przycisku w warstwie podstawowej lub G-Shift.",
   "Assign macro": "Przypisz makro",
   "Assign to button": "Przypisz do przycisku",
+  "Saves the edited macro and assigns it to this button in one step.": "Zapisuje edytowane makro i przypisuje je do tego przycisku w jednym kroku.",
   "Assigned": "Przypisane",
   "Assigns the selected macro to the chosen physical button.": "Przypisuje wybrane makro do wskazanego fizycznego przycisku.",
   "Back": "Wstecz",

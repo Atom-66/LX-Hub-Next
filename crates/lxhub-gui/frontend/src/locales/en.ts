@@ -576,6 +576,7 @@ export type Message =
   | "Assign a saved macro to any physical button on Primary or G-Shift."
   | "Assign macro"
   | "Assign to button"
+  | "Saves the edited macro and assigns it to this button in one step."
   | "Assigned"
   | "Assigns the selected macro to the chosen physical button."
   | "Back"

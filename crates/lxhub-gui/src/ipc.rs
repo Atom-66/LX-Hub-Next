@@ -729,6 +729,21 @@ pub async fn save_macro(draft: MacroDraft, state: State<'_, MacroChannel>) -> Re
     state.send(MacroCommand::SaveMacro(draft))
 }
 
+/// Save the edited macro and immediately bind it to one physical button.
+#[tauri::command]
+pub async fn save_macro_and_assign(
+    draft: MacroDraft,
+    button: u8,
+    layer: u8,
+    state: State<'_, MacroChannel>,
+) -> Result<(), String> {
+    state.send(MacroCommand::SaveMacroAndAssign {
+        draft,
+        button,
+        layer,
+    })
+}
+
 /// Delete one saved macro by id.
 #[tauri::command]
 pub async fn delete_macro(id: String, state: State<'_, MacroChannel>) -> Result<(), String> {

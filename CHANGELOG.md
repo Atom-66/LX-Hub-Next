@@ -6,6 +6,33 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.16.0] - 2027-01-02
+
+### Changed
+
+- Reworked the **Macros** tab layout so binding controls live next to the
+  mouse preview instead of the macro editor. `Assign to button` moved from the
+  left column into the **Selected macro** card directly below the mouse stage,
+  alongside the selected macro name and target button (`Clicker → DPI Up`),
+  the Primary/G-Shift selector, the physical button grid and the `Unbind`
+  action. The left panel now only lists and edits macro steps.
+- Assigning a macro is now one click. `Assign to button` saves pending edits
+  to the edited or newly created macro, writes the binding to
+  `macro-bindings.json` and applies it on the device through the new combined
+  `save_macro_and_assign` command; the dirty state is cleared (the global
+  `Save` button and status no longer stay unsaved) and a short
+  `Assigned and saved` / `Przypisano i zapisano` confirmation is shown while
+  the top status flashes `Saved`. Unbinding a macro also applies immediately.
+  Manual `Save` / `Discard changes` remain available for macro edits.
+- The `Assign to button` control stays visible at standard window heights
+  without scrolling the left panel; the mouse preview is compacted to give the
+  binding card room, and the selected-macro card keeps the action at its top.
+
+### Added
+
+- Localized the `Assigned and saved` confirmation in Polish
+  (`Przypisano i zapisano`) and translated the one-step assignment hint.
+
 ## [0.15.0] - 2027-01-02
 
 ### Added

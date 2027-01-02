@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.16.0" date="2027-01-02">
+      <description>
+        <p>Reworks the Macros tab UX: the Assign to button control and physical button selector move into the Selected macro card directly below the mouse preview, next to the selected macro name and target button. Assigning a macro now saves pending edits to the edited or new macro, writes the binding to macro-bindings.json and applies it on the device in a single click, clears the unsaved state and confirms with Assigned and saved / Przypisano i zapisano while the top status flashes Saved. Unbind applies immediately, and manual Save/Discard remains for macro step editing.</p>
+      </description>
+    </release>
     <release version="0.15.0" date="2027-01-02">
       <description>
         <p>Adds full Logitech LIGHTSPEED / Unifying / Bolt receiver support: every paired slot of a receiver appears as its own device entry addressed through the slot's HID++ device index (1–6), with online/offline probing that skips sleeping slots without blocking discovery, descriptor resolution from the slot's HID++ name, per-slot DPI/profile/RGB/battery control and a receiver connection type. Direct USB/Bluetooth devices are unchanged.</p>

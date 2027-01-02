@@ -187,17 +187,11 @@ function validationError(draft: MacroDraft): Message | null {
 export function MacrosPage() {
   const { t, deviceText } = useLanguage();
   const { state, dispatch, call, callOk } = useApp();
-  const { requestGuarded } = useManualSaveController();
+  const { requestGuarded, flashSaved } = useManualSaveController();
   const { device, macros, macroCapture, spyButtons } = state;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState<MacroDraft>(emptyDraft);
   const [baseline, setBaseline] = useState<MacroDraft>(emptyDraft);
-  const [pendingBindings, setPendingBindings] = useState<
-    Array<
-      | { button: number; layer: number; kind: "assign"; macroId: string }
-      | { button: number; layer: number; kind: "unbind" }
-    >
-  >([]);
   const [phase, setPhase] = useState<SequencePhase>("onPress");
   const [capturingKeyIndex, setCapturingKeyIndex] = useState<number | null>(null);
   const [bindButton, setBindButton] = useState(1);
@@ -356,67 +350,58 @@ export function MacrosPage() {
 
   const draftDirty = JSON.stringify(draft) !== JSON.stringify(baseline);
 
+  const draftPayload = (): MacroDraft => {
+    const sequence = draft.mode === "sequence" ? sequenceOf(draft) : null;
+    return {
+      ...draft,
+      name: draft.name.trim(),
+      sequence,
+      steps: sequence ? sequence.onPress : draft.steps,
+    };
+  };
+
+  const commitSavedDraft = (payload: MacroDraft, wasNew: boolean) => {
+    if (wasNew) {
+      // A newly saved macro receives its id from the backend notification; do
+      // not clobber the selected entry if that event already arrived.
+      setDraft((current) => (current.id ? current : payload));
+      setBaseline((current) => (current.id ? current : payload));
+    } else {
+      setDraft(payload);
+      setBaseline(payload);
+    }
+  };
+
   const saveDraft = async (): Promise<boolean> => {
     setSaveAttempted(true);
     const error = validationError(draft);
     if (error || libraryLocked) return false;
-    const name = draft.name.trim();
-    const sequence = draft.mode === "sequence" ? sequenceOf(draft) : null;
-    const payload: MacroDraft = {
-      ...draft,
-      name,
-      sequence,
-      steps: sequence ? sequence.onPress : draft.steps,
-    };
-    if (!draft.id) setPendingNewName(name);
+    const wasNew = !draft.id;
+    const payload = draftPayload();
+    if (wasNew) setPendingNewName(payload.name);
     const ok = await callOk(api.saveMacro(payload));
     if (!ok) {
-      if (!draft.id) setPendingNewName(null);
+      if (wasNew) setPendingNewName(null);
       return false;
     }
-    setDraft(payload);
-    setBaseline(payload);
+    commitSavedDraft(payload, wasNew);
     return true;
   };
 
   const discardChanges = () => {
     setDraft(baseline);
-    setPendingBindings([]);
     setPendingNewName(null);
     setSaveAttempted(false);
     setCapturingKeyIndex(null);
   };
 
-  const dirty = draftDirty || pendingBindings.length > 0;
+  const dirty = draftDirty;
   const draftError = validationError(draft);
-  const canSave =
-    dirty && !libraryLocked && (!draftDirty || draftError === null);
+  const canSave = dirty && !libraryLocked && draftError === null;
 
   const saveChanges = async (): Promise<boolean> => {
-    if (draftDirty) {
-      const ok = await saveDraft();
-      if (!ok) return false;
-    }
-    let remaining = [...pendingBindings];
-    for (const binding of pendingBindings) {
-      const ok =
-        binding.kind === "assign"
-          ? await callOk(
-              api.assignAction(
-                binding.button,
-                binding.layer,
-                `macro:${binding.macroId}`,
-              ),
-            )
-          : await callOk(api.unbindMacro(binding.button, binding.layer));
-      if (!ok) {
-        setPendingBindings(remaining);
-        return false;
-      }
-      remaining = remaining.filter((entry) => entry !== binding);
-    }
-    setPendingBindings([]);
-    return true;
+    if (!draftDirty) return true;
+    return saveDraft();
   };
 
   useManualSave("macros", {
@@ -435,11 +420,6 @@ export function MacrosPage() {
       setBaseline(emptyDraft());
       setPhase("onPress");
     }
-    setPendingBindings((current) =>
-      current.filter(
-        (entry) => !(entry.kind === "assign" && entry.macroId === id),
-      ),
-    );
   };
 
   const deleteSelected = () => {
@@ -520,55 +500,51 @@ export function MacrosPage() {
     ? bindButton
     : layerButtons[0]?.button ?? 1;
   const activeLayerIndex = layerIndex(activeLayer);
-  const activePendingBinding =
-    [...pendingBindings]
-      .reverse()
-      .find(
-        (entry) =>
-          entry.button === activeBindButton && entry.layer === activeLayerIndex,
-      ) ?? null;
   const selectedButtonView = layerButtons.find((button) => button.button === activeBindButton) ?? null;
   const selectedSaved = library.find((entry) => entry.id === selectedId) ?? null;
-  const boundMacroId = activePendingBinding
-    ? activePendingBinding.kind === "assign"
-      ? activePendingBinding.macroId
-      : null
-    : selectedButtonView?.macroId ?? null;
+  const boundMacroId = selectedButtonView?.macroId ?? null;
   const boundMacro = boundMacroId
     ? library.find((entry) => entry.id === boundMacroId) ?? null
     : null;
+  const editingExisting = selectedId !== null && selectedSaved !== null;
+  const hasNewDraft =
+    selectedId === null && (draft.name.trim().length > 0 || activeSteps.length > 0);
+  const assignTargetName = editingExisting
+    ? draft.name.trim() || selectedSaved.name
+    : hasNewDraft
+      ? draft.name.trim() || t("New macro")
+      : null;
+  const boundToEdited = editingExisting && boundMacroId === selectedId;
+  const alreadyBound = boundToEdited && !draftDirty;
 
-  const queueBinding = (
-    binding:
-      | { button: number; layer: number; kind: "assign"; macroId: string }
-      | { button: number; layer: number; kind: "unbind" },
-  ) => {
-    setPendingBindings((current) => [
-      ...current.filter(
-        (entry) =>
-          !(entry.button === binding.button && entry.layer === binding.layer),
-      ),
-      binding,
-    ]);
+  const assignMacro = async () => {
+    if (!device?.connected || !selectedButtonView || assignTargetName === null) return;
+    if (libraryLocked) return;
+    if (draftDirty || !draft.id) {
+      const error = validationError(draft);
+      if (error) {
+        setSaveAttempted(true);
+        return;
+      }
+    }
+    const wasNew = !draft.id;
+    const payload = draftPayload();
+    if (wasNew) setPendingNewName(payload.name);
+    const ok = await callOk(
+      api.saveMacroAndAssign(payload, activeBindButton, activeLayerIndex),
+    );
+    if (!ok) {
+      if (wasNew) setPendingNewName(null);
+      return;
+    }
+    commitSavedDraft(payload, wasNew);
+    setSaveAttempted(false);
+    flashSaved();
   };
 
-  const bindMacro = () => {
-    if (!selectedSaved || !device?.connected) return;
-    queueBinding({
-      button: activeBindButton,
-      layer: activeLayerIndex,
-      kind: "assign",
-      macroId: selectedSaved.id,
-    });
-  };
-
-  const unbindMacro = () => {
+  const unbindMacro = async () => {
     if (!device?.connected || !boundMacroId) return;
-    queueBinding({
-      button: activeBindButton,
-      layer: activeLayerIndex,
-      kind: "unbind",
-    });
+    await callOk(api.unbindMacro(activeBindButton, activeLayerIndex));
   };
 
   const toggleSpy = () => {
@@ -625,10 +601,18 @@ export function MacrosPage() {
     saveAttempted || draft.name.trim().length > 0 || activeSteps.length > 0;
   const canBind =
     Boolean(device?.connected) &&
-    selectedSaved !== null &&
     selectedButtonView !== null &&
-    boundMacroId !== selectedSaved.id;
-  const alreadyBound = selectedSaved !== null && boundMacroId === selectedSaved.id;
+    !libraryLocked &&
+    assignTargetName !== null &&
+    (!draftDirty || draftError === null) &&
+    !alreadyBound;
+  const assignButtonLabel = assignTargetName === null
+    ? t("Select a macro first")
+    : alreadyBound
+      ? t("Assigned")
+      : boundMacroId && boundMacroId !== selectedId
+        ? t("Replace assignment")
+        : t("Assign to button");
   const triggerCount = trigger?.boundTriggers ?? 0;
   const needsInputAccess = Boolean(
     macroState &&
@@ -799,162 +783,6 @@ export function MacrosPage() {
                 );
               })}
             </div>
-          )}
-        </Card>
-
-        <Card>
-          <SectionTitle
-            icon={<Layers size={16} />}
-            title={t("Macro binding")}
-            subtitle={t("Assign a saved macro to any physical button on Primary or G-Shift.")}
-          />
-          {device?.connected ? (
-            <div className="flex min-w-0 flex-col gap-3">
-              {device.hasGshift ? (
-                <Segmented<Layer>
-                  value={activeLayer}
-                  options={layerOptions}
-                  onChange={(layer) => {
-                    setBindLayer(layer);
-                    setCapturingKeyIndex(null);
-                  }}
-                />
-              ) : null}
-
-              <div>
-                <div className="mb-1.5 text-[11px] text-inkFaint">{t("Physical button")}</div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {layerButtons.map((button) => {
-                    const active = button.button === activeBindButton;
-                    const pendingForButton =
-                      [...pendingBindings]
-                        .reverse()
-                        .find(
-                          (entry) =>
-                            entry.button === button.button &&
-                            entry.layer === activeLayerIndex,
-                        ) ?? null;
-                    const displayMacroId = pendingForButton
-                      ? pendingForButton.kind === "assign"
-                        ? pendingForButton.macroId
-                        : null
-                      : button.macroId;
-                    const buttonMacro = displayMacroId
-                      ? library.find((entry) => entry.id === displayMacroId)
-                      : null;
-                    const spyActive = spyEnabled && spyButtons.includes(button.button);
-                    return (
-                      <button
-                        key={button.button}
-                        type="button"
-                        onClick={() => setBindButton(button.button)}
-                        className={cn(
-                          "min-w-0 rounded-xl border px-2.5 py-2 text-left transition-colors",
-                          active
-                            ? "border-accent/70 bg-accent/10"
-                            : "border-line bg-panel/50 hover:border-lineStrong",
-                          spyActive && "ring-1 ring-accent/60",
-                        )}
-                      >
-                        <div className="flex min-w-0 items-center justify-between gap-1.5">
-                          <span
-                            className={cn(
-                              "min-w-0 truncate text-xs font-semibold",
-                              active ? "text-accent" : "text-ink",
-                            )}
-                          >
-                            {deviceText(button.label)}
-                          </span>
-                          {displayMacroId ? (
-                            <span className="shrink-0 rounded border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-accent">
-                              {t("Macro")}
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="mt-0.5 truncate text-[10px] text-inkFaint">
-                          {displayMacroId
-                            ? buttonMacro?.name ?? displayMacroId
-                            : deviceText(button.action)}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-line bg-panel/50 p-3">
-                <div className="text-[10px] uppercase tracking-[0.14em] text-inkFaint">
-                  {t("Current binding")}
-                </div>
-                <div className="mt-1 min-w-0 break-words text-xs font-semibold text-ink">
-                  {deviceText(selectedButtonView?.label ?? t("Physical button"))}
-                </div>
-                {boundMacroId ? (
-                  <>
-                    <div className="mt-1 text-[11px] text-accent">
-                      {boundMacro
-                        ? boundMacro.name
-                        : t("Missing macro: {id}", { id: boundMacroId })}
-                    </div>
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
-                      <span className="rounded-md border border-accent/40 bg-accent/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent">
-                        {t("Assigned")}
-                      </span>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={unbindMacro}
-                        className="px-2.5 py-1.5 text-[11px]"
-                      >
-                        {t("Unbind")}
-                      </Button>
-                    </div>
-                  </>
-                ) : (
-                  <div className="mt-1 text-[11px] text-inkFaint">
-                    {t("Hardware action: {action}", {
-                      action: deviceText(selectedButtonView?.action ?? "Unassigned"),
-                    })}
-                  </div>
-                )}
-              </div>
-
-              <div className="rounded-xl border border-line bg-card/70 p-3">
-                <div className="text-[10px] uppercase tracking-[0.14em] text-inkFaint">
-                  {t("Assign macro")}
-                </div>
-                <div className="mt-1 min-w-0 break-words text-xs font-semibold text-ink">
-                  {selectedSaved ? selectedSaved.name : t("No macro selected")}
-                </div>
-                <p className="mt-1 text-[11px] leading-relaxed text-inkFaint">
-                  {selectedSaved
-                    ? alreadyBound
-                      ? t("This macro is already assigned to the selected button.")
-                      : t("Assigns the selected macro to the chosen physical button.")
-                    : t("Select a saved macro above, then assign it to a physical button.")}
-                </p>
-                <Button
-                  type="button"
-                  variant="primary"
-                  icon={<Layers size={15} />}
-                  onClick={bindMacro}
-                  disabled={!canBind}
-                  className="mt-2 w-full"
-                >
-                  {!selectedSaved
-                    ? t("Select a macro first")
-                    : alreadyBound
-                      ? t("Assigned")
-                      : boundMacroId
-                        ? t("Replace assignment")
-                        : t("Assign to button")}
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <p className="text-[11px] leading-relaxed text-inkFaint">
-              {t("Connect a mouse to bind macros to physical buttons.")}
-            </p>
           )}
         </Card>
 
@@ -1424,7 +1252,7 @@ export function MacrosPage() {
 
       <Stage>
         {device?.connected ? (
-          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-5 overflow-y-auto px-6 py-6">
+          <div className="flex min-h-0 flex-1 flex-col items-center gap-4 overflow-y-auto px-6 py-4">
             <MouseSvg
               spots={device.spots}
               buttons={layerButtons}
@@ -1434,36 +1262,141 @@ export function MacrosPage() {
               photoUrl={device.visual.photoUrl}
               visual={device.visual}
               spyButtons={spyEnabled ? spyButtons : []}
-              className="h-[clamp(220px,42vh,340px)] w-auto max-w-full"
+              className="h-[clamp(180px,30vh,270px)] w-auto max-w-full"
             />
-            <div className="w-full max-w-xl rounded-2xl border border-accent/30 bg-card/80 px-5 py-4 text-center">
-              <div className="text-[10px] uppercase tracking-[0.2em] text-inkFaint">
-                {selectedSaved ? t("Selected macro") : t("No macro selected")}
-              </div>
-              <div className="mt-1 break-words text-sm font-semibold text-ink">
-                {selectedSaved ? selectedSaved.name : t("Choose a macro from the list")}
-                <span className="mx-2 text-inkFaint">→</span>
-                <span className="text-accent">
-                  {deviceText(selectedButtonView?.label ?? t("Physical button"))}
-                </span>
-              </div>
-              <div className="mt-2 text-[11px] text-inkMuted">
-                {boundMacroId ? (
-                  <>
-                    {t("Current binding")}:{" "}
-                    <span className="font-semibold text-accent">
-                      {boundMacro ? boundMacro.name : t("Missing macro: {id}", { id: boundMacroId })}
+            <div
+              data-testid="macro-selected-card"
+              className="w-full max-w-2xl rounded-2xl border border-accent/30 bg-card/80 px-4 py-3"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 text-left">
+                  <div className="text-[10px] uppercase tracking-[0.2em] text-inkFaint">
+                    {assignTargetName ? t("Selected macro") : t("No macro selected")}
+                  </div>
+                  <div className="mt-1 break-words text-sm font-semibold text-ink">
+                    {assignTargetName ?? t("Choose a macro from the list")}
+                    <span className="mx-2 text-inkFaint">→</span>
+                    <span className="text-accent">
+                      {deviceText(selectedButtonView?.label ?? t("Physical button"))}
                     </span>
-                  </>
-                ) : (
-                  <>
-                    {t("Hardware action: {action}", {
-                      action: deviceText(selectedButtonView?.action ?? "Unassigned"),
-                    })}
-                  </>
-                )}
+                  </div>
+                  <div className="mt-1 text-[11px] text-inkMuted">
+                    {boundMacroId ? (
+                      <>
+                        {t("Current binding")}:{" "}
+                        <span className="font-semibold text-accent">
+                          {boundMacro
+                            ? boundMacro.name
+                            : t("Missing macro: {id}", { id: boundMacroId })}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        {t("Hardware action: {action}", {
+                          action: deviceText(selectedButtonView?.action ?? "Unassigned"),
+                        })}
+                      </>
+                    )}
+                  </div>
+                </div>
+                <div className="flex shrink-0 flex-col items-stretch gap-1.5">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    icon={<Layers size={15} />}
+                    onClick={() => void assignMacro()}
+                    disabled={!canBind}
+                    data-testid="macro-assign-button"
+                    className="px-3.5 py-2 text-xs"
+                  >
+                    {assignButtonLabel}
+                  </Button>
+                  {boundMacroId ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => void unbindMacro()}
+                      className="px-3 py-1.5 text-[11px]"
+                    >
+                      {t("Unbind")}
+                    </Button>
+                  ) : null}
+                </div>
               </div>
-              <div className="mt-3 flex items-center justify-center gap-2 text-[11px] text-inkMuted">
+              <p className="mt-1.5 text-[10px] leading-relaxed text-inkFaint">
+                {assignTargetName
+                  ? alreadyBound
+                    ? t("This macro is already assigned to the selected button.")
+                    : t("Saves the edited macro and assigns it to this button in one step.")
+                  : t("Select a saved macro above, then assign it to a physical button.")}
+              </p>
+
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[10px] uppercase tracking-[0.14em] text-inkFaint">
+                  {t("Physical button")}
+                </span>
+                {device.hasGshift ? (
+                  <Segmented<Layer>
+                    className="gap-1"
+                    value={activeLayer}
+                    options={layerOptions}
+                    onChange={(layer) => {
+                      setBindLayer(layer);
+                      setCapturingKeyIndex(null);
+                    }}
+                  />
+                ) : null}
+              </div>
+              <div className="mt-1.5 grid grid-cols-3 gap-1.5 sm:grid-cols-4">
+                {layerButtons.map((button) => {
+                  const active = button.button === activeBindButton;
+                  const buttonMacroId = button.macroId;
+                  const buttonMacro = buttonMacroId
+                    ? library.find((entry) => entry.id === buttonMacroId)
+                    : null;
+                  const spyActive = spyEnabled && spyButtons.includes(button.button);
+                  return (
+                    <button
+                      key={button.button}
+                      type="button"
+                      data-testid={`macro-button-${button.button}`}
+                      title={deviceText(button.label)}
+                      onClick={() => setBindButton(button.button)}
+                      className={cn(
+                        "min-w-0 rounded-lg border px-2 py-1.5 text-left transition-colors",
+                        active
+                          ? "border-accent/70 bg-accent/10"
+                          : "border-line bg-panel/50 hover:border-lineStrong",
+                        spyActive && "ring-1 ring-accent/60",
+                      )}
+                    >
+                      <div className="flex min-w-0 items-center justify-between gap-1">
+                        <span
+                          className={cn(
+                            "min-w-0 truncate text-[11px] font-semibold",
+                            active ? "text-accent" : "text-ink",
+                          )}
+                        >
+                          {deviceText(button.label)}
+                        </span>
+                        {buttonMacroId ? (
+                          <span
+                            title={t("Macro")}
+                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
+                          />
+                        ) : null}
+                      </div>
+                      <div className="mt-0.5 truncate text-[9px] text-inkFaint">
+                        {buttonMacroId
+                          ? buttonMacro?.name ?? buttonMacroId
+                          : deviceText(button.action)}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-2.5 flex items-center justify-center gap-2 text-[11px] text-inkMuted">
                 {spyEnabled ? (
                   <>
                     <Eye size={13} />
@@ -1479,7 +1412,7 @@ export function MacrosPage() {
                 )}
               </div>
             </div>
-            <div className="flex max-w-lg items-start gap-2 rounded-xl border border-line bg-card/70 px-4 py-3 text-[11px] leading-relaxed text-inkFaint">
+            <div className="flex max-w-xl items-start gap-2 rounded-xl border border-line bg-card/70 px-4 py-2.5 text-[11px] leading-relaxed text-inkFaint">
               <Pencil size={14} className="mt-0.5 shrink-0 text-accent" />
               <span>
                 {t("While recording, press Pause to stop without adding a click. The Stop button also discards its own pending click.")}

@@ -338,6 +338,7 @@ fn main() {
             ipc::set_autostart,
             ipc::list_macros,
             ipc::save_macro,
+            ipc::save_macro_and_assign,
             ipc::delete_macro,
             ipc::start_macro_recording,
             ipc::stop_macro_recording,

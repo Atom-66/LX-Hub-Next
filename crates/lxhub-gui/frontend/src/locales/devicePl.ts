@@ -296,6 +296,7 @@ export const devicePolish: Record<string, string> = {
   "Macro `{id}` was not found": "Nie znaleziono makra „{id}”",
   "Macro library path is unavailable": "Ścieżka biblioteki makr jest niedostępna",
   "Macro saved": "Zapisano makro",
+  "Assigned and saved": "Przypisano i zapisano",
   "Macro deleted": "Usunięto makro",
   "Macro deleted and unbound from {count} button assignment(s)": "Usunięto makro i odpięto je od {count} przypisań przycisków",
   "Macro bindings could not be fully cleaned: {error}": "Nie udało się w pełni wyczyścić przypisań makr: {error}",

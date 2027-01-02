@@ -42,6 +42,8 @@ test("every Polish translation retains its English interpolation fields", () => 
 
 test("macro deletion toasts are localized in Polish with counts and errors", () => {
   assert.equal(deviceText("pl", "Macro deleted"), "Usunięto makro");
+  assert.equal(deviceText("pl", "Assigned and saved"), "Przypisano i zapisano");
+  assert.equal(deviceText("en", "Assigned and saved"), "Assigned and saved");
   assert.equal(
     deviceText("pl", "Macro deleted and unbound from 2 button assignment(s)"),
     "Usunięto makro i odpięto je od 2 przypisań przycisków",

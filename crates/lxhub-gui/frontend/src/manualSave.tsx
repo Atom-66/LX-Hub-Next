@@ -33,6 +33,8 @@ export interface ManualSaveController {
   savedFlash: boolean;
   saving: boolean;
   pending: boolean;
+  /** Briefly shows the "Saved" confirmation without running a save. */
+  flashSaved: () => void;
   requestGuarded: (action: () => void) => void;
   resolvePending: (choice: "save" | "discard" | "cancel") => Promise<void>;
   saveActive: () => Promise<boolean>;
@@ -173,6 +175,7 @@ export function ManualSaveProvider({ children }: { children: ReactNode }) {
       savedFlash,
       saving,
       pending,
+      flashSaved,
       requestGuarded,
       resolvePending,
       saveActive,
@@ -185,6 +188,7 @@ export function ManualSaveProvider({ children }: { children: ReactNode }) {
       savedFlash,
       saving,
       pending,
+      flashSaved,
       requestGuarded,
       resolvePending,
       saveActive,
@@ -234,6 +238,7 @@ export function useManualSaveController(): ManualSaveController {
       savedFlash: context.savedFlash,
       saving: context.saving,
       pending: context.pending,
+      flashSaved: context.flashSaved,
       requestGuarded: context.requestGuarded,
       resolvePending: context.resolvePending,
       saveActive: context.saveActive,
@@ -245,6 +250,7 @@ export function useManualSaveController(): ManualSaveController {
       context.savedFlash,
       context.saving,
       context.pending,
+      context.flashSaved,
       context.requestGuarded,
       context.resolvePending,
       context.saveActive,

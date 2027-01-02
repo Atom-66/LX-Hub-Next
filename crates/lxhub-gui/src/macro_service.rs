@@ -113,6 +113,12 @@ pub enum MacroEvent {
 pub enum MacroCommand {
     List,
     SaveMacro(MacroDraft),
+    /// Save the edited macro and immediately bind it to a device button.
+    SaveMacroAndAssign {
+        draft: MacroDraft,
+        button: u8,
+        layer: u8,
+    },
     DeleteMacro(String),
     StartRecording(RecordOptions),
     StopRecording,
@@ -582,6 +588,11 @@ impl MacroRuntime {
                 self.publish();
             }
             MacroCommand::SaveMacro(draft) => self.save_macro(draft),
+            MacroCommand::SaveMacroAndAssign {
+                draft,
+                button,
+                layer,
+            } => self.save_macro_and_assign(draft, button, layer),
             MacroCommand::DeleteMacro(id) => self.delete_macro(&id),
             MacroCommand::StartRecording(options) => self.start_recording(tx, options),
             MacroCommand::StopRecording => self.stop_recording(),
@@ -716,6 +727,33 @@ impl MacroRuntime {
     }
 
     fn save_macro(&mut self, draft: MacroDraft) {
+        if self.save_macro_entry(draft).is_some() {
+            self.toast("Macro saved", false);
+        }
+    }
+
+    fn save_macro_and_assign(&mut self, draft: MacroDraft, button: u8, layer: u8) {
+        let Some(id) = self.save_macro_entry(draft) else {
+            return;
+        };
+        let Some(tx) = &self.worker_tx else {
+            self.toast("Macro saved, but no device worker is available to bind it", true);
+            return;
+        };
+        if let Err(err) = tx.send(Command::AssignAction {
+            button,
+            layer,
+            token: format!("macro:{id}"),
+        }) {
+            self.toast(
+                format!("Macro saved, but applying the button binding failed: {err}"),
+                true,
+            );
+        }
+    }
+
+    /// Persists one macro draft to the library and returns its id on success.
+    fn save_macro_entry(&mut self, draft: MacroDraft) -> Option<String> {
         // Editing a macro must never leave an older version looping in the
         // background with its keys still held.
         self.stop_playback();
@@ -726,7 +764,7 @@ impl MacroRuntime {
                     .unwrap_or_else(|| "Macro library is read-only".into()),
                 true,
             );
-            return;
+            return None;
         }
         let mut candidate = self.macros.clone();
         let mut next_issues = self.issues.clone();
@@ -740,44 +778,46 @@ impl MacroRuntime {
         } else {
             None
         };
-        if draft.id.trim().is_empty() {
+        let saved_id = if draft.id.trim().is_empty() {
             let id = self.next_id(&candidate);
             next_issues.remove(&id);
             candidate.push(MacroDefinition {
-                id,
+                id: id.clone(),
                 name,
                 mode: draft.mode,
                 steps: draft.steps,
                 sequence,
             });
+            id
         } else {
             let Some(existing) = candidate.iter_mut().find(|entry| entry.id == draft.id) else {
                 self.toast(format!("Macro `{}` was not found", draft.id), true);
-                return;
+                return None;
             };
             existing.name = name;
             existing.mode = draft.mode;
             existing.steps = draft.steps;
             existing.sequence = sequence;
             next_issues.remove(&draft.id);
-        }
+            draft.id.clone()
+        };
         let damaged: HashSet<String> = next_issues.keys().cloned().collect();
         if let Err(err) = validate_library_with_issues(&candidate, &damaged) {
             self.toast(err, true);
-            return;
+            return None;
         }
         let Some(path) = &self.path else {
             self.toast("Macro library path is unavailable", true);
-            return;
+            return None;
         };
         if let Err(err) = save_library(path, &candidate) {
             self.toast(err, true);
-            return;
+            return None;
         }
         self.macros = candidate;
         self.issues = next_issues;
         self.publish();
-        self.toast("Macro saved", false);
+        Some(saved_id)
     }
 
     fn delete_macro(&mut self, id: &str) {
@@ -1145,6 +1185,81 @@ mod tests {
             })
             .collect();
         assert!(toasts.iter().any(|message| message == "Macro deleted"));
+    }
+
+    #[test]
+    fn save_macro_and_assign_persists_macro_and_queues_macro_binding() {
+        let dir = temp_dir("save-assign");
+        let path = library_path(&dir);
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let (worker_tx, worker_rx) = mpsc::channel::<Command>();
+        let mut rt = runtime_with_worker(&path, events.clone(), worker_tx);
+        rt.save_macro_and_assign(
+            MacroDraft {
+                id: String::new(),
+                name: "Clicker".into(),
+                mode: MacroMode::Once,
+                steps: vec![MacroStep::Key {
+                    binding: KeyboardBinding::new(KeyModifiers::NONE, Key::B),
+                    delay_ms: 10,
+                }],
+                sequence: None,
+            },
+            10,
+            0,
+        );
+        let saved = load_library(&path).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].id, "macro-1");
+        assert_eq!(saved[0].name, "Clicker");
+        match worker_rx.try_recv() {
+            Ok(Command::AssignAction {
+                button,
+                layer,
+                token,
+            }) => {
+                assert_eq!((button, layer, token.as_str()), (10, 0, "macro:macro-1"));
+            }
+            other => panic!("expected assign command, got {other:?}"),
+        }
+        let saved_toasts: Vec<String> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|event| match event {
+                MacroEvent::Toast { message, error: false } => Some(message.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(saved_toasts.is_empty(), "combined flow leaves toast to worker: {saved_toasts:?}");
+
+        rt.save_macro_and_assign(
+            MacroDraft {
+                id: "macro-1".into(),
+                name: "Clicker renamed".into(),
+                mode: MacroMode::Once,
+                steps: vec![MacroStep::Key {
+                    binding: KeyboardBinding::new(KeyModifiers::NONE, Key::C),
+                    delay_ms: 20,
+                }],
+                sequence: None,
+            },
+            5,
+            1,
+        );
+        let saved = load_library(&path).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].name, "Clicker renamed");
+        match worker_rx.try_recv() {
+            Ok(Command::AssignAction {
+                button,
+                layer,
+                token,
+            }) => {
+                assert_eq!((button, layer, token.as_str()), (5, 1, "macro:macro-1"));
+            }
+            other => panic!("expected assign command, got {other:?}"),
+        }
     }
 
     #[test]

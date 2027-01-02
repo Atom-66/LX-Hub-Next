@@ -199,6 +199,8 @@ export const api = {
 
   listMacros: () => invoke<void>("list_macros"),
   saveMacro: (draft: MacroDraft) => invoke<void>("save_macro", { draft }),
+  saveMacroAndAssign: (draft: MacroDraft, button: number, layer: number) =>
+    invoke<void>("save_macro_and_assign", { draft, button, layer }),
   deleteMacro: (id: string) => invoke<void>("delete_macro", { id }),
   startMacroRecording: (options: RecordOptions) =>
     invoke<void>("start_macro_recording", { options }),

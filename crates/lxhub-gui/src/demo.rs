@@ -1169,6 +1169,7 @@ impl DemoWorker {
             ButtonAction::Macro(id) => Some(id.clone()),
             _ => None,
         };
+        let is_macro_binding = macro_id.is_some();
         let store = MacroBindingStore::load_default();
         let stored_previous = store
             .get(&self.model_id, active, button, layer)
@@ -1228,7 +1229,14 @@ impl DemoWorker {
         self.publish_profiles();
         let snapshot = self.snapshot.clone();
         self.emit(Event::Snapshot(snapshot));
-        self.toast("Button binding saved", false);
+        self.toast(
+            if is_macro_binding {
+                "Assigned and saved"
+            } else {
+                "Button binding saved"
+            },
+            false,
+        );
     }
 
     fn persist_demo_profiles(&self) {

@@ -470,9 +470,16 @@ impl Worker {
                 button,
                 layer,
                 token,
-            } => self.with_session(Some("Button binding saved"), |session| {
-                session.assign_action(button, layer, &token)
-            }),
+            } => {
+                let message = if token.starts_with("macro:") {
+                    "Assigned and saved"
+                } else {
+                    "Button binding saved"
+                };
+                self.with_session(Some(message), |session| {
+                    session.assign_action(button, layer, &token)
+                })
+            }
             Command::AssignKeybind {
                 button,
                 layer,
