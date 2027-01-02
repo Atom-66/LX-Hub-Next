@@ -50,6 +50,13 @@ impl Default for DeviceAcl {
 pub struct UdevRule {
     pub kernel: String,
     pub subsystem: String,
+    /// `KERNELS=="..."` matches (glob patterns along the parent chain).
+    ///
+    /// Bluetooth HID devices sit behind the virtual `uhid` bus where
+    /// `ATTRS{idVendor}` is absent; their HID kernel name carries the vendor
+    /// in `bus:VID:PID` form (e.g. `0005:046D:B025.0001`), matched with
+    /// `*:046D:*`.
+    pub kernels: Vec<String>,
     /// `(key, value)` pairs rendered as `ATTRS{key}==\"value\"` matches.
     pub attrs: Vec<(String, String)>,
     /// `(key, value)` pairs rendered as `ENV{key}==\"value\"` matches.
@@ -69,6 +76,9 @@ impl UdevRule {
             format!("KERNEL==\"{}\"", self.kernel),
             format!("SUBSYSTEM==\"{}\"", self.subsystem),
         ];
+        for value in &self.kernels {
+            parts.push(format!("KERNELS==\"{value}\""));
+        }
         for (key, value) in &self.attrs {
             parts.push(format!("ATTRS{{{key}}}==\"{value}\""));
         }
@@ -127,6 +137,16 @@ pub fn pid_alternation(pids: &[u16]) -> String {
         .join("|")
 }
 
+/// Bluetooth HID kernel-name pattern for a vendor id.
+///
+/// Bluetooth devices connected through `uhid` have no USB sysfs parent, so
+/// `ATTRS{idVendor}` cannot match them. The HID kernel name is
+/// `bus:VID:PID.iface` with an uppercase vendor id, matched vendor-scoped as
+/// `*:046D:*`.
+pub fn bluetooth_kernels_pattern(vendor: u16) -> String {
+    format!("*:{vendor:04X}:*")
+}
+
 /// Builds the rule set for the given devices: hidraw rules per supported
 /// vendor plus optional mouse event and uinput rules for software macros.
 ///
@@ -145,7 +165,24 @@ pub fn collect_rules(_acl: &DeviceAcl, devices: &[MouseDescriptor]) -> Vec<UdevR
         rules.push(UdevRule {
             kernel: "hidraw*".to_string(),
             subsystem: "hidraw".to_string(),
+            kernels: Vec::new(),
             attrs: attrs.clone(),
+            env: Vec::new(),
+            owner: None,
+            group: None,
+            mode: None,
+            tags: vec!["uaccess".to_string()],
+            options: Vec::new(),
+        });
+        let bluetooth = bluetooth_kernels_pattern(vendor);
+        // Bluetooth HID (uhid virtual bus): no USB parent, so match the HID
+        // kernel name vendor field instead of ATTRS{idVendor}. Without this the
+        // node stays root:input and the app gets PermissionDenied without root.
+        rules.push(UdevRule {
+            kernel: "hidraw*".to_string(),
+            subsystem: "hidraw".to_string(),
+            kernels: vec![bluetooth.clone()],
+            attrs: Vec::new(),
             env: Vec::new(),
             owner: None,
             group: None,
@@ -160,6 +197,7 @@ pub fn collect_rules(_acl: &DeviceAcl, devices: &[MouseDescriptor]) -> Vec<UdevR
         rules.push(UdevRule {
             kernel: "event*".to_string(),
             subsystem: "input".to_string(),
+            kernels: Vec::new(),
             attrs: input_attrs.clone(),
             env: vec![("ID_INPUT_MOUSE".to_string(), "1".to_string())],
             owner: None,
@@ -175,7 +213,35 @@ pub fn collect_rules(_acl: &DeviceAcl, devices: &[MouseDescriptor]) -> Vec<UdevR
         rules.push(UdevRule {
             kernel: "event*".to_string(),
             subsystem: "input".to_string(),
+            kernels: Vec::new(),
             attrs: input_attrs,
+            env: vec![("ID_INPUT_KEYBOARD".to_string(), "1".to_string())],
+            owner: None,
+            group: None,
+            mode: None,
+            tags: vec!["uaccess".to_string()],
+            options: Vec::new(),
+        });
+        // Bluetooth event* nodes hang off the uhid virtual bus (no seat), so
+        // logind never tags them; grant uaccess to the mouse pointer node and
+        // to the keyboard/consumer node carrying macro trigger markers.
+        rules.push(UdevRule {
+            kernel: "event*".to_string(),
+            subsystem: "input".to_string(),
+            kernels: vec![bluetooth.clone()],
+            attrs: Vec::new(),
+            env: vec![("ID_INPUT_MOUSE".to_string(), "1".to_string())],
+            owner: None,
+            group: None,
+            mode: None,
+            tags: vec!["uaccess".to_string()],
+            options: Vec::new(),
+        });
+        rules.push(UdevRule {
+            kernel: "event*".to_string(),
+            subsystem: "input".to_string(),
+            kernels: vec![bluetooth],
+            attrs: Vec::new(),
             env: vec![("ID_INPUT_KEYBOARD".to_string(), "1".to_string())],
             owner: None,
             group: None,
@@ -190,6 +256,7 @@ pub fn collect_rules(_acl: &DeviceAcl, devices: &[MouseDescriptor]) -> Vec<UdevR
     rules.push(UdevRule {
         kernel: "uinput".to_string(),
         subsystem: "misc".to_string(),
+        kernels: Vec::new(),
         attrs: Vec::new(),
         env: Vec::new(),
         owner: None,
@@ -209,6 +276,8 @@ pub fn render_rules(acl: &DeviceAcl, devices: &[MouseDescriptor]) -> String {
     out.push_str("# hidraw is required for all HID++ features; event*/uinput are optional software-macro support.\n");
     out.push_str("# Grants active-seat uaccess only (systemd-logind); no input group membership is required.\n");
     out.push_str("# Scoped strictly to the supported vendor/product ids from devices/*.toml.\n");
+    out.push_str("# USB matches ATTRS{idVendor}/idProduct; Bluetooth (uhid bus, no USB parent) matches\n");
+    out.push_str("# the HID kernel name vendor field KERNELS==\"*:046D:*\" (vendor-scoped).\n");
     for rule in collect_rules(acl, devices) {
         out.push_str(&rule.render());
         out.push('\n');
@@ -283,11 +352,12 @@ mod tests {
         ];
         let acl = DeviceAcl::new("atom", "input");
         let rules = collect_rules(&acl, &devices);
-        assert_eq!(rules.len(), 4);
+        assert_eq!(rules.len(), 7);
 
         let hidraw = &rules[0];
         assert_eq!(hidraw.kernel, "hidraw*");
         assert_eq!(hidraw.subsystem, "hidraw");
+        assert!(hidraw.kernels.is_empty());
         assert_eq!(
             hidraw.attrs,
             vec![
@@ -300,9 +370,21 @@ mod tests {
         assert!(hidraw.mode.is_none());
         assert_eq!(hidraw.tags, vec!["uaccess".to_string()]);
 
-        let input = &rules[1];
+        // Bluetooth variants: vendor-scoped KERNELS match (uhid has no USB
+        // parent), still uaccess only and no GROUP/MODE/OWNER assignment.
+        let bluetooth = ["*:046D:*".to_string()];
+        let bt_hidraw = &rules[1];
+        assert_eq!(bt_hidraw.kernel, "hidraw*");
+        assert_eq!(bt_hidraw.subsystem, "hidraw");
+        assert_eq!(bt_hidraw.kernels, bluetooth);
+        assert!(bt_hidraw.attrs.is_empty());
+        assert!(bt_hidraw.group.is_none());
+        assert_eq!(bt_hidraw.tags, vec!["uaccess".to_string()]);
+
+        let input = &rules[2];
         assert_eq!(input.kernel, "event*");
         assert_eq!(input.subsystem, "input");
+        assert!(input.kernels.is_empty());
         assert_eq!(
             input.attrs,
             vec![
@@ -317,9 +399,10 @@ mod tests {
         assert!(input.group.is_none());
         assert_eq!(input.tags, vec!["uaccess".to_string()]);
 
-        let keyboard = &rules[2];
+        let keyboard = &rules[3];
         assert_eq!(keyboard.kernel, "event*");
         assert_eq!(keyboard.subsystem, "input");
+        assert!(keyboard.kernels.is_empty());
         assert_eq!(keyboard.attrs, input.attrs);
         assert_eq!(
             keyboard.env,
@@ -328,7 +411,31 @@ mod tests {
         assert!(keyboard.group.is_none());
         assert_eq!(keyboard.tags, vec!["uaccess".to_string()]);
 
-        let uinput = &rules[3];
+        let bt_mouse = &rules[4];
+        assert_eq!(bt_mouse.kernel, "event*");
+        assert_eq!(bt_mouse.subsystem, "input");
+        assert_eq!(bt_mouse.kernels, bluetooth);
+        assert!(bt_mouse.attrs.is_empty());
+        assert_eq!(
+            bt_mouse.env,
+            vec![("ID_INPUT_MOUSE".to_string(), "1".to_string())]
+        );
+        assert!(bt_mouse.group.is_none());
+        assert_eq!(bt_mouse.tags, vec!["uaccess".to_string()]);
+
+        let bt_keyboard = &rules[5];
+        assert_eq!(bt_keyboard.kernel, "event*");
+        assert_eq!(bt_keyboard.subsystem, "input");
+        assert_eq!(bt_keyboard.kernels, bluetooth);
+        assert!(bt_keyboard.attrs.is_empty());
+        assert_eq!(
+            bt_keyboard.env,
+            vec![("ID_INPUT_KEYBOARD".to_string(), "1".to_string())]
+        );
+        assert!(bt_keyboard.group.is_none());
+        assert_eq!(bt_keyboard.tags, vec!["uaccess".to_string()]);
+
+        let uinput = &rules[6];
         assert_eq!(uinput.kernel, "uinput");
         assert_eq!(uinput.subsystem, "misc");
         assert!(uinput.attrs.is_empty());
@@ -349,6 +456,21 @@ mod tests {
             "KERNEL==\"event*\", SUBSYSTEM==\"input\", ATTRS{id/vendor}==\"046d\", \
              ATTRS{id/product}==\"c099|c539|c548\", ENV{ID_INPUT_KEYBOARD}==\"1\", TAG+=\"uaccess\""
         ));
+        for (kernel, env) in [
+            ("hidraw*", None),
+            ("event*", Some("ID_INPUT_MOUSE")),
+            ("event*", Some("ID_INPUT_KEYBOARD")),
+        ] {
+            let mut line = format!(
+                "KERNEL==\"{kernel}\", SUBSYSTEM==\"{}\", KERNELS==\"*:046D:*\"",
+                if kernel == "hidraw*" { "hidraw" } else { "input" }
+            );
+            if let Some(env) = env {
+                line.push_str(&format!(", ENV{{{env}}}==\"1\""));
+            }
+            line.push_str(", TAG+=\"uaccess\"");
+            assert!(text.contains(&line), "missing Bluetooth rule: {line}");
+        }
         assert!(text.contains(
             "KERNEL==\"uinput\", SUBSYSTEM==\"misc\", TAG+=\"uaccess\", OPTIONS+=\"static_node=uinput\""
         ));
@@ -359,6 +481,8 @@ mod tests {
         assert!(!text.contains("KERNEL==\"hidraw*\", SUBSYSTEM==\"hidraw\", TAG+=\"uaccess\""));
         assert!(!text.contains("KERNEL==\"event*\", SUBSYSTEM==\"input\", ENV{ID_INPUT_MOUSE}==\"1\", TAG+=\"uaccess\""));
         assert!(!text.contains("KERNEL==\"event*\", SUBSYSTEM==\"input\", ENV{ID_INPUT_KEYBOARD}==\"1\", TAG+=\"uaccess\""));
+        // Bluetooth rules are vendor-scoped only: no pattern for another vendor.
+        assert_eq!(bluetooth_kernels_pattern(0x046d), "*:046D:*");
     }
 
     #[test]
@@ -380,6 +504,7 @@ mod tests {
         assert_eq!(path.file_name().unwrap(), RULES_FILENAME);
         let written = fs::read_to_string(&path).unwrap();
         assert!(written.contains("ATTRS{idProduct}==\"c548\""));
+        assert!(written.contains("KERNELS==\"*:046D:*\""));
         let _ = fs::remove_dir_all(&dir);
     }
 }

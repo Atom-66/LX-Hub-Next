@@ -168,9 +168,9 @@ curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall
 curl -fsSL https://lxhub.atomcode.pl/install.sh | bash -s -- --uninstall --purge
 
 # Manual package links (verified by SHA256SUMS.txt and its Ed25519 signature)
-sudo apt install ./LX-Hub-Next_0.16.2_amd64.deb
-sudo dnf install ./LX-Hub-Next-0.16.2-1.x86_64.rpm
-chmod +x LX-Hub-Next_0.16.2_amd64.AppImage && ./LX-Hub-Next_0.16.2_amd64.AppImage
+sudo apt install ./LX-Hub-Next_0.17.0_amd64.deb
+sudo dnf install ./LX-Hub-Next-0.17.0-1.x86_64.rpm
+chmod +x LX-Hub-Next_0.17.0_amd64.AppImage && ./LX-Hub-Next_0.17.0_amd64.AppImage
 ```
 
 The public installer script is readable before running at
@@ -243,14 +243,39 @@ grants the active-seat user (systemd-logind `uaccess`) access to Logitech
 `hidraw*` nodes scoped to the VID/PIDs declared across `devices/**/*.toml`;
 there is **no `input` group requirement and no manual `usermod` command**.
 
+Both transports are covered. USB / receiver nodes match
+`ATTRS{idVendor}`/`ATTRS{idProduct}` (supported PIDs only). Bluetooth HID
+devices attach through the `uhid` virtual bus, which has no USB parent
+(`ATTRS{idVendor}` is absent) and belongs to no logind seat, so the rule also
+matches their HID kernel name vendor field with `KERNELS=="*:046D:*"` for
+`hidraw*` and `event*`. Without those Bluetooth rules a Logitech mouse paired
+over Bluetooth stays `root:input` and the app gets `Permission denied` unless
+run as root.
+
 The rule also includes optional `event*` (`ID_INPUT_MOUSE` for the mouse node
 and `ID_INPUT_KEYBOARD` for the keyboard/consumer collection where G-series
 mice emit onboard keyboard bindings and macro trigger markers) and `uinput`
-(`OPTIONS+="static_node=uinput"`) `uaccess` permissions for software macros.
-LX-Hub-Next probes and starts that evdev/uinput listener **only on demand**
-when recording, Button Spy, macro trigger playback or a macro test is
-requested; normal app startup, settings changes, DPI/RGB and HID++ button
-assignments never open `/dev/input/event*` or `/dev/uinput`.
+(`OPTIONS+="static_node=uinput"`) `uaccess` permissions for software macros,
+in both USB and Bluetooth variants. LX-Hub-Next probes and starts that
+evdev/uinput listener **only on demand** when recording, Button Spy, macro
+trigger playback or a macro test is requested; normal app startup, settings
+changes, DPI/RGB and HID++ button assignments never open `/dev/input/event*`
+or `/dev/uinput`.
+
+### Suspend, resume and hotplug
+
+The worker listens for systemd-logind `PrepareForSleep(false)` on the system
+D-Bus and independently detects a wall-clock gap against the monotonic clock,
+so wake-ups are handled even without a logind signal. After resume it closes
+and reopens the active HID++ session (USB, receiver slot or Bluetooth), reloads
+the snapshot and battery, re-applies the saved per-zone lighting and asks the
+automation runtime to resend live lighting frames and profile rules. A timeout
+or I/O error on an active session (for example after a Bluetooth drop or a
+receiver slot reset) triggers the same close → reopen → retry path instead of
+leaving a dead handle until restart. A udev netlink monitor wakes device
+discovery early (debounced) on HID/input add/remove events and receiver slot
+changes without duplicating sessions; the regular 2 s discovery poll stays as
+the fallback when logind or kernel uevents are unavailable.
 
 The udev rule is installed automatically by the `.deb`/`.rpm` packages, the
 Arch binary package (`PKGBUILD` extracts it from the release `.deb`), the AUR

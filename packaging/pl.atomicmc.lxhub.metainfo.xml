@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.17.0" date="2027-01-02">
+      <description>
+        <p>Adds Bluetooth uaccess coverage to the generated udev rules: Logitech HID devices paired over Bluetooth (uhid virtual bus, no USB parent and no logind seat) are matched by the vendor-scoped HID kernel name KERNELS=="*:046D:*" for hidraw* and for the event* mouse and keyboard/consumer nodes, still without input group membership. Adds suspend/resume recovery: the worker listens for systemd-logind PrepareForSleep(false) and detects wall-clock gaps, then closes and reopens the active HID++ session, refreshes the snapshot and battery, re-applies saved lighting and automation state. Timeout or I/O errors on an active session trigger the same reopen-and-retry path. A udev netlink hotplug monitor wakes discovery early while the 2 s polling scan remains the fallback.</p>
+      </description>
+    </release>
     <release version="0.16.2" date="2027-01-02">
       <description>
         <p>Fixes the roughly 2x DPI jump after assigning a macro or binding on Logitech G502 X: binding writes keep the profile default DPI slot untouched and re-select the live 0-based DPI slot after the onboard reload, with sensor read-back verification and a fallback that identifies the active slot from the live sensor DPI when getCurrentDpiIndex is unavailable. The 0x2201 setSensorDpi write now uses the long report required by wired G502 X firmware. HID++ wire logging can be enabled with RUST_LOG=debug, and inaccurate third-party source-code attributions were removed from NOTICE.md and source headers.</p>

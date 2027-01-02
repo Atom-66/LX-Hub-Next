@@ -231,6 +231,7 @@ jobs:
           test -f "$APP_DIR/squashfs-root/lxhub-gui.desktop"
           test -f "$APP_DIR/squashfs-root/usr/lib/udev/rules.d/70-lx-hub.rules"
           grep -q 'TAG+="uaccess"' "$APP_DIR/squashfs-root/usr/lib/udev/rules.d/70-lx-hub.rules"
+          grep -q 'KERNELS=="\*:046D:\*"' "$APP_DIR/squashfs-root/usr/lib/udev/rules.d/70-lx-hub.rules"
           ! grep -q 'GROUP="input"' "$APP_DIR/squashfs-root/usr/lib/udev/rules.d/70-lx-hub.rules"
           test ! -e "$APP_DIR/squashfs-root/LX-Hub-Next.desktop"
           test ! -e "$APP_DIR/squashfs-root/pl.atomicmc.lxhub.desktop"
@@ -255,6 +256,7 @@ jobs:
           DEB_RULES="$DEB_DIR/usr/lib/udev/rules.d/70-lx-hub.rules"
           grep -q 'TAG+="uaccess"' "$DEB_RULES"
           grep -q 'OPTIONS+="static_node=uinput"' "$DEB_RULES"
+          grep -q 'KERNELS=="\*:046D:\*"' "$DEB_RULES"
           ! grep -q 'GROUP="input"' "$DEB_RULES"
           DEB_CTRL=$(mktemp -d)
           dpkg-deb -e "$DEB" "$DEB_CTRL"
@@ -292,6 +294,7 @@ jobs:
           RPM_RULES="$RPM_DIR/usr/lib/udev/rules.d/70-lx-hub.rules"
           grep -q 'TAG+="uaccess"' "$RPM_RULES"
           grep -q 'OPTIONS+="static_node=uinput"' "$RPM_RULES"
+          grep -q 'KERNELS=="\*:046D:\*"' "$RPM_RULES"
           ! grep -q 'GROUP="input"' "$RPM_RULES"
           rpm -qp --scripts "$RPM" | grep -q 'udevadm'
           test -f "$RPM_DIR/usr/share/metainfo/pl.atomicmc.lxhub.metainfo.xml"
@@ -328,6 +331,7 @@ jobs:
               bsdtar -tf "$pkgfile" | grep -qx "usr/bin/lxhub"
               bsdtar -tf "$pkgfile" | grep -qx "usr/lib/udev/rules.d/70-lx-hub.rules"
               bsdtar -xOf "$pkgfile" usr/lib/udev/rules.d/70-lx-hub.rules | grep -q '\''TAG+="uaccess"'\''
+              bsdtar -xOf "$pkgfile" usr/lib/udev/rules.d/70-lx-hub.rules | grep -q '\''KERNELS=="\*:046D:\*"'\''
               ! bsdtar -xOf "$pkgfile" usr/lib/udev/rules.d/70-lx-hub.rules | grep -q '\''GROUP="input"'\''
               cp "$pkgfile" /out/
               chmod 644 /out/*.pkg.tar.zst

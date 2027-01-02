@@ -65,6 +65,68 @@ fn rendered_rules_cover_the_six_audio_pids() {
     ));
     assert!(!text.contains("GROUP=\"input\""));
     assert!(!text.contains("usermod"));
+    // Bluetooth grammar variants (uhid virtual bus has no USB parent, so the
+    // rules match the HID kernel name vendor field instead of ATTRS{idVendor}).
+    assert!(text.contains(
+        "KERNEL==\"hidraw*\", SUBSYSTEM==\"hidraw\", KERNELS==\"*:046D:*\", TAG+=\"uaccess\""
+    ));
+    assert!(text.contains(
+        "KERNEL==\"event*\", SUBSYSTEM==\"input\", KERNELS==\"*:046D:*\", ENV{ID_INPUT_MOUSE}==\"1\", TAG+=\"uaccess\""
+    ));
+    assert!(text.contains(
+        "KERNEL==\"event*\", SUBSYSTEM==\"input\", KERNELS==\"*:046D:*\", ENV{ID_INPUT_KEYBOARD}==\"1\", TAG+=\"uaccess\""
+    ));
+    let bluetooth_lines = text
+        .lines()
+        .filter(|line| line.starts_with("KERNEL==") && line.contains("KERNELS=="))
+        .collect::<Vec<_>>();
+    assert_eq!(bluetooth_lines.len(), 3, "expected 3 Bluetooth rules");
+    assert!(
+        bluetooth_lines
+            .iter()
+            .all(|line| line.contains("KERNELS==\"*:046D:*\"")),
+        "Bluetooth rules must stay Logitech vendor-scoped"
+    );
+}
+
+#[test]
+fn rendered_rules_only_cover_supported_pids_and_vendors() {
+    let registry = registry();
+    let text = render_rules(&DeviceAcl::default(), registry.devices());
+    let mut supported = std::collections::BTreeSet::new();
+    for device in registry.devices() {
+        for pid in device
+            .usb_pids
+            .iter()
+            .chain(device.wireless_pids.iter())
+            .chain(device.receiver_pids.iter())
+        {
+            supported.insert(format!("{pid:04x}"));
+        }
+    }
+    for line in text.lines().filter(|line| line.contains("ATTRS{idProduct}")) {
+        let list = line
+            .split("ATTRS{idProduct}==\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .expect("idProduct list");
+        for pid in list.split('|') {
+            assert!(supported.contains(pid), "unsupported PID {pid} in {line}");
+        }
+    }
+    for line in text
+        .lines()
+        .filter(|line| line.starts_with("KERNEL==") && line.contains("KERNELS=="))
+    {
+        assert!(line.contains("KERNELS==\"*:046D:*\""), "{line}");
+    }
+    assert_eq!(
+        text.lines()
+            .filter(|line| line.starts_with("KERNEL==") && line.contains("KERNELS=="))
+            .count(),
+        3,
+        "expected USB-side 3 Bluetooth rules (hidraw + mouse event + keyboard event)"
+    );
 }
 
 #[test]

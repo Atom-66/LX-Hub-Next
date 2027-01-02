@@ -2514,3 +2514,151 @@ fn receiver_slot_sessions_address_their_device_index_and_isolate_state() {
     assert_eq!(entries[1].short, "g502x-lightspeed");
     device.close_extra_slave();
 }
+
+/// Worker resume path: a real PTY-backed session is closed and reopened, the
+/// snapshot is republished and persisted RGB lighting is re-applied on the
+/// fresh handle (as after a system suspend/wake).
+#[test]
+fn worker_resume_reopens_pty_session_and_reapplies_saved_lighting() {
+    use crate::messages::Event;
+    use crate::worker::Worker;
+
+    with_lighting_config(|| {
+        let mut state = blank_state(5, false);
+        state.rgb_enabled = true;
+        state.rgb_clusters = 1;
+        state.rgb_effects = vec![1, 10, 3];
+        state.rgb_sw_control = 0x82;
+        state.rgb_sw_events = 0x01;
+        let device = PtyDevice::new(state, 5, false);
+        // Keep the spare PTY slave open so the emulator thread survives the
+        // session being dropped and reopened (like a real hidraw node).
+        let path = device.path.to_str().expect("utf8 pty path").to_string();
+        let events = Arc::new(Mutex::new(Vec::<Event>::new()));
+        let captured = events.clone();
+        let (mut worker, _rx) =
+            Worker::new_test(Box::new(move |event| captured.lock().unwrap().push(event)));
+
+        worker.open_path_test(&path);
+        let snapshot = worker.snapshot_test().expect("session opened");
+        assert_eq!(snapshot.capabilities.rgb_zones, 1);
+        assert_eq!(snapshot.lighting.len(), 1);
+
+        worker.with_session_test(Some("Lighting applied"), |session| {
+            session.apply_lighting(0, 1, (34, 211, 238), 50, 0)
+        });
+        {
+            let st = device.state();
+            assert_eq!(st.rgb_writes.len(), 1, "saved lighting applied once");
+        }
+        let opens_before = device.state().modes_set.len();
+        {
+            let mut st = device.state();
+            st.rgb_writes.clear();
+            st.rgb_sw_writes.clear();
+        }
+        events.lock().unwrap().clear();
+
+        worker.resume_test();
+
+        let snapshot = worker.snapshot_test().expect("session reopened after resume");
+        assert_eq!(
+            worker.active_target_test().map(|(p, _)| p),
+            Some(path.clone()),
+            "active target must track the reopened device"
+        );
+        assert_eq!(snapshot.lighting.len(), 1);
+        assert_eq!(snapshot.lighting[0].setting.effect, 1);
+        assert_eq!(snapshot.lighting[0].setting.brightness, 50);
+        assert_eq!(
+            (
+                snapshot.lighting[0].setting.color.r,
+                snapshot.lighting[0].setting.color.g,
+                snapshot.lighting[0].setting.color.b
+            ),
+            (34, 211, 238)
+        );
+        let st = device.state();
+        assert!(
+            st.modes_set.len() > opens_before,
+            "resume must close and reopen the HID++ session (open sequence {})",
+            st.modes_set.len()
+        );
+        assert!(
+            !st.rgb_writes.is_empty(),
+            "resume reopen must re-apply saved lighting to hardware"
+        );
+        let raw = st.rgb_writes.last().expect("lighting write");
+        assert_eq!(&raw[2..5], &[17, 106, 119], "brightness-scaled saved colour");
+        assert_eq!(raw[0], 0);
+        assert!(
+            !st.rgb_sw_writes.is_empty(),
+            "resume reopen must re-claim RGB software control"
+        );
+        assert!(
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|event| matches!(event, Event::Snapshot(snapshot) if snapshot.lighting.len() == 1)),
+            "resume must publish a refreshed snapshot"
+        );
+    });
+}
+
+/// A timeout on the active session must reopen the handle and retry the
+/// operation once instead of leaving a dead session behind.
+#[test]
+fn worker_transport_timeout_reopens_session_and_retries_operation() {
+    use crate::messages::Event;
+    use crate::worker::Worker;
+
+    with_lighting_config(|| {
+        let state = blank_state(5, false);
+        let device = PtyDevice::new(state, 5, false);
+        let path = device.path.to_str().expect("utf8 pty path").to_string();
+        let events = Arc::new(Mutex::new(Vec::<Event>::new()));
+        let captured = events.clone();
+        let (mut worker, _rx) =
+            Worker::new_test(Box::new(move |event| captured.lock().unwrap().push(event)));
+
+        worker.open_path_test(&path);
+        assert!(worker.snapshot_test().is_some());
+        let opens_before = device.state().modes_set.len();
+        events.lock().unwrap().clear();
+
+        let mut attempts = 0u32;
+        worker.with_session_test(None, |session| {
+            attempts += 1;
+            if attempts == 1 {
+                Err("HID++ request timed out (feature index 1, function 2)".to_string())
+            } else {
+                session.snapshot.current_dpi = 1600;
+                Ok(())
+            }
+        });
+
+        assert_eq!(attempts, 2, "operation must be retried once after reopen");
+        let snapshot = worker
+            .snapshot_test()
+            .expect("reopened session stays active");
+        assert_eq!(snapshot.current_dpi, 1600);
+        assert!(
+            device.state().modes_set.len() > opens_before,
+            "timeout recovery must reopen the HID++ session"
+        );
+        let events = events.lock().unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, Event::Snapshot(snapshot) if snapshot.current_dpi == 1600)),
+            "successful retry must publish the updated snapshot"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, Event::Toast { error: true, .. })),
+            "recovered timeout must not surface an error toast: {events:?}"
+        );
+    });
+}

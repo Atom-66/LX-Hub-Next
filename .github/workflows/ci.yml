@@ -74,6 +74,11 @@ jobs:
           grep -q 'TAG+="uaccess"' udev/70-lx-hub.rules
           grep -q 'OPTIONS+="static_node=uinput"' udev/70-lx-hub.rules
           grep -q 'ENV{ID_INPUT_MOUSE}=="1"' udev/70-lx-hub.rules
+          grep -q 'ENV{ID_INPUT_KEYBOARD}=="1"' udev/70-lx-hub.rules
+          grep -q 'SUBSYSTEM=="hidraw", KERNELS=="\*:046D:\*"' udev/70-lx-hub.rules
+          grep -q 'SUBSYSTEM=="input", KERNELS=="\*:046D:\*", ENV{ID_INPUT_MOUSE}=="1"' udev/70-lx-hub.rules
+          grep -q 'SUBSYSTEM=="input", KERNELS=="\*:046D:\*", ENV{ID_INPUT_KEYBOARD}=="1"' udev/70-lx-hub.rules
+          test "$(grep -c '^KERNEL==.*KERNELS=="\*:046D:\*"' udev/70-lx-hub.rules)" -eq 3
           ! grep -q 'GROUP="input"' udev/70-lx-hub.rules
           ! grep -q 'usermod -aG input' install.sh README.md docs/instalacja.md crates/lxhub-gui/frontend/src/locales/en.ts crates/lxhub-gui/frontend/src/locales/pl.ts
 

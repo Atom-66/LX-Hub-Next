@@ -552,6 +552,9 @@ enum RuntimeMessage {
     UpdateSettings(AutomationSettings),
     Device(DeviceState),
     GsiSummary(GsiSummary),
+    /// System resumed from suspend: republish the current frame and reapply
+    /// the active profile rule even if nothing else changed.
+    Resume,
 }
 
 struct RuntimeWorker {
@@ -691,6 +694,14 @@ impl RuntimeWorker {
                 self.gsi_status.listening = self.gsi.is_some();
                 self.gsi_summary = Some(summary);
                 self.gsi_last = Some(Instant::now());
+            }
+            RuntimeMessage::Resume => {
+                // Firmware lighting/profile state may have been reset while
+                // suspended; force the next tick to resend lighting frames and
+                // re-activate a rule-selected onboard profile.
+                self.last_published = None;
+                self.last_mode = None;
+                self.applied_profile_request = None;
             }
         }
     }
@@ -1177,6 +1188,14 @@ impl AutomationManager {
         }
     }
 
+    /// Tells the automation runtime the system resumed from suspend so it
+    /// resends live lighting and re-applies profile rules on the repaired session.
+    pub fn notify_resume(&self) {
+        if let Some(runtime) = &self.runtime {
+            let _ = runtime.control.send(RuntimeMessage::Resume);
+        }
+    }
+
     /// Stops background automation and joins its threads.
     pub fn stop(&mut self) {
         if self.runtime.is_some() {
@@ -1610,5 +1629,52 @@ mod tests {
         manager.stop();
         let _ = fs::remove_dir_all(&dir);
         panic!("GSI bind failure was not reported");
+    }
+
+    #[test]
+    fn resume_resets_lighting_and_profile_dedup_so_state_is_republished() {
+        let settings = AutomationSettings {
+            enabled: true,
+            live_lighting: LiveLightingMode::Wave,
+            ..AutomationSettings::default()
+        };
+        let (tx_cmd, _rx_cmd) = mpsc::channel();
+        let shared = Arc::new(Mutex::new(AutomationSnapshot::from_settings(
+            &settings, true, None,
+        )));
+        let mailbox = LightingMailbox::default();
+        let (self_tx, _self_rx) = mpsc::channel();
+        let mut worker = RuntimeWorker::new(
+            settings,
+            tx_cmd,
+            shared,
+            mailbox.clone(),
+            self_tx,
+            None,
+        );
+        worker.handle(RuntimeMessage::Device(DeviceState {
+            connected: true,
+            rgb_zones: 1,
+            profile_slots: 1,
+            current_dpi: 800,
+        }));
+        worker.tick(Instant::now());
+        assert!(
+            matches!(mailbox.take(), Some(LightingFrame::On(_))),
+            "live lighting frame must be published for an active mode"
+        );
+        worker.last_published = Some(worker.last_published.clone().unwrap_or_default());
+        worker.applied_profile_request = Some(("rule".into(), 0, true, 1));
+
+        worker.handle(RuntimeMessage::Resume);
+        assert!(worker.last_published.is_none());
+        assert!(worker.last_mode.is_none());
+        assert!(worker.applied_profile_request.is_none());
+
+        worker.tick(Instant::now());
+        assert!(
+            matches!(mailbox.take(), Some(LightingFrame::On(_))),
+            "resume must force live lighting to be re-applied after wake"
+        );
     }
 }

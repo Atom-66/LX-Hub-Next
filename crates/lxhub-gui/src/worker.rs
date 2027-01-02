@@ -36,6 +36,17 @@ pub(crate) const AUDIO_POLL_FALLBACK: Duration = Duration::from_secs(1);
 pub(crate) const AUDIO_EVENT_DEBOUNCE: Duration = Duration::from_millis(80);
 /// Retry delay after the subscriber process ends or cannot be spawned.
 const AUDIO_WATCHER_RETRY: Duration = Duration::from_secs(30);
+/// Coalesces bursts of kernel uevent hotplug hints into one discovery scan.
+const HOTPLUG_DEBOUNCE: Duration = Duration::from_millis(150);
+/// Substrings in session errors that indicate the open HID++ handle went stale
+/// (suspend/resume, Bluetooth drop, receiver slot reset) and should be reopened.
+const TRANSPORT_FAILURE_MARKERS: [&str; 5] = [
+    "timed out",
+    "I/O error",
+    "device is busy",
+    "Connection reset",
+    "Broken pipe",
+];
 
 /// Spawns the worker thread that consumes `rx` until shutdown.
 pub fn spawn_worker(
@@ -76,13 +87,17 @@ pub fn spawn_worker(
         let model = if model == "1" { String::new() } else { model };
         return crate::demo::spawn_worker(rx, emitter, model, macro_tx);
     }
+    // Wake the worker promptly on system resume and device hotplug. Both are
+    // best-effort: failures leave the periodic discovery poll as fallback.
+    let _ = crate::resume::spawn_logind_listener(tx.clone());
+    let _ = crate::hotplug::spawn_udev_monitor(tx.clone());
     std::thread::Builder::new()
         .name("lxhub-hidpp".into())
         .spawn(move || Worker::new(emitter, tx, cancel, macro_tx).run(rx))
         .ok()
 }
 
-struct Worker {
+pub(crate) struct Worker {
     emitter: Emitter,
     registry: Option<DeviceRegistry>,
     session: Option<Session>,
@@ -106,6 +121,11 @@ struct Worker {
     next_retry: Instant,
     retry_delay: Duration,
     last_open_error: Option<String>,
+    /// Path selector and HID++ device index of the active session, kept for
+    /// reopen-after-resume and reopen-after-transport-error.
+    active_target: Option<(String, u8)>,
+    /// Debounced hotplug-triggered discovery deadline.
+    pending_refresh: Option<Instant>,
 }
 
 impl Worker {
@@ -134,6 +154,8 @@ impl Worker {
             next_retry: Instant::now(),
             retry_delay: Duration::from_secs(1),
             last_open_error: None,
+            active_target: None,
+            pending_refresh: None,
         }
     }
 
@@ -155,10 +177,29 @@ impl Worker {
         let mut next_discovery = Instant::now();
         let mut next_battery = Instant::now() + battery_interval;
         let mut next_audio = Instant::now() + AUDIO_POLL_FALLBACK;
+        let mut last_wall = std::time::SystemTime::now();
+        let mut last_mono = Instant::now();
         self.publish_automation();
         loop {
-            let main_deadline = next_discovery.min(next_battery).min(next_audio);
-            match rx.recv_timeout(main_deadline.saturating_duration_since(Instant::now())) {
+            let mut main_deadline = next_discovery.min(next_battery).min(next_audio);
+            if let Some(pending) = self.pending_refresh {
+                main_deadline = main_deadline.min(pending);
+            }
+            let outcome = rx.recv_timeout(main_deadline.saturating_duration_since(Instant::now()));
+            // Suspend detection fallback: CLOCK_MONOTONIC pauses during system
+            // sleep while the wall clock keeps advancing.
+            let mono_elapsed = last_mono.elapsed();
+            let wall_elapsed = last_wall.elapsed().unwrap_or_default();
+            last_wall = std::time::SystemTime::now();
+            last_mono = Instant::now();
+            if crate::resume::clock_gap_detected(wall_elapsed, mono_elapsed) {
+                self.handle_resume();
+                next_discovery = Instant::now() + discovery_interval;
+                next_battery = Instant::now() + battery_interval;
+                next_audio = Instant::now() + self.audio_poll_interval();
+                continue;
+            }
+            match outcome {
                 Err(RecvTimeoutError::Timeout) => {
                     let now = Instant::now();
                     if now >= next_discovery {
@@ -200,6 +241,13 @@ impl Worker {
                     return;
                 }
                 Ok(command) => self.handle(command),
+            }
+            if let Some(deadline) = self.pending_refresh
+                && Instant::now() >= deadline
+            {
+                self.pending_refresh = None;
+                self.refresh_devices(false);
+                next_discovery = Instant::now() + discovery_interval;
             }
             self.sync_macro_triggers();
         }
@@ -666,8 +714,57 @@ impl Worker {
             Command::AutomationActivateProfile { slot } => self.apply_automation_profile(slot),
             Command::AudioEvents => {}
             Command::BuildDiagnostics => self.build_diagnostics(),
+            Command::SystemResumed => self.handle_resume(),
+            Command::DevicesChanged => {
+                // Debounce bursts of uevents from one plug/unplug sequence.
+                self.pending_refresh = Some(Instant::now() + HOTPLUG_DEBOUNCE);
+            }
             Command::Shutdown => {}
         }
+    }
+
+    /// Suspend/wake recovery: close and reopen the active HID++ session (the
+    /// old hidraw handle often times out after sleep), rescan for devices that
+    /// reappeared, refresh the snapshot/battery and re-apply persisted lighting
+    /// and automation state. Reopening runs `init_lighting`, which restores the
+    /// saved zone settings on the fresh handle.
+    fn handle_resume(&mut self) {
+        if let Some((path, device_index)) = self.active_target.clone()
+            && self.session.is_some()
+        {
+            let token = self.cancel.token();
+            self.open_device(&path, device_index, true, token);
+        }
+        // Give a waking/reconnecting device a fast first retry, then rescan.
+        self.retry_delay = Duration::from_secs(1);
+        self.next_retry = Instant::now();
+        self.refresh_devices(false);
+        self.automation.notify_resume();
+        if self.session.is_some() {
+            self.poll_battery();
+            self.sync_automation_device();
+            let snapshot = self
+                .session
+                .as_ref()
+                .map(|session| session.snapshot.clone());
+            if let Some(snapshot) = snapshot {
+                self.emit(Event::Snapshot(snapshot));
+            }
+        }
+        self.publish_automation();
+        self.apply_automation_frame();
+        self.sync_macro_triggers();
+    }
+
+    /// Reopens the currently targeted device after a transport failure or
+    /// resume. Returns `true` when a fresh session is open.
+    fn reopen_active_session(&mut self, quiet: bool) -> bool {
+        let Some((path, device_index)) = self.active_target.clone() else {
+            return false;
+        };
+        let token = self.cancel.token();
+        self.open_device(&path, device_index, quiet, token);
+        self.session.is_some()
     }
 
     fn publish_automation(&self) {
@@ -791,19 +888,35 @@ impl Worker {
         }
     }
 
-    fn with_session<F>(&mut self, success: Option<&str>, operation: F)
+    fn with_session<F>(&mut self, success: Option<&str>, mut operation: F)
     where
-        F: FnOnce(&mut Session) -> Result<(), String>,
+        F: FnMut(&mut Session) -> Result<(), String>,
     {
         if self.session.is_none() {
             self.toast("No device connected", true);
             return;
         }
         self.emit(Event::Busy(true));
-        let result = {
+        let mut result = {
             let session = self.session.as_mut().expect("checked above");
             operation(session).map(|()| session.snapshot.clone())
         };
+        let mut reopen_failed = false;
+        // A timed-out or I/O-failed handle (after suspend, a Bluetooth drop or
+        // receiver slot reset) is usually dead at the old fd even when the node
+        // path is unchanged: reopen the session and retry the operation once.
+        if let Err(err) = &result
+            && is_transport_failure(err)
+        {
+            if self.reopen_active_session(true) {
+                result = {
+                    let session = self.session.as_mut().expect("reopened above");
+                    operation(session).map(|()| session.snapshot.clone())
+                };
+            } else {
+                reopen_failed = true;
+            }
+        }
         match result {
             Ok(snapshot) => {
                 self.sync_automation_device();
@@ -833,7 +946,7 @@ impl Worker {
                         };
                         self.toast(message, true);
                     }
-                } else if !cancelled {
+                } else if !cancelled && !reopen_failed {
                     self.toast(err, true);
                 }
             }
@@ -934,6 +1047,21 @@ impl Worker {
         }
         self.emit(Event::Busy(false));
     }
+}
+
+/// `true` for paths that sysfs discovery is authoritative for. A PTY-backed
+/// test session (`/dev/pts/N`) never appears in `/sys/class/hidraw`, so
+/// discovery must not treat it as unplugged.
+fn is_discovered_transport_path(path: &str) -> bool {
+    path.starts_with("/dev/hidraw") || path.starts_with("receiver:")
+}
+
+/// Returns `true` when a session error string looks like a stale transport
+/// handle (timeout / I/O / busy) that a reopen can recover from.
+pub(crate) fn is_transport_failure(error: &str) -> bool {
+    TRANSPORT_FAILURE_MARKERS
+        .iter()
+        .any(|marker| error.contains(marker))
 }
 
 /// Filters and orders discovered hidraw nodes for the device switcher.
@@ -1118,13 +1246,15 @@ impl Worker {
         );
         let changed = self.last_devices.as_ref() != Some(&entries);
 
-        if self
-            .session
-            .as_ref()
-            .is_some_and(|s| !entries.iter().any(|e| e.path == s.snapshot.path))
-        {
+        // Synthetic test transports (PTY emulators) are not part of sysfs
+        // discovery; only real hidraw/receiver paths can be reported missing.
+        if self.session.as_ref().is_some_and(|s| {
+            is_discovered_transport_path(&s.snapshot.path)
+                && !entries.iter().any(|e| e.path == s.snapshot.path)
+        }) {
             self.park_session_audio();
             self.session = None;
+            self.active_target = None;
             self.sync_automation_device();
             self.emit(Event::Disconnected);
         }
@@ -1296,6 +1426,7 @@ impl Worker {
                 let name = snapshot.device_name.clone();
                 let has_audio = session.audio.is_some();
                 self.session = Some(session);
+                self.active_target = Some((path.to_string(), device_index));
                 if has_audio {
                     self.sync_audio_watcher();
                 }
@@ -1314,6 +1445,7 @@ impl Worker {
                     self.background_audio.insert(path.to_string(), audio);
                 }
                 self.session = None;
+                self.active_target = None;
                 if err.cancelled {
                     // Superseded by a newer device selection: stay quiet and
                     // let the queued SelectDevice command open the new device.
@@ -1422,6 +1554,47 @@ impl Worker {
         };
         let report = build_report(&input);
         self.emit(Event::Diagnostics(report));
+    }
+}
+
+#[cfg(test)]
+impl Worker {
+    /// Test constructor with a live command channel so emitted internal
+    /// commands can be observed and `cmd_tx` sends do not fail.
+    pub(crate) fn new_test(emitter: Emitter) -> (Self, Receiver<Command>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        (
+            Self::new(emitter, tx, CancelSignal::new(), None),
+            rx,
+        )
+    }
+
+    pub(crate) fn open_path_test(&mut self, path: &str) {
+        let token = self.cancel.token();
+        self.open_device(path, DEVICE_INDEX_DIRECT, true, token);
+    }
+
+    pub(crate) fn with_session_test<F>(&mut self, success: Option<&str>, operation: F)
+    where
+        F: FnMut(&mut Session) -> Result<(), String>,
+    {
+        self.with_session(success, operation);
+    }
+
+    pub(crate) fn resume_test(&mut self) {
+        self.handle_resume();
+    }
+
+    pub(crate) fn snapshot_test(&self) -> Option<crate::messages::DeviceSnapshot> {
+        self.session.as_ref().map(|session| session.snapshot.clone())
+    }
+
+    pub(crate) fn active_target_test(&self) -> Option<(String, u8)> {
+        self.active_target.clone()
+    }
+
+    pub(crate) fn pending_refresh_test(&self) -> Option<Instant> {
+        self.pending_refresh
     }
 }
 
@@ -1846,5 +2019,73 @@ mod tests {
             "stale selection must not tear down the active session"
         );
         assert!(events.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn transport_failure_detection_matches_stale_handle_errors() {
+        assert!(is_transport_failure(
+            "HID++ request timed out (feature index 1, function 2)"
+        ));
+        assert!(is_transport_failure("timed out waiting for a HID++ reply"));
+        assert!(is_transport_failure("I/O error: Connection reset by peer"));
+        assert!(is_transport_failure("device is busy"));
+        assert!(is_transport_failure("Broken pipe"));
+        assert!(!is_transport_failure(
+            "HID++ error 0x08 for feature index 2 function 1"
+        ));
+        assert!(!is_transport_failure("unknown action 'nope'"));
+        assert!(!is_transport_failure("Permission denied opening /dev/hidraw0"));
+    }
+
+    #[test]
+    fn missing_active_selector_disconnects_once_and_does_not_duplicate() {
+        use std::sync::{Arc, Mutex};
+        let events = Arc::new(Mutex::new(Vec::<Event>::new()));
+        let captured = events.clone();
+        let (mut worker, _rx) = Worker::new_test(Box::new(move |event| {
+            captured.lock().unwrap().push(event)
+        }));
+        let selector = "receiver:/dev/lxhub-missing-receiver:2";
+        worker.session = Some(session_with(selector, None));
+        worker.active_target = Some((selector.to_string(), 2));
+
+        // First scan sees the receiver slot gone: drop the session once.
+        worker.refresh_devices(false);
+        assert!(worker.session.is_none());
+        assert!(worker.active_target.is_none());
+        let disconnects = events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| matches!(event, Event::Disconnected))
+            .count();
+        assert_eq!(disconnects, 1, "removal must disconnect exactly once");
+
+        // Repeated scans (polling ticks and debounced hotplug refresh) must not
+        // emit duplicate disconnect/device events for the same state.
+        worker.refresh_devices(false);
+        worker.refresh_devices(false);
+        let events = events.lock().unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, Event::Disconnected))
+                .count(),
+            1,
+            "repeated refresh must not duplicate removal handling"
+        );
+    }
+
+    #[test]
+    fn hotplug_hint_sets_a_debounced_refresh_deadline() {
+        let (mut worker, _rx) = Worker::new_test(Box::new(|_| {}));
+        assert!(worker.pending_refresh_test().is_none());
+        let before = Instant::now();
+        worker.handle(Command::DevicesChanged);
+        let deadline = worker
+            .pending_refresh_test()
+            .expect("hotplug hint schedules a refresh");
+        assert!(deadline >= before + HOTPLUG_DEBOUNCE);
+        assert!(deadline <= Instant::now() + HOTPLUG_DEBOUNCE);
     }
 }

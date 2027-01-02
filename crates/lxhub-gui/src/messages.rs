@@ -176,6 +176,12 @@ pub enum Command {
     RestoreDeletedMacroBindings {
         entries: Vec<crate::macro_bindings::MacroBindingEntry>,
     },
+    /// Internal: the system resumed from suspend (logind `PrepareForSleep(false)`
+    /// or a detected wall-clock gap); reopen the active session and restore state.
+    SystemResumed,
+    /// Internal: the udev hotplug monitor saw a HID/input device event; rescan
+    /// after a short debounce (the 2 s polling loop remains the fallback).
+    DevicesChanged,
     /// Stop the worker loop.
     Shutdown,
 }

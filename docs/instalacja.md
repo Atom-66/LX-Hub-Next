@@ -56,6 +56,32 @@ Reguła jest dostarczana automatycznie przez `.deb`/`.rpm`, pakiet Arch
 (`PKGBUILD`), AUR (`PKGBUILD`), `scripts/install-garuda.sh` oraz `install.sh`
 (również dla fallbacku AppImage), a skrypty pakietu przeładowują udev.
 
+Reguła obejmuje oba połączenia. Węzły USB/odbiorników dopasowują
+`ATTRS{idVendor}`/`ATTRS{idProduct}` (wyłącznie wspierane PID). Mysz Logitech
+po Bluetooth wisi na wirtualnej magistrali `uhid` — bez rodzica USB (brak
+`ATTRS{idVendor}`) i bez przypisania do seat'a systemd-logind — dlatego reguła
+dodatkowo dopasowuje pole vendora w nazwie kernela HID (`KERNELS=="*:046D:*"`)
+dla `hidraw*` oraz `event*`. Bez tego wariantu Bluetooth urządzenie zostaje
+`root:input`, a aplikacja dostaje `Permission denied`, gdy nie działa jako root.
+Wpisy `event*` i `uinput` dla makr software'owych również mają wariant USB i
+Bluetooth.
+
+### Bluetooth, suspend i hotplug
+
+Po wybudzeniu systemu worker nasłuchuje sygnału `PrepareForSleep(false)` z
+systemd-logind (systemowy D-Bus) oraz niezależnie wykrywa przerwę zegara
+ściennego względem zegara monotonicznego, więc powrót działa także bez logind.
+Po wybudzeniu aplikacja zamyka i ponownie otwiera aktywną sesję HID++ (USB,
+slot odbiornika lub Bluetooth), odświeża snapshot i baterię, ponownie stosuje
+zapisane ustawienia podświetlenia stref oraz wymusza ponowne wysłanie świateł
+i reguł profili z automatyki. Timeout lub błąd I/O na aktywnej sesji (np. po
+zerwaniu Bluetooth albo resecie slotu odbiornika) wyzwala tę samą ścieżkę
+zamknij → otwórz ponownie → ponów operację, zamiast zostawiać martwy uchwyt do
+restartu. Monitor udev (netlink) przyspiesza wykrywanie dodania/usunięcia
+urządzenia i zmian slotów odbiornika (z debounce), bez duplikowania sesji;
+dotychczasowy polling discovery co 2 s pozostaje fallbackiem, gdy logind lub
+zdarzenia kernela są niedostępne.
+
 Makr nie da się zapisać w pamięci onboard myszy, dlatego LX-Hub-Next trzyma
 bibliotekę (`~/.config/lx-hub/macros.json`) i przypisania klawiszy
 (`~/.config/lx-hub/macro-bindings.json`) lokalnie, a w profilu urządzenia zapisuje

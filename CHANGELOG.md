@@ -6,6 +6,42 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.17.0] - 2027-01-02
+
+### Added
+
+- **Bluetooth udev rules** — `udev/70-lx-hub.rules` now covers Logitech HID
+  devices paired over Bluetooth in addition to USB/receivers. Bluetooth HID
+  nodes attach through the `uhid` virtual bus (no USB parent, no logind seat),
+  so the generated rules match the vendor-scoped HID kernel name
+  `KERNELS=="*:046D:*"` for `hidraw*` and `event*` (mouse `ID_INPUT_MOUSE` and
+  the keyboard/consumer collection `ID_INPUT_KEYBOARD` used for macro trigger
+  markers). Permissions remain active-seat `uaccess` only — no `GROUP="input"`
+  and no `usermod`. Regenerated via `gen_udev`; parity, CI and package checks
+  assert the Bluetooth entries.
+- **Suspend/resume recovery** — the worker listens for logind
+  `PrepareForSleep(false)` on the system bus (zbus) and independently detects
+  wall-clock vs monotonic clock gaps after wake. On resume it closes and reopens
+  the active HID++ session (USB, receiver slot or Bluetooth), refreshes the
+  snapshot and battery, re-applies saved per-zone lighting via `init_lighting`
+  and forces the automation runtime to resend live lighting frames and profile
+  rules. No more permanent "HID timeout" requiring an app restart.
+- **Reopen on transport errors** — a timeout, I/O error or busy handle during a
+  session operation now closes the session, reopens the same device and retries
+  the operation once before reporting failure.
+- **Udev hotplug wake-up** — a `NETLINK_KOBJECT_UEVENT` monitor wakes discovery
+  promptly on HID/input add/remove events and receiver slot changes (debounced
+  150 ms), without duplicating sessions; the regular 2 s discovery poll stays as
+  the fallback when logind or kernel uevents are unavailable.
+
+### Tests
+
+- udev generator/parity tests for the three Bluetooth rules and PID/vendor
+  scoping; isolated private-`dbus-daemon` logind signal test; clock-gap and
+  signal mapping unit tests; PTY-backed worker resume test verifying reopen,
+  refreshed snapshot and re-applied saved lighting; PTY timeout reopen/retry
+  test; hotplug uevent parsing tests; automation resume republish test.
+
 ## [0.16.2] - 2027-01-02
 
 ### Fixed
