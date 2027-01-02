@@ -7,22 +7,53 @@ use lxhub_hidpp::features::color_led::ColorLedEffects;
 use lxhub_hidpp::features::g_keys::GKey;
 use lxhub_hidpp::features::game_mode::GameMode;
 use lxhub_hidpp::features::m_keys::MKey;
+use lxhub_hidpp::features::per_key_illumination::PerKeyIllumination;
+use lxhub_hidpp::features::per_key_legacy::PerKeyLegacy;
 use lxhub_hidpp::features::rgb_effects::RgbEffects;
 use lxhub_hidpp::{HidppDevice, HidrawDeviceInfo, HidrawTransport};
 
 use crate::messages::DeviceSnapshot;
-use crate::session::Session;
+use crate::session::{PerKeyMode, Session};
 use crate::session_probe::read_firmware;
 
-/// Feature 0x8081 – PerKeyIllumination (per-key RGB lighting).
-pub(crate) const FEATURE_PER_KEY_ILLUMINATION: u16 = 0x8081;
+/// Feature 0x8081 – PerKeyIllumination (zone-addressed per-key RGB lighting).
+pub(crate) const FEATURE_PER_KEY_ILLUMINATION: u16 = PerKeyIllumination::FEATURE_ID;
+/// Feature 0x8080 – legacy PerKeyLighting (64-byte raw report stream).
+pub(crate) const FEATURE_PER_KEY_LEGACY: u16 = PerKeyLegacy::FEATURE_ID;
+
+/// Resolves which per-key path the device supports and its present zones.
+///
+/// 0x8081 wins when it reports zones; when it reports none (or is absent) but
+/// the device advertises 0x8080, the legacy whole-keyboard path is used and
+/// exposes the synthetic zone `0`.
+pub(crate) fn probe_per_key_mode(
+    device: &mut HidppDevice<HidrawTransport>,
+) -> (PerKeyMode, Vec<u8>) {
+    let has_v2 = device.has_feature(FEATURE_PER_KEY_ILLUMINATION);
+    let has_legacy = device.has_feature(FEATURE_PER_KEY_LEGACY);
+    if has_v2 {
+        let zones = device.per_key_present_zones().unwrap_or_default();
+        if !zones.is_empty() {
+            return (PerKeyMode::V2, zones);
+        }
+        if has_legacy {
+            return (PerKeyMode::Legacy, vec![0]);
+        }
+        return (PerKeyMode::V2, Vec::new());
+    }
+    if has_legacy {
+        return (PerKeyMode::Legacy, vec![0]);
+    }
+    (PerKeyMode::None, Vec::new())
+}
 
 /// Merges live keyboard probes into descriptor-derived capabilities.
 pub(crate) fn probe_keyboard_capabilities(
     device: &mut HidppDevice<HidrawTransport>,
     caps: &mut DeviceCapabilities,
 ) {
-    let has_per_key = device.has_feature(FEATURE_PER_KEY_ILLUMINATION);
+    let has_per_key_v2 = device.has_feature(FEATURE_PER_KEY_ILLUMINATION);
+    let has_per_key_legacy = device.has_feature(FEATURE_PER_KEY_LEGACY);
     let has_game_mode = device.has_feature(GameMode::FEATURE_ID);
     let has_g_keys = device.has_feature(GKey::FEATURE_ID);
     let has_led = device.has_feature(ColorLedEffects::FEATURE_ID);
@@ -55,7 +86,7 @@ pub(crate) fn probe_keyboard_capabilities(
     let keyboard = caps
         .keyboard
         .get_or_insert_with(KeyboardCapabilities::default);
-    keyboard.has_per_key_rgb = has_per_key;
+    keyboard.has_per_key_rgb = has_per_key_v2 || has_per_key_legacy;
     keyboard.has_game_mode = has_game_mode;
     keyboard.g_key_count = g_keys.map(|keys| keys.key_count).unwrap_or(0);
     keyboard.has_backlight = has_backlight;
@@ -162,7 +193,13 @@ pub(crate) fn open_keyboard(
         lighting_info: None,
         lighting_lease: None,
         supported_dpi: Vec::new(),
+        per_key_mode: PerKeyMode::None,
     };
+    if let Some(dev) = session.device.as_mut() {
+        let (mode, zones) = probe_per_key_mode(dev);
+        session.per_key_mode = mode;
+        session.snapshot.per_key_zones = zones;
+    }
     session.init_lighting();
     session
 }

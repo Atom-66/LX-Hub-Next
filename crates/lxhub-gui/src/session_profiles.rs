@@ -481,6 +481,7 @@ mod tests {
             lighting_info: None,
             lighting_lease: None,
             supported_dpi: Vec::new(),
+            per_key_mode: crate::session::PerKeyMode::None,
         }
     }
 

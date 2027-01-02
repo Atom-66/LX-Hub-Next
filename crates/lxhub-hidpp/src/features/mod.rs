@@ -14,6 +14,7 @@ pub mod hi_res_wheel;
 pub mod m_keys;
 pub mod onboard;
 pub mod per_key_illumination;
+pub mod per_key_legacy;
 pub mod report_rate;
 pub mod reprog_controls;
 pub mod rgb_effects;
@@ -37,6 +38,7 @@ pub use hi_res_wheel::{HiResWheel, HiResWheelCapabilities, HiResWheelMode};
 pub use m_keys::{MKey, MKeyCapabilities};
 pub use onboard::{CurrentProfile, OnboardOperatingMode, OnboardProfiles, ProfilesDesc};
 pub use per_key_illumination::PerKeyIllumination;
+pub use per_key_legacy::PerKeyLegacy;
 pub use report_rate::{ConnectionType, ExtendedReportRate, ReportRate};
 pub use reprog_controls::{
     ControlCapabilities, ControlRow, ReportingState, ReportingChange, ControlNumber, ReprogControls,

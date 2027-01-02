@@ -493,7 +493,7 @@ fn known_keyboard_pids_resolve_to_keyboards() {
         .copied()
         .unwrap();
     assert!(!kb.supports_game_mode());
-    assert!(!kb.has_per_key_rgb);
+    assert!(kb.has_per_key_rgb, "G213 has the legacy 0x8080 per-key stream");
 }
 
 #[test]

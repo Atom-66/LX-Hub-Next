@@ -324,6 +324,14 @@ impl Transport for HidrawTransport {
         Ok(())
     }
 
+    fn write_raw(&mut self, bytes: &[u8]) -> Result<(), HidppError> {
+        if self.cancelled() {
+            return Err(HidppError::Cancelled);
+        }
+        self.file.write_all(bytes)?;
+        Ok(())
+    }
+
     fn read(&mut self) -> Result<Report, HidppError> {
         // A shared hidraw interface can carry unrelated HID reports (mouse
         // motion, button presses, ...). Keep reading within a single overall

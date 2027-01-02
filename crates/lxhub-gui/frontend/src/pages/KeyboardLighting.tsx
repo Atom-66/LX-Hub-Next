@@ -19,6 +19,12 @@ import type { ZoneSetting } from "../components/lighting";
 import { supportedEffectsFor } from "../components/lighting";
 import { rgbToCss, rgbToHex, scaleBrightness } from "../components/color";
 import {
+  DEFAULT_PER_KEY_COLOR,
+  perKeyColorByZone,
+  perKeyColorFor,
+  resolvePerKeyZone,
+} from "../keyboardLighting";
+import {
   Button,
   Card,
   cn,
@@ -125,10 +131,17 @@ export function KeyboardLighting() {
   const { state, dispatch, callOk } = useApp();
   const { saveActive } = useManualSaveController();
   const { device, ledZone, effect, color, brightness, breathingPeriod } = state;
+  const keyboard = device?.keyboard;
+  const perKeyZones = keyboard?.perKeyZones ?? [];
+  const perKeyZonesKey = perKeyZones.join(",");
+  const perKeyColorsKey = (keyboard?.perKeyColors ?? [])
+    .map((entry) => `${entry.zone}:${entry.color.r},${entry.color.g},${entry.color.b}`)
+    .join(";");
   const [brightnessDraft, setBrightnessDraft] = useState(0);
   const [mode, setMode] = useState<"zone" | "perKey">("zone");
-  const [perKeyId, setPerKeyId] = useState(1);
-  const [perKeyColor, setPerKeyColor] = useState<Rgb>({ r: 34, g: 211, b: 238 });
+  const [perKeyZone, setPerKeyZone] = useState(0);
+  const [perKeyColor, setPerKeyColor] = useState<Rgb>({ ...DEFAULT_PER_KEY_COLOR });
+  const [savedPerKeyColors, setSavedPerKeyColors] = useState<Record<number, Rgb>>({});
   const [savedBrightness, setSavedBrightness] = useState(0);
   const [savedZone, setSavedZone] = useState({
     effect,
@@ -136,13 +149,8 @@ export function KeyboardLighting() {
     brightness,
     period: breathingPeriod,
   });
-  const [savedPerKey, setSavedPerKey] = useState<{ id: number; color: Rgb }>({
-    id: 1,
-    color: { r: 34, g: 211, b: 238 },
-  });
 
   const devicePath = device?.path;
-  const keyboard = device?.keyboard;
   const deviceBrightness = keyboard?.brightness ?? 0;
   useEffect(() => {
     setBrightnessDraft(deviceBrightness);
@@ -155,22 +163,38 @@ export function KeyboardLighting() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [devicePath, ledZone]);
 
+  useEffect(() => {
+    const zones = keyboard?.perKeyZones ?? [];
+    const entries = keyboard?.perKeyColors ?? [];
+    setSavedPerKeyColors(perKeyColorByZone(entries));
+    const zone = resolvePerKeyZone(zones);
+    setPerKeyZone(zone ?? 0);
+    setPerKeyColor(zone === null ? { ...DEFAULT_PER_KEY_COLOR } : perKeyColorFor(entries, zone));
+    // Re-baseline only when the device, its reported zones or saved colours change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [devicePath, perKeyZonesKey, perKeyColorsKey]);
+
   const zoneAvailable = Boolean(device && device.hasRgb && device.rgbZones > 0);
-  const perKeyAvailable = Boolean(keyboard?.hasPerKeyRgb);
+  const perKeySupported = Boolean(keyboard?.hasPerKeyRgb);
+  const perKeyAvailable = perKeySupported && perKeyZones.length > 0;
   const effectiveMode =
-    perKeyAvailable && (mode === "perKey" || !zoneAvailable) ? "perKey" : "zone";
+    perKeySupported && (mode === "perKey" || !zoneAvailable) ? "perKey" : "zone";
   const zoneDirty =
     JSON.stringify({ effect, color, brightness, period: breathingPeriod }) !==
     JSON.stringify(savedZone);
+  const savedPerKeyColor = savedPerKeyColors[perKeyZone] ?? DEFAULT_PER_KEY_COLOR;
   const perKeyDirty =
-    perKeyId !== savedPerKey.id ||
-    rgbToHex(perKeyColor) !== rgbToHex(savedPerKey.color);
+    perKeyAvailable && rgbToHex(perKeyColor) !== rgbToHex(savedPerKeyColor);
   const dirty = brightnessDraft !== savedBrightness || zoneDirty || perKeyDirty;
+
+  const selectPerKeyZone = (zone: number) => {
+    setPerKeyZone(zone);
+    setPerKeyColor({ ...(savedPerKeyColors[zone] ?? DEFAULT_PER_KEY_COLOR) });
+  };
 
   const discard = () => {
     setBrightnessDraft(savedBrightness);
-    setPerKeyId(savedPerKey.id);
-    setPerKeyColor(savedPerKey.color);
+    setPerKeyColor({ ...savedPerKeyColor });
     dispatch({ type: "effect", payload: savedZone.effect });
     dispatch({ type: "color", payload: savedZone.color });
     dispatch({ type: "brightness", payload: savedZone.brightness });
@@ -203,7 +227,7 @@ export function KeyboardLighting() {
       setSavedZone({ effect, color: { ...color }, brightness, period: breathingPeriod });
     }
     if (perKeyDirty && perKeyAvailable) {
-      const id = Math.min(254, Math.max(1, Math.trunc(perKeyId)));
+      const id = perKeyZone;
       if (
         !(await callOk(
           api.setPerKeyColor(id, perKeyColor.r, perKeyColor.g, perKeyColor.b),
@@ -211,8 +235,10 @@ export function KeyboardLighting() {
       ) {
         return false;
       }
-      setPerKeyId(id);
-      setSavedPerKey({ id, color: { ...perKeyColor } });
+      setSavedPerKeyColors((previous) => ({
+        ...previous,
+        [id]: { ...perKeyColor },
+      }));
     }
     return true;
   };
@@ -230,7 +256,11 @@ export function KeyboardLighting() {
           <EmptyState
             icon={<Lightbulb size={22} />}
             title={t("No keyboard lighting")}
-            hint={t("This keyboard does not expose any controllable lighting.")}
+            hint={
+              perKeySupported
+                ? t("This keyboard did not report any per-key zones.")
+                : t("This keyboard does not expose any controllable lighting.")
+            }
           />
         </Stage>
       </Page>
@@ -268,7 +298,7 @@ export function KeyboardLighting() {
 
   const commitBrightness = () => {};
   const apply = () => void saveActive();
-  const applyPerKey = () => void saveActive();
+  const perKeyLegacy = perKeyZones.includes(0);
 
   return (
     <Page>
@@ -278,7 +308,9 @@ export function KeyboardLighting() {
           title={t("Keyboard lighting")}
           subtitle={
             perKeyMode
-              ? t("Static RGB written to one key through HID++ 0x8081.")
+              ? perKeyLegacy
+                ? t("Whole-keyboard color written through HID++ 0x8080.")
+                : t("Static per-key color written through HID++ 0x8081.")
               : t("Backlight brightness and per-zone RGB effects.")
           }
         />
@@ -428,27 +460,30 @@ export function KeyboardLighting() {
             <SectionTitle
               icon={<Lightbulb size={16} />}
               title={t("Per-key RGB")}
-              subtitle={t("Static per-key color written through HID++ 0x8081.")}
+              subtitle={
+                perKeyLegacy
+                  ? t("Older keyboard: whole-keyboard color streamed through HID++ 0x8080.")
+                  : t("Zones reported by the device through HID++ 0x8081.")
+              }
             />
             <label className="flex flex-col gap-1 text-[11px] text-inkMuted">
-              <span>{t("Key ID")}</span>
-              <input
-                type="number"
-                min={1}
-                max={254}
-                step={1}
-                value={perKeyId}
-                aria-label={t("Key ID")}
-                onChange={(event) => {
-                  const next = Number(event.target.value);
-                  if (Number.isFinite(next)) {
-                    setPerKeyId(Math.min(254, Math.max(1, Math.trunc(next))));
-                  }
-                }}
+              <span>{t("Per-key zone")}</span>
+              <select
+                value={perKeyZone}
+                aria-label={t("Per-key zone")}
+                onChange={(event) => selectPerKeyZone(Number(event.target.value))}
                 className="rounded-lg border border-line bg-panel/60 px-3 py-2 font-mono text-sm text-ink outline-none focus:border-accent"
-              />
+              >
+                {perKeyZones.map((zone) => (
+                  <option key={zone} value={zone}>
+                    {zone === 0 ? t("All keys") : t("Key {id}", { id: zone })}
+                  </option>
+                ))}
+              </select>
               <span className="mt-1 text-[11px] leading-relaxed text-inkFaint">
-                {t("LED/zone ID reported by the device (1–254). ID 0 and 255 are reserved.")}
+                {perKeyLegacy
+                  ? t("This keyboard exposes the legacy 0x8080 whole-keyboard path.")
+                  : t("Only zones actually reported by the keyboard are listed.")}
               </span>
             </label>
             <div className="mt-4">
@@ -473,14 +508,6 @@ export function KeyboardLighting() {
                 );
               })}
             </div>
-            <Button
-              variant="primary"
-              className="mt-5 w-full"
-              icon={<Check size={16} />}
-              onClick={applyPerKey}
-            >
-              {t("Apply to key {id}", { id: perKeyId })}
-            </Button>
           </Card>
         ) : null}
       </LeftPanel>

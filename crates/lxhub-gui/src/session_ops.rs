@@ -20,8 +20,10 @@ use lxhub_hidpp::profiles::manage;
 use lxhub_hidpp::{HidppDevice, HidrawTransport};
 
 use crate::actions::token_to_action;
+use crate::lighting_store;
 use crate::macro_bindings::{MacroBindingEntry, MacroBindingStore};
-use crate::session::Session;
+use crate::messages::PerKeyColorState;
+use crate::session::{PerKeyMode, Session};
 use crate::session_probe::profile_name;
 
 /// Live DPI state captured before a profile or binding write.
@@ -1337,13 +1339,47 @@ impl Session {
         {
             return Err("this keyboard has no per-key RGB controller".into());
         }
-        if zone == 0x00 || zone == 0xFF {
+        let legacy = self.per_key_mode == PerKeyMode::Legacy;
+        if (zone == 0x00 || zone == 0xFF) && !(legacy && zone == 0x00) {
             return Err(format!("per-key zone ID 0x{zone:02X} is reserved"));
         }
-        self.hidpp()?
-            .set_per_key_color(zone, r, g, b)
-            .map_err(|err| err.to_string())?;
-        Ok(())
+        match self.per_key_mode {
+            PerKeyMode::None => return Err("this keyboard has no per-key RGB controller".into()),
+            PerKeyMode::V2 => {
+                if !self.snapshot.per_key_zones.contains(&zone) {
+                    return Err(format!(
+                        "per-key zone {zone} is not present on this keyboard"
+                    ));
+                }
+            }
+            PerKeyMode::Legacy => {
+                if zone != 0 {
+                    return Err(
+                        "this keyboard uses legacy HID++ 0x8080, which only supports the whole-keyboard zone"
+                            .into(),
+                    );
+                }
+            }
+        }
+        let color = RgbColor::new(r, g, b);
+        self.apply_per_key_color_hardware(zone, color)?;
+        if let Some(existing) = self
+            .snapshot
+            .per_key_colors
+            .iter_mut()
+            .find(|entry| entry.zone == zone)
+        {
+            existing.color = color;
+        } else {
+            self.snapshot
+                .per_key_colors
+                .push(PerKeyColorState { zone, color });
+            self.snapshot.per_key_colors.sort_by_key(|entry| entry.zone);
+        }
+        let key = self.lighting_key();
+        lighting_store::save_per_key_color(&key, zone, color).map_err(|err| {
+            format!("per-key color applied, but saving settings failed: {err}")
+        })
     }
 
     pub fn set_keyboard_brightness(&mut self, brightness: u8) -> Result<(), String> {
@@ -1422,6 +1458,7 @@ mod tests {
             lighting_info: None,
             lighting_lease: None,
             supported_dpi: Vec::new(),
+            per_key_mode: crate::session::PerKeyMode::None,
         }
     }
 

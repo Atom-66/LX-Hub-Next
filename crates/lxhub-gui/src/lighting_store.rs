@@ -8,10 +8,10 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use lxhub_core::ZoneLightingSetting;
+use lxhub_core::{RgbColor, ZoneLightingSetting};
 use serde::{Deserialize, Serialize};
 
-const STORE_VERSION: u32 = 1;
+const STORE_VERSION: u32 = 2;
 const FILE_NAME: &str = "lighting.json";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -20,6 +20,10 @@ struct LightingFile {
     version: u32,
     #[serde(default)]
     devices: BTreeMap<String, Vec<ZoneLightingSetting>>,
+    /// Per-key colours per device key: zone ID (as decimal string, `0` for a
+    /// legacy 0x8080 whole-keyboard colour) -> RGB.
+    #[serde(default)]
+    per_key: BTreeMap<String, BTreeMap<String, [u8; 3]>>,
 }
 
 /// Stable per-device key: model id when known, otherwise the device name.
@@ -81,15 +85,69 @@ pub fn save_for_path(path: &Path, key: &str, zones: &[ZoneLightingSetting]) -> R
         key.to_string(),
         zones.iter().map(|zone| zone.clamped()).collect(),
     );
+    write_file(path, &file)
+}
+
+fn write_file(path: &Path, file: &LightingFile) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|err| format!("failed to create {}: {err}", parent.display()))?;
     }
-    let bytes = serde_json::to_vec_pretty(&file)
+    let bytes = serde_json::to_vec_pretty(file)
         .map_err(|err| format!("failed to encode lighting settings: {err}"))?;
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, &bytes).map_err(|err| format!("failed to write {}: {err}", tmp.display()))?;
     fs::rename(&tmp, path).map_err(|err| format!("failed to replace {}: {err}", path.display()))
+}
+
+/// Loads saved per-key colours for `key`, sorted by zone ID.
+pub fn load_per_key_for(key: &str) -> Vec<(u8, RgbColor)> {
+    let Some(path) = default_store_path() else {
+        return Vec::new();
+    };
+    load_per_key_for_path(&path, key)
+}
+
+pub fn load_per_key_for_path(path: &Path, key: &str) -> Vec<(u8, RgbColor)> {
+    let mut entries: Vec<(u8, RgbColor)> = read_file(path)
+        .per_key
+        .get(key)
+        .map(|zones| {
+            zones
+                .iter()
+                .filter_map(|(zone, rgb)| {
+                    zone.parse::<u8>()
+                        .ok()
+                        .map(|zone| (zone, RgbColor::new(rgb[0], rgb[1], rgb[2])))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    entries.sort_by_key(|(zone, _)| *zone);
+    entries
+}
+
+/// Saves one per-key colour for `key`, preserving all other entries and zones.
+pub fn save_per_key_color(key: &str, zone: u8, color: RgbColor) -> Result<(), String> {
+    let Some(path) = default_store_path() else {
+        return Err("no configuration directory available".into());
+    };
+    save_per_key_color_path(&path, key, zone, color)
+}
+
+pub fn save_per_key_color_path(
+    path: &Path,
+    key: &str,
+    zone: u8,
+    color: RgbColor,
+) -> Result<(), String> {
+    let mut file = read_file(path);
+    file.version = STORE_VERSION;
+    file.per_key
+        .entry(key.to_string())
+        .or_default()
+        .insert(zone.to_string(), [color.r, color.g, color.b]);
+    write_file(path, &file)
 }
 
 #[cfg(test)]
@@ -129,6 +187,49 @@ mod tests {
         assert_eq!(loaded[0].brightness, 100);
         assert_eq!(loaded[0].period_ms, 100);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn per_key_colors_persist_per_device_and_zone_and_survive_restart() {
+        let dir =
+            std::env::temp_dir().join(format!("lxhub-lighting-perkey-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join(FILE_NAME);
+
+        save_per_key_color_path(&path, "g512", 4, RgbColor::new(1, 2, 3)).unwrap();
+        save_per_key_color_path(&path, "g512", 17, RgbColor::new(9, 8, 7)).unwrap();
+        save_per_key_color_path(&path, "other", 0, RgbColor::new(4, 5, 6)).unwrap();
+        // Zone lighting in the same file stays untouched.
+        let zones = vec![ZoneLightingSetting::new(
+            1,
+            RgbColor::new(10, 20, 30),
+            80,
+            100,
+        )];
+        save_for_path(&path, "g512", &zones).unwrap();
+
+        // Simulate an app restart by reading a fresh copy from disk.
+        assert_eq!(
+            load_per_key_for_path(&path, "g512"),
+            vec![
+                (4, RgbColor::new(1, 2, 3)),
+                (17, RgbColor::new(9, 8, 7))
+            ]
+        );
+        assert_eq!(
+            load_per_key_for_path(&path, "other"),
+            vec![(0, RgbColor::new(4, 5, 6))]
+        );
+        save_per_key_color_path(&path, "g512", 17, RgbColor::new(99, 0, 1)).unwrap();
+        assert_eq!(
+            load_per_key_for_path(&path, "g512"),
+            vec![
+                (4, RgbColor::new(1, 2, 3)),
+                (17, RgbColor::new(99, 0, 1))
+            ]
+        );
+        assert_eq!(load_for_path(&path, "g512"), zones);
         let _ = fs::remove_dir_all(&dir);
     }
 

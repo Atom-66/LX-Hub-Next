@@ -1,4 +1,4 @@
-# G213 is a 5-zone membrane board on the non-HID++ GLightsync protocol.
+# G213 is a 5-zone board; older firmware exposes the legacy 0x8080 per-key stream.
 id = "g213"
 name = "Logitech G213"
 vendor_id = 0x046d
@@ -8,7 +8,7 @@ rgb_zones = 5
 has_battery = false
 
 [keyboard]
-has_per_key_rgb = false
+has_per_key_rgb = true
 has_game_mode = false
 g_key_count = 0
 layout = "full"

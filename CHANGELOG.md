@@ -6,6 +6,49 @@ All notable changes to LX-Hub-Next are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.18.0] - 2027-01-02
+
+### Added
+
+- **Complete per-key keyboard lighting (HID++ 0x8081)** —
+  `PerKeyIllumination` now implements the full 0x8081 wrapper: `getInfo`
+  presence discovery over all three 14-byte bitfield pages (reported zones are
+  exposed in the snapshot and the UI instead of a free-form key ID),
+  chunked `setRgbZonesSingleValue` (13 zone IDs per request), the individual,
+  consecutive, delta and range setters, and `frameEnd` with the
+  `[persistence, frame_hi/lo, next_hi/lo]` layout. Replies are length- and
+  echo-checked, and HID++ `Busy` (0x08) replies retry with 30/60/90 ms
+  backoff.
+- **0x8071-framed per-key writes** — when the keyboard also exposes
+  `RgbEffects` (0x8071), session writes claim `ALL_CLUSTERS` software control,
+  set a volatile Static base colour on every cluster that advertises it, pace
+  frames by 8 ms, replay the per-key frame once after a fresh claim, and
+  release control on session drop/disconnect.
+- **Legacy 0x8080 fallback** — older keyboards exposing only `PerKeyLighting`
+  (0x8080) stream the 64-byte raw report-`0x12` key frames (14 entries each),
+  fence asynchronous frame errors with an IRoot ping, and commit with the
+  function-5 frame end. G213 is declared as a legacy per-key keyboard.
+- **Per-key colour persistence** — `lighting.json` (version 2) stores per-key
+  colours per model/zone and restores them on startup, reconnect and resume.
+
+### Changed
+
+- Keyboard Lighting UI selects the key/zone from the device-reported list
+  (or the whole-keyboard fallback) instead of a manual 1–254 number, and
+  per-key colours are saved with the global Save bar (no local Apply button).
+  Polish and English strings updated.
+
+### Tests
+
+- Unit tests for presence bitfields across pages, >13 zone chunking, echo
+  mismatch/short replies, Busy retry timing, frameEnd encoding, raw 0x8080
+  frame layout and rejected-frame abort.
+- PTY wire tests for 0x8081 presence discovery, chunking, 0x8071 claim/Static
+  base/release, Busy retry, echo rejection and restart restore; 0x8080 raw
+  stream, commit and rejected frame; plus store persistence restart tests and
+  a Node test for the UI per-key helper.
+
+
 ## [0.17.1] - 2027-01-02
 
 ### Fixed

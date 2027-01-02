@@ -33,6 +33,17 @@ pub struct ReprogControlState {
     pub reporting: Option<ReportingState>,
 }
 
+/// Which per-key RGB path this keyboard exposes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PerKeyMode {
+    #[default]
+    None,
+    /// Modern 0x8081 zone-addressed illumination.
+    V2,
+    /// Legacy 0x8080 whole-keyboard raw report stream.
+    Legacy,
+}
+
 /// An open device plus cached capability/profile/audio metadata.
 pub struct Session {
     /// HID++ handle; `None` for mixer-only devices (e.g. a HID++-less mic).
@@ -66,6 +77,8 @@ pub struct Session {
     pub(crate) lighting_lease: Option<lxhub_hidpp::lighting::RgbControlLease>,
     /// Exact DPI values the sensor reported through `0x2201`/`0x2202`.
     pub supported_dpi: Vec<u16>,
+    /// Which per-key lighting protocol the keyboard exposes.
+    pub(crate) per_key_mode: PerKeyMode,
 }
 
 impl Session {
@@ -425,6 +438,7 @@ impl Session {
             lighting_info: None,
             lighting_lease: None,
             supported_dpi,
+            per_key_mode: PerKeyMode::None,
         };
         session.init_lighting();
         Ok(session)

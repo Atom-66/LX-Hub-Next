@@ -87,6 +87,18 @@ struct EmuState {
     // Fault injection for write/verification regression tests.
     write_end_error: Option<u8>,
     mutate_sector_binding: Option<(usize, [u8; 4])>,
+    // PerKeyIllumination 0x8081
+    per_key_v2_enabled: bool,
+    per_key_zones: Vec<u8>,
+    per_key_writes: Vec<(u8, [u8; 16])>,
+    per_key_frame_ends: Vec<[u8; 16]>,
+    per_key_busy_left: usize,
+    per_key_echo_corrupt: bool,
+    // Legacy PerKeyLighting 0x8080 raw report 0x12 stream
+    per_key_legacy_enabled: bool,
+    legacy_frames: Vec<[u8; 64]>,
+    legacy_commit: Vec<[u8; 16]>,
+    legacy_reject_first_frame: bool,
 }
 
 impl EmuState {
@@ -117,6 +129,12 @@ impl EmuState {
         }
         if self.dpi_extended {
             push(0x2202, 0);
+        }
+        if self.per_key_v2_enabled {
+            push(0x8081, 0);
+        }
+        if self.per_key_legacy_enabled {
+            push(0x8080, 0);
         }
         entries
     }
@@ -188,7 +206,7 @@ impl PtyDevice {
             .name("lxhub-wire-emulator".into())
             .spawn(move || {
                 let mut staging: Option<Staging> = None;
-                let mut buffer = [0u8; 20];
+                let mut buffer = [0u8; 64];
                 loop {
                     if std::io::Read::read_exact(&mut master_reader, &mut buffer[..1]).is_err() {
                         break;
@@ -196,12 +214,25 @@ impl PtyDevice {
                     let report_len = match buffer[0] {
                         0x10 => 7,
                         0x11 => 20,
+                        0x12 => 64,
                         _ => continue,
                     };
                     if std::io::Read::read_exact(&mut master_reader, &mut buffer[1..report_len])
                         .is_err()
                     {
                         break;
+                    }
+                    if buffer[0] == 0x12 {
+                        let maybe_error = {
+                            let mut guard = thread_state.lock().expect("emulator state lock");
+                            handle_raw_per_key_frame(&mut guard, &buffer[..64])
+                        };
+                        if let Some(error) = maybe_error
+                            && std::io::Write::write_all(&mut master_reader, &error).is_err()
+                        {
+                            break;
+                        }
+                        continue;
                     }
                     let request = match Report::decode(&buffer[..report_len]) {
                         Ok(report) => report,
@@ -281,6 +312,8 @@ fn handle_request(
                 let (index, _, version) = entry.unwrap_or((0, 0, 0));
                 return Ok(vec![index, 0, version]);
             }
+            // IRoot.ping (0x8080 raw-stream fence)
+            1 => return Ok(vec![0, 0, params[2]]),
             _ => return Err(2),
         }
     }
@@ -322,7 +355,98 @@ fn handle_request(
     if Some(request.feature_index) == dpi_adjustable_index {
         return handle_dpi_adjustable(state, request, params);
     }
+    if Some(request.feature_index) == state.feature_index(0x8081) {
+        return handle_per_key_v2(state, request, params);
+    }
+    if Some(request.feature_index) == state.feature_index(0x8080) {
+        if request.function_id() == 5 {
+            let mut raw = [0u8; 16];
+            raw.copy_from_slice(&params[..16]);
+            state.legacy_commit.push(raw);
+            return Ok(vec![]);
+        }
+        return Err(2);
+    }
     Err(2)
+}
+
+fn handle_per_key_v2(state: &mut EmuState, request: &Report, params: &[u8]) -> Result<Vec<u8>, u8> {
+    match request.function_id() {
+        0 => {
+            // getInfo(type=RgbZonePresence, page)
+            if params[0] != 0 || params[1] > 2 {
+                return Err(2);
+            }
+            let page = params[1];
+            let base = u16::from(page) * 112;
+            let mut field = [0u8; 14];
+            for &zone in &state.per_key_zones {
+                let zone = u16::from(zone);
+                if zone >= base && zone < base + 112 {
+                    let offset = (zone - base) as usize;
+                    field[offset / 8] |= 1 << (offset % 8);
+                }
+            }
+            let mut reply = vec![0u8, page];
+            reply.extend_from_slice(&field);
+            Ok(reply)
+        }
+        1..=5 => {
+            let mut raw = [0u8; 16];
+            raw.copy_from_slice(&params[..16]);
+            state.per_key_writes.push((request.function_id(), raw));
+            Ok(raw.to_vec())
+        }
+        6 => {
+            if state.per_key_busy_left > 0 {
+                state.per_key_busy_left -= 1;
+                return Err(8); // HID++ Busy
+            }
+            let mut raw = [0u8; 16];
+            raw.copy_from_slice(&params[..16]);
+            state.per_key_writes.push((request.function_id(), raw));
+            let mut reply = raw;
+            if state.per_key_echo_corrupt {
+                reply[3] ^= 0xFF;
+            }
+            Ok(reply.to_vec())
+        }
+        7 => {
+            let mut raw = [0u8; 16];
+            raw.copy_from_slice(&params[..16]);
+            state.per_key_frame_ends.push(raw);
+            Ok(vec![])
+        }
+        _ => Err(2),
+    }
+}
+
+/// Records a raw 64-byte `0x12` legacy frame; returns an error report to send
+/// back when the test injected a rejection for the first frame.
+fn handle_raw_per_key_frame(state: &mut EmuState, bytes: &[u8]) -> Option<Vec<u8>> {
+    if bytes.len() < 64 || bytes[0] != 0x12 {
+        return None;
+    }
+    let feature_index = bytes[2];
+    if state.feature_index(0x8080) != Some(feature_index) || !state.per_key_legacy_enabled {
+        return None;
+    }
+    let mut frame = [0u8; 64];
+    frame.copy_from_slice(&bytes[..64]);
+    state.legacy_frames.push(frame);
+    if state.legacy_reject_first_frame && state.legacy_frames.len() == 1 {
+        // HID++ error report addressed to the raw frame header.
+        return Some(vec![
+            0x10,
+            bytes[1],
+            0xFF,
+            feature_index,
+            bytes[3],
+            2,
+            0,
+        ]);
+    }
+    None
 }
 
 fn g502x_dpi_range_stream() -> Vec<u8> {
@@ -958,6 +1082,16 @@ fn blank_state(format: u8, reprog_enabled: bool) -> EmuState {
         dpi_index_error: false,
         write_end_error: None,
         mutate_sector_binding: None,
+        per_key_v2_enabled: false,
+        per_key_zones: Vec::new(),
+        per_key_writes: Vec::new(),
+        per_key_frame_ends: Vec::new(),
+        per_key_busy_left: 0,
+        per_key_echo_corrupt: false,
+        per_key_legacy_enabled: false,
+        legacy_frames: Vec::new(),
+        legacy_commit: Vec::new(),
+        legacy_reject_first_frame: false,
     };
     let factory = formatted_profile(format, &factory_profile());
     state.sectors.insert(0x0101, factory);
@@ -2787,5 +2921,245 @@ fn worker_transport_timeout_reopens_session_and_retries_operation() {
                 .any(|event| matches!(event, Event::Toast { error: true, .. })),
             "recovered timeout must not surface an error toast: {events:?}"
         );
+    });
+}
+
+fn open_keyboard_device(device: &mut PtyDevice, pid: u16, close_slave: bool) -> Session {
+    let registry = lxhub_devices::DeviceRegistry::load_default().expect("descriptor registry");
+    let path = device.path.to_str().expect("utf8 pty path").to_string();
+    let info = lxhub_hidpp::HidrawDeviceInfo {
+        path: device.path.clone(),
+        name: "hidraw-test".into(),
+        vendor_id: 0x046d,
+        product_id: pid,
+        device_name: "Logitech G512".into(),
+        is_hidpp: true,
+        accessible: true,
+    };
+    let session = Session::open_with_audio_index(
+        &path,
+        lxhub_hidpp::DEVICE_INDEX_DIRECT,
+        Some(&registry),
+        &mut None,
+        None,
+        Some(info),
+    )
+    .expect("keyboard session opens over pty HID++ transport");
+    if close_slave {
+        device.close_extra_slave();
+    }
+    session
+}
+
+#[test]
+fn keyboard_per_key_0x8081_presence_chunks_claim_busy_echo_and_restore() {
+    with_lighting_config(|| {
+        let mut state = blank_state(5, false);
+        state.rgb_enabled = true;
+        state.rgb_clusters = 1;
+        state.rgb_effects = vec![1, 10, 3]; // FixedColor (op 0), breathing, cycling
+        state.rgb_sw_control = 0x82;
+        state.rgb_sw_events = 0x01;
+        state.per_key_v2_enabled = true;
+        let mut zones: Vec<u8> = (1..=27).collect();
+        zones.extend([113, 240]);
+        state.per_key_zones = zones.clone();
+        let mut device = PtyDevice::new(state, 5, false);
+        let mut session = open_keyboard_device(&mut device, 0xc342, false);
+
+        assert_eq!(session.per_key_mode, crate::session::PerKeyMode::V2);
+        assert_eq!(session.snapshot.per_key_zones, zones);
+        assert!(session.snapshot.capabilities.keyboard().unwrap().has_per_key_rgb);
+
+        // More than 13 present zones must be chunked into 3 requests + frame_end.
+        {
+            let color = lxhub_core::RgbColor::new(1, 2, 3);
+            session
+                .hidpp()
+                .unwrap()
+                .set_per_key_zones_color(&zones, color)
+                .unwrap();
+            let st = device.state();
+            let chunks: Vec<_> = st
+                .per_key_writes
+                .iter()
+                .filter(|(function, _)| *function == 6)
+                .collect();
+            assert_eq!(chunks.len(), 3, "29 zones = 13 + 13 + 3 chunks");
+            assert_eq!(chunks[0].1[3], 1);
+            assert_eq!(chunks[0].1[15], 13);
+            assert_eq!(chunks[1].1[3], 14);
+            assert_eq!(chunks[1].1[15], 26);
+            assert_eq!(chunks[2].1[3], 27);
+            assert_eq!(st.per_key_frame_ends.len(), 1);
+            assert_eq!(&st.per_key_frame_ends[0][..5], &[0, 0, 0, 0, 0]);
+        }
+        {
+            let mut st = device.state();
+            st.per_key_writes.clear();
+            st.per_key_frame_ends.clear();
+            st.rgb_writes.clear();
+            st.rgb_sw_writes.clear();
+        }
+
+        session.set_per_key_color(4, 10, 20, 30).unwrap();
+        {
+            let st = device.state();
+            assert_eq!(st.rgb_sw_control & 1, 1, "0x8071 ALL_CLUSTERS claimed");
+            assert_eq!(st.rgb_sw_writes.len(), 1);
+            assert_eq!(&st.rgb_sw_writes[0][..3], &[1, 0x83, 0x01]);
+            assert_eq!(st.rgb_writes.len(), 1, "Static base on cluster 0");
+            assert_eq!(&st.rgb_writes[0][2..5], &[10, 20, 30]);
+            assert_eq!(st.rgb_writes[0][12], 1, "volatile persistence");
+            let single: Vec<_> = st
+                .per_key_writes
+                .iter()
+                .filter(|(function, _)| *function == 6)
+                .collect();
+            assert_eq!(single.len(), 2, "fresh claim replays the per-key frame");
+            assert_eq!(&single[0].1[..4], &[10, 20, 30, 4]);
+            assert_eq!(st.per_key_frame_ends.len(), 2);
+            assert_eq!(&st.per_key_frame_ends[0][..5], &[0, 0, 0, 0, 0]);
+        }
+        assert_eq!(session.snapshot.per_key_colors.len(), 1);
+        assert_eq!(session.snapshot.per_key_colors[0].zone, 4);
+        assert_eq!(
+            session.snapshot.per_key_colors[0].color,
+            lxhub_core::RgbColor::new(10, 20, 30)
+        );
+        drop(session);
+        {
+            let st = device.state();
+            assert_eq!(st.rgb_sw_control, 0x82, "lease released on drop");
+        }
+
+        // Busy retry (30/60/90 ms) is handled inside the 0x8081 wrapper.
+        {
+            let mut st = device.state();
+            st.per_key_busy_left = 2;
+            st.per_key_writes.clear();
+            st.per_key_frame_ends.clear();
+        }
+        let started = std::time::Instant::now();
+        session_reopen_set_busy(&mut device, 4, 11, 22, 33, &started);
+
+        // Echo mismatch rejects the frame and sends no commit.
+        {
+            let mut st = device.state();
+            st.per_key_echo_corrupt = true;
+            st.per_key_frame_ends.clear();
+        }
+        let mut session = open_keyboard_device(&mut device, 0xc342, false);
+        let err = session.set_per_key_color(4, 99, 88, 77).unwrap_err();
+        assert!(err.contains("echo mismatch"), "{err}");
+        assert!(
+            device.state().per_key_frame_ends.is_empty(),
+            "corrupt echo must not commit"
+        );
+        assert_eq!(
+            session.snapshot.per_key_colors[0].color,
+            lxhub_core::RgbColor::new(11, 22, 33),
+            "failed write keeps previous saved colour"
+        );
+        drop(session);
+    });
+}
+
+/// Reopens the keyboard after the first session and verifies saved per-key
+/// state is restored on the device (0x8081 write happens during init).
+fn session_reopen_set_busy(
+    device: &mut PtyDevice,
+    zone: u8,
+    r: u8,
+    g: u8,
+    b: u8,
+    started: &std::time::Instant,
+) {
+    let mut session = open_keyboard_device(device, 0xc342, false);
+    let frames_before = device.state().per_key_frame_ends.len();
+    let writes_before = device.state().per_key_writes.len();
+    session.set_per_key_color(zone, r, g, b).unwrap();
+    assert!(
+        started.elapsed() >= std::time::Duration::from_millis(80),
+        "two Busy retries sleep 30+60 ms, took {:?}",
+        started.elapsed()
+    );
+    {
+        let st = device.state();
+        assert!(st.per_key_frame_ends.len() > frames_before);
+        assert!(st.per_key_writes.len() > writes_before);
+    }
+    assert_eq!(
+        session.snapshot.per_key_colors[0].color,
+        lxhub_core::RgbColor::new(r, g, b)
+    );
+    drop(session);
+    assert_eq!(device.state().rgb_sw_control, 0x82);
+}
+
+#[test]
+fn keyboard_per_key_0x8080_fallback_streams_raw_frames_commits_and_persists() {
+    with_lighting_config(|| {
+        let mut state = blank_state(5, false);
+        state.per_key_legacy_enabled = true;
+        let mut device = PtyDevice::new(state, 5, false);
+        let mut session = open_keyboard_device(&mut device, 0xc342, false);
+
+        assert_eq!(session.per_key_mode, crate::session::PerKeyMode::Legacy);
+        assert_eq!(session.snapshot.per_key_zones, vec![0]);
+        assert!(session.snapshot.capabilities.keyboard().unwrap().has_per_key_rgb);
+
+        session.set_per_key_color(0, 7, 8, 9).unwrap();
+        {
+            let st = device.state();
+            assert_eq!(st.legacy_frames.len(), 17, "233 keys / 14 per frame");
+            assert_eq!(st.legacy_frames[0][0], 0x12);
+            assert_eq!(st.legacy_frames[0][5], 0x01);
+            assert_eq!(st.legacy_frames[0][7], 14);
+            assert_eq!(st.legacy_frames[16][7], 9, "last frame is short");
+            assert_eq!(&st.legacy_frames[0][8..12], &[0, 7, 8, 9]);
+            assert_eq!(&st.legacy_frames[16][8 + 8 * 4..8 + 8 * 4 + 4], &[0xE8, 7, 8, 9]);
+            assert_eq!(st.legacy_commit.len(), 1);
+            assert_eq!(&st.legacy_commit[0], &[0u8; 16]);
+        }
+        assert_eq!(session.snapshot.per_key_colors.len(), 1);
+        assert_eq!(
+            session.snapshot.per_key_colors[0].color,
+            lxhub_core::RgbColor::new(7, 8, 9)
+        );
+        drop(session);
+
+        // Restart restores the saved whole-keyboard colour through 0x8080.
+        let frames_before = device.state().legacy_frames.len();
+        let commits_before = device.state().legacy_commit.len();
+        let session = open_keyboard_device(&mut device, 0xc342, false);
+        assert_eq!(session.snapshot.per_key_colors.len(), 1);
+        assert_eq!(
+            session.snapshot.per_key_colors[0].color,
+            lxhub_core::RgbColor::new(7, 8, 9)
+        );
+        assert_eq!(device.state().legacy_frames.len(), frames_before + 17);
+        assert_eq!(device.state().legacy_commit.len(), commits_before + 1);
+        drop(session);
+    });
+}
+
+#[test]
+fn keyboard_per_key_0x8080_rejected_raw_frame_skips_commit() {
+    with_lighting_config(|| {
+        let mut state = blank_state(5, false);
+        state.per_key_legacy_enabled = true;
+        state.legacy_reject_first_frame = true;
+        let mut device = PtyDevice::new(state, 5, false);
+        let mut session = open_keyboard_device(&mut device, 0xc342, false);
+
+        let err = session.set_per_key_color(0, 1, 2, 3).unwrap_err();
+        assert!(err.contains("HID++ error"), "{err}");
+        let st = device.state();
+        assert!(
+            st.legacy_commit.is_empty(),
+            "a rejected frame must prevent the commit"
+        );
+        assert!(session.snapshot.per_key_colors.is_empty());
     });
 }

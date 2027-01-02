@@ -339,6 +339,18 @@ pub struct DeviceSnapshot {
     /// Per-zone RGB lighting state restored from the saved configuration and
     /// each zone's advertised effect kinds.
     pub lighting: Vec<LightingZoneState>,
+    /// Per-key zone IDs reported by feature 0x8081 presence pages. Legacy
+    /// 0x8080-only keyboards expose the single whole-keyboard zone `0`.
+    pub per_key_zones: Vec<u8>,
+    /// Saved per-key colours (zone ID plus RGB) for this device.
+    pub per_key_colors: Vec<PerKeyColorState>,
+}
+
+/// Saved colour of one per-key zone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PerKeyColorState {
+    pub zone: u8,
+    pub color: lxhub_core::RgbColor,
 }
 
 /// Saved RGB state of one zone plus the effects the hardware advertises.
@@ -428,6 +440,8 @@ impl Default for DeviceSnapshot {
             keyboard_brightness: 0,
             reprog_controls: Vec::new(),
             lighting: Vec::new(),
+            per_key_zones: Vec::new(),
+            per_key_colors: Vec::new(),
         }
     }
 }

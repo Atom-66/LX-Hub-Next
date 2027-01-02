@@ -244,6 +244,16 @@ export interface KeyboardView {
   brightness: number;
   /** Whether the keyboard exposes software-adjustable backlight brightness. */
   hasBacklight: boolean;
+  /** Present per-key zone IDs reported by the device (0 = legacy whole keyboard). */
+  perKeyZones: number[];
+  /** Saved per-key colours from lighting.json. */
+  perKeyColors: PerKeyColorView[];
+}
+
+/** Saved colour of one per-key zone. */
+export interface PerKeyColorView {
+  zone: number;
+  color: Rgb;
 }
 
 export type DeviceCategoryKind = "mouse" | "headset" | "microphone" | "keyboard";

@@ -316,6 +316,19 @@ pub struct KeyboardView {
     pub brightness: u8,
     /// Whether the keyboard exposes software-adjustable backlight brightness.
     pub has_backlight: bool,
+    /// Present per-key zone IDs reported by the device (0 = legacy whole
+    /// keyboard fallback).
+    pub per_key_zones: Vec<u8>,
+    /// Saved per-key colours, indexed by zone.
+    pub per_key_colors: Vec<PerKeyColorView>,
+}
+
+/// Saved colour of one per-key zone.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PerKeyColorView {
+    pub zone: u8,
+    pub color: lxhub_core::RgbColor,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -979,6 +992,15 @@ fn keyboard_view(snapshot: &DeviceSnapshot) -> KeyboardView {
         layout: caps.layout.as_str().to_string(),
         brightness: snapshot.keyboard_brightness.min(100),
         has_backlight: caps.has_backlight,
+        per_key_zones: snapshot.per_key_zones.clone(),
+        per_key_colors: snapshot
+            .per_key_colors
+            .iter()
+            .map(|entry| PerKeyColorView {
+                zone: entry.zone,
+                color: entry.color,
+            })
+            .collect(),
     }
 }
 
@@ -1668,9 +1690,18 @@ mod tests {
         snapshot.m_key_count = 3;
         snapshot.m_key_states = vec![false, true];
         snapshot.keyboard_brightness = 60;
+        snapshot.per_key_zones = vec![4, 12, 0];
+        snapshot.per_key_colors = vec![crate::messages::PerKeyColorState {
+            zone: 4,
+            color: lxhub_core::RgbColor::new(1, 2, 3),
+        }];
         let view = snapshot_view(&snapshot);
         assert_eq!(view.category, "keyboard");
         assert!(view.keyboard.has_per_key_rgb);
+        assert_eq!(view.keyboard.per_key_zones, vec![4, 12, 0]);
+        assert_eq!(view.keyboard.per_key_colors.len(), 1);
+        assert_eq!(view.keyboard.per_key_colors[0].zone, 4);
+        assert_eq!(view.keyboard.per_key_colors[0].color.r, 1);
         assert!(view.keyboard.has_game_mode);
         assert!(view.keyboard.game_mode);
         assert_eq!(view.keyboard.g_key_count, 5);
@@ -1686,6 +1717,8 @@ mod tests {
         let json = serde_json::to_value(from_event(Event::Snapshot(snapshot))).unwrap();
         assert_eq!(json["keyboard"]["gKeyCount"], 5);
         assert_eq!(json["keyboard"]["mKeyCount"], 3);
+        assert_eq!(json["keyboard"]["perKeyZones"][0], 4);
+        assert_eq!(json["keyboard"]["perKeyColors"][0]["zone"], 4);
         assert_eq!(json["keyboard"]["mKeyStates"][1], true);
         assert_eq!(json["keyboard"]["hasGameMode"], true);
         assert_eq!(json["keyboard"]["brightness"], 60);

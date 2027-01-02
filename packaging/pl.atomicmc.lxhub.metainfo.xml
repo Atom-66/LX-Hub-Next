@@ -44,6 +44,11 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.0" date="2027-01-02">
+      <description>
+        <p>Complete per-key keyboard lighting: HID++ 0x8081 zone discovery and chunked single-value frames under 0x8071 software control, legacy 0x8080 fallback, and persisted per-key colors.</p>
+      </description>
+    </release>
     <release version="0.17.1" date="2027-01-02">
       <description>
         <p>Corrects the HID++ 0x2201 AdjustableDpi protocol handling: getSensorDpiList validates the sensor echo, expands ranges while keeping off-grid endpoints, rejects malformed markers and returns a sorted deduplicated list, and accepts a full list without a terminator. The default DPI is only read from feature version 1 onward and is optional (zero or missing means not reported), matching 0x2202 and the CLI output. Adds unit and PTY wire tests including DPI preservation after macro assignments on DPI Up and DPI Shift.</p>

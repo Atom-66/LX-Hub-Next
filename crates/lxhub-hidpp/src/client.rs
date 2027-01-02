@@ -186,13 +186,30 @@ impl<T: Transport> HidppClient<T> {
         self.request_with_id(ReportId::Long, feature_index, function_id, params)
     }
 
-    /// Sends a request with an explicit report size and waits for its reply.
-    pub fn request_with_id(
+    /// Writes a raw report directly through the transport (no HID++ 2.0 header
+    /// wrapping, no reply waiting). Used by legacy raw-report features.
+    pub fn write_raw(&mut self, bytes: &[u8]) -> Result<(), HidppError> {
+        if self.transport.is_cancelled() {
+            return Err(HidppError::Cancelled);
+        }
+        crate::diag::wire_frame(
+            "TX",
+            bytes,
+            &format!("raw report bytes={}", bytes.len()),
+        );
+        self.transport.write_raw(bytes)
+    }
+
+    /// Sends a request with an explicit report size and waits for its reply,
+    /// forwarding every unmatched incoming report to `observer` (used to
+    /// collect asynchronous feature errors addressed to raw report streams).
+    pub fn request_with_id_observer(
         &mut self,
         report_id: ReportId,
         feature_index: u8,
         function_id: u8,
         params: &[u8],
+        observer: &mut dyn FnMut(&Report),
     ) -> Result<Report, HidppError> {
         for attempt in 0..=REQUEST_RETRY_BACKOFF_MS.len() {
             if self.transport.is_cancelled() {
@@ -247,6 +264,7 @@ impl<T: Transport> HidppClient<T> {
                                 report.id.wire_len()
                             ),
                         );
+                        observer(&report);
                         match match_reply(&routing, &report) {
                             Reply::Response(reply) => return Ok(reply),
                             Reply::Error(err) => {
@@ -283,6 +301,17 @@ impl<T: Transport> HidppClient<T> {
             feature_index,
             function_id,
         })
+    }
+
+    /// Sends a request with an explicit report size and waits for its reply.
+    pub fn request_with_id(
+        &mut self,
+        report_id: ReportId,
+        feature_index: u8,
+        function_id: u8,
+        params: &[u8],
+    ) -> Result<Report, HidppError> {
+        self.request_with_id_observer(report_id, feature_index, function_id, params, &mut |_| {})
     }
 
     /// Queries IRoot (feature index 0) for `feature_id` and caches the index

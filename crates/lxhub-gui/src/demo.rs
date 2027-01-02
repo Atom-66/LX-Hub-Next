@@ -407,6 +407,26 @@ impl DemoWorker {
                 })
                 .collect();
         }
+        if capabilities
+            .keyboard
+            .as_ref()
+            .is_some_and(|keyboard| keyboard.has_per_key_rgb)
+        {
+            // Demo keyboards with 0x8081 report a realistic set of present
+            // zones (>13 to exercise chunking); the legacy 0x8080 demo model
+            // exposes only the whole-keyboard zone 0.
+            let legacy = model_id == "g213";
+            snapshot.per_key_zones = if legacy {
+                vec![0]
+            } else {
+                (1..=24).collect()
+            };
+            snapshot.per_key_colors = crate::lighting_store::load_per_key_for(&model_id)
+                .into_iter()
+                .filter(|(zone, _)| snapshot.per_key_zones.contains(zone))
+                .map(|(zone, color)| crate::messages::PerKeyColorState { zone, color })
+                .collect();
+        }
 
         let audio = descriptor
             .as_ref()
@@ -974,6 +994,47 @@ impl DemoWorker {
             Command::SetKeyboardBrightness(brightness) => {
                 self.snapshot.keyboard_brightness = brightness.min(100);
                 self.emit(Event::Snapshot(self.snapshot.clone()));
+            }
+            Command::SetPerKeyColor { zone, r, g, b } => {
+                let keyboard_capable = self
+                    .snapshot
+                    .capabilities
+                    .keyboard()
+                    .is_some_and(|keyboard| keyboard.has_per_key_rgb);
+                if !keyboard_capable {
+                    self.toast("this keyboard has no per-key RGB controller", true);
+                } else if !self.snapshot.per_key_zones.contains(&zone) {
+                    self.toast(
+                        format!("per-key zone {zone} is not present on this keyboard"),
+                        true,
+                    );
+                } else {
+                    let color = lxhub_core::RgbColor::new(r, g, b);
+                    if let Some(existing) = self
+                        .snapshot
+                        .per_key_colors
+                        .iter_mut()
+                        .find(|entry| entry.zone == zone)
+                    {
+                        existing.color = color;
+                    } else {
+                        self.snapshot
+                            .per_key_colors
+                            .push(crate::messages::PerKeyColorState { zone, color });
+                        self.snapshot.per_key_colors.sort_by_key(|entry| entry.zone);
+                    }
+                    if let Err(err) =
+                        crate::lighting_store::save_per_key_color(&self.model_id, zone, color)
+                    {
+                        self.toast(
+                            format!("per-key color applied, but saving settings failed: {err}"),
+                            true,
+                        );
+                    } else {
+                        self.emit(Event::Snapshot(self.snapshot.clone()));
+                        self.toast("Per-key color applied to demo device", false);
+                    }
+                }
             }
             Command::ApplyLighting {
                 zone,

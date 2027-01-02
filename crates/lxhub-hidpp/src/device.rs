@@ -17,6 +17,7 @@ use crate::features::hi_res_wheel::{HiResWheel, HiResWheelCapabilities, HiResWhe
 use crate::features::m_keys::{MKey, MKeyCapabilities};
 use crate::features::onboard::{OnboardProfiles, PROFILE_DIRECTORY_SECTOR, ProfilesDesc};
 use crate::features::per_key_illumination::PerKeyIllumination;
+use crate::features::per_key_legacy::PerKeyLegacy;
 use crate::features::report_rate::{ConnectionType, ExtendedReportRate, ReportRate};
 use crate::features::reprog_controls::{
     ControlRow, ReportingState, ReportingChange, ReportingChangeEcho, ControlNumber, ReprogControls,
@@ -278,9 +279,31 @@ impl<T: Transport> HidppDevice<T> {
         MKey::set_key_state(&mut self.client, key, pressed)
     }
 
-    /// Writes one per-key RGB zone and commits the frame via feature 0x8081.
+    /// Writes one per-key RGB zone and commits the frame. Uses 0x8081 when
+    /// advertised, falling back to the legacy 0x8080 whole-keyboard stream.
     pub fn set_per_key_color(&mut self, zone: u8, r: u8, g: u8, b: u8) -> Result<(), HidppError> {
-        PerKeyIllumination::set_color(&mut self.client, zone, r, g, b)
+        if self.has_feature(PerKeyIllumination::FEATURE_ID) {
+            PerKeyIllumination::set_color(&mut self.client, zone, r, g, b)
+        } else if self.has_feature(PerKeyLegacy::FEATURE_ID) {
+            PerKeyLegacy::set_all_keys_color(&mut self.client, lxhub_core::RgbColor::new(r, g, b))
+        } else {
+            Err(HidppError::UnsupportedFeature(PerKeyIllumination::FEATURE_ID))
+        }
+    }
+
+    /// Present per-key zone IDs reported by every `0x8081` presence page.
+    pub fn per_key_present_zones(&mut self) -> Result<Vec<u8>, HidppError> {
+        PerKeyIllumination::present_zones(&mut self.client)
+    }
+
+    /// Sets the same colour on an explicit list of `0x8081` zones (chunked to
+    /// 13 IDs per request) and commits the frame.
+    pub fn set_per_key_zones_color(
+        &mut self,
+        zones: &[u8],
+        color: lxhub_core::RgbColor,
+    ) -> Result<(), HidppError> {
+        PerKeyIllumination::set_zones_single_color(&mut self.client, color, zones)
     }
 
     pub fn rgb_effects_info(&mut self) -> Result<RgbEffectsInfo, HidppError> {
